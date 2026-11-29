@@ -1,0 +1,151 @@
+# Development-only MongoDB sharded cluster for Nonoka IM.
+#
+#   config server replica set : 1 node  (cfgrs)
+#   shards                    : 2 x single-node replica sets (shard1rs, shard2rs)
+#   router                    : 1 mongos
+#
+# This is NOT an HA topology: every replica set has exactly one member, so any
+# container loss takes the cluster down. Its purpose is to let developers
+# exercise mongos, shard keys and unique-index constraints locally before
+# paying for a real 3x3 deployment. Production must use 3 config servers and
+# 3 members per shard, spread across failure domains.
+#
+# The application creates shard-key-compatible indexes; mongo-sharded-init then
+# shards messages/inboxes/mention_inboxes/topic_seqs/delivery_status. This is a
+# compatibility/development topology, not a throughput benchmark: every shard
+# is a single node.
+#
+# Usage:
+#   docker compose -f deploy/compose/mongo-sharded.yml up -d
+#   mongosh "mongodb://127.0.0.1:${MONGO_SHARDED_PORT:-27019}"
+#   docker compose -f deploy/compose/mongo-sharded.yml down -v
+#
+# To point a locally running app at it:
+#   data.mongodb.uri: mongodb://127.0.0.1:27019/?directConnection=true
+# (directConnection=true avoids the driver requiring replicaSet discovery
+# against a single mongos).
+
+x-mongo-shard-resources: &mongo-shard-resources
+  deploy:
+    resources:
+      limits:
+        cpus: "${MONGO_SHARD_CPUS:-1}"
+        memory: "${MONGO_SHARD_MEMORY:-1536m}"
+      reservations:
+        cpus: "${MONGO_SHARD_CPU_RESERVATION:-0.25}"
+        memory: "${MONGO_SHARD_MEMORY_RESERVATION:-512m}"
+
+services:
+  cfg1:
+    image: mongo:7
+    hostname: cfg1
+    command:
+      - mongod
+      - --configsvr
+      - --replSet
+      - cfgrs
+      - --bind_ip_all
+      - --port
+      - "27017"
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_CFG_CACHE_GB:-0.25}"
+    deploy:
+      resources:
+        limits:
+          cpus: "${MONGO_CFG_CPUS:-0.5}"
+          memory: "${MONGO_CFG_MEMORY:-768m}"
+    volumes: [cfg_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [mongo-sharded]
+
+  shard1:
+    image: mongo:7
+    hostname: shard1
+    <<: *mongo-shard-resources
+    command:
+      - mongod
+      - --shardsvr
+      - --replSet
+      - shard1rs
+      - --bind_ip_all
+      - --port
+      - "27017"
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_SHARD_CACHE_GB:-0.5}"
+    volumes: [shard1_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [mongo-sharded]
+
+  shard2:
+    image: mongo:7
+    hostname: shard2
+    <<: *mongo-shard-resources
+    command:
+      - mongod
+      - --shardsvr
+      - --replSet
+      - shard2rs
+      - --bind_ip_all
+      - --port
+      - "27017"
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_SHARD_CACHE_GB:-0.5}"
+    volumes: [shard2_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [mongo-sharded]
+
+  mongos:
+    image: mongo:7
+    hostname: mongos
+    command: ["mongos", "--configdb", "cfgrs/cfg1:27017", "--bind_ip_all"]
+    ports: ["127.0.0.1:${MONGO_SHARDED_PORT:-27019}:27017"]
+    deploy:
+      resources:
+        limits:
+          cpus: "${MONGO_MONGOS_CPUS:-0.5}"
+          memory: "${MONGO_MONGOS_MEMORY:-512m}"
+    depends_on:
+      cfg1: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    networks: [mongo-sharded]
+
+  # Initiates the three single-node replica sets, adds both shards to mongos
+  # and enables sharding on the application database. Safe to re-run.
+  mongo-sharded-init:
+    image: mongo:7
+    depends_on:
+      cfg1: {condition: service_healthy}
+      shard1: {condition: service_healthy}
+      shard2: {condition: service_healthy}
+      mongos: {condition: service_started}
+    entrypoint: ["/bin/bash", "/sharded-init.sh"]
+    volumes:
+      - ./mongo/sharded-init.sh:/sharded-init.sh:ro
+    restart: "no"
+    networks: [mongo-sharded]
+
+volumes:
+  cfg_data:
+  shard1_data:
+  shard2_data:
+
+networks:
+  mongo-sharded:
+    driver: bridge
