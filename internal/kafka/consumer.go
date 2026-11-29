@@ -19,6 +19,10 @@ import (
 // MessageHandler is the callback for processing consumed messages.
 type MessageHandler func(ctx context.Context, key, value []byte, headers map[string]string) error
 
+// BatchMessageHandler processes several messages that share one key. The
+// messages are in fetch order and the key is the same for the whole slice.
+type BatchMessageHandler func(ctx context.Context, msgs []kafka.Message) error
+
 const (
 	// retryHeaderKey tracks how many times a message has been retried.
 	retryHeaderKey = RetryCountHeader
@@ -45,21 +49,34 @@ const (
 
 // Consumer consumes messages from Kafka.
 type Consumer struct {
-	reader    *kafka.Reader
-	dlqWriter *kafka.Writer
-	handler   MessageHandler
-	log       *log.Helper
-	stopCh    chan struct{}
-	startOnce sync.Once
-	stopOnce  sync.Once
-	started   atomic.Bool
-	stopped   atomic.Bool
-	ready     atomic.Bool
+	reader        *kafka.Reader
+	dlqWriter     *kafka.Writer
+	handler       MessageHandler
+	batchHandler  BatchMessageHandler
+	batchSize     int
+	log           *log.Helper
+	stopCh        chan struct{}
+	stopOnce      sync.Once
+	started       atomic.Bool
+	stopped       atomic.Bool
+	ready         atomic.Bool
+	metadataReady atomic.Bool
 
-	// workerCount controls the number of concurrent message processors.
-	// Messages from the same partition are always handled by the same worker,
-	// preserving per-partition ordering.
+	brokers []string
+	topic   string
+
+	// workerCount controls the shared keyed-worker pool. It is intentionally
+	// independent of the partition count; messages for one key (topic) are
+	// still handled sequentially.
 	workerCount int
+	maxInflight int
+
+	dispatcher  *keyedDispatcher
+	commits     *commitTracker
+	doneCh      chan struct{}
+	doneOnce    sync.Once
+	lifecycleMu sync.Mutex
+	fetchCancel context.CancelFunc
 
 	// maxRetries is the number of local retry attempts before sending to DLQ.
 	maxRetries int
@@ -94,7 +111,8 @@ type ConsumerConfig struct {
 	MaxWait             time.Duration
 	CommitInterval      time.Duration // 0 means manual commit
 	StartOffset         int64         // kafka.FirstOffset or kafka.LastOffset
-	WorkerCount         int           // number of concurrent workers; <=1 means sequential
+	WorkerCount         int           // number of keyed workers; independent of partitions
+	MaxInflight         int           // global in-flight/queued message budget; 0 uses WorkerCount*256
 	MaxRetries          int           // local retry attempts before DLQ; 0 means DLQ on first failure
 	HandlerTimeout      time.Duration // per-attempt handler timeout
 	RetryBackoff        time.Duration // base backoff between local retries
@@ -123,10 +141,13 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		log.NewHelper(logger).Infof("kafka.Consumer ignores CommitInterval; manual commit is enforced")
 	}
 	if cfg.WorkerCount <= 0 {
-		cfg.WorkerCount = runtime.NumCPU()
-		if cfg.WorkerCount < 2 {
-			cfg.WorkerCount = 2
+		cfg.WorkerCount = runtime.NumCPU() * 2
+		if cfg.WorkerCount < 4 {
+			cfg.WorkerCount = 4
 		}
+	}
+	if cfg.WorkerCount > 256 {
+		cfg.WorkerCount = 256
 	}
 	if cfg.MaxRetries < 0 {
 		cfg.MaxRetries = 0
@@ -185,7 +206,11 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		handler:             handler,
 		log:                 log.NewHelper(logger),
 		stopCh:              make(chan struct{}),
+		doneCh:              make(chan struct{}),
+		brokers:             append([]string(nil), cfg.Brokers...),
+		topic:               cfg.Topic,
 		workerCount:         cfg.WorkerCount,
+		maxInflight:         cfg.MaxInflight,
 		maxRetries:          cfg.MaxRetries,
 		handlerTimeout:      cfg.HandlerTimeout,
 		retryBackoff:        cfg.RetryBackoff,
@@ -196,54 +221,80 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 	}
 }
 
-// Start begins consuming messages.
-// It spawns multiple worker goroutines and dispatches messages by partition so
-// that each partition is processed sequentially by a single worker, while
-// different partitions are processed concurrently.
-// Start returns an error if called more than once.
+// Start begins consuming messages. It uses a keyed worker pool rather than one
+// worker per partition: messages for the same key are processed in order, while
+// unrelated keys run concurrently regardless of how many partitions the topic
+// has. Offsets commit only at the per-partition low watermark.
 func (c *Consumer) Start(ctx context.Context) error {
+	c.lifecycleMu.Lock()
 	if c.started.Load() {
+		c.lifecycleMu.Unlock()
 		return fmt.Errorf("kafka consumer already started")
 	}
-	c.startOnce.Do(func() {
-		c.started.Store(true)
-	})
+	c.started.Store(true)
+	c.lifecycleMu.Unlock()
+	defer c.doneOnce.Do(func() { close(c.doneCh) })
 
-	workChs := make([]chan kafka.Message, c.workerCount)
-	var wg sync.WaitGroup
-	for i := 0; i < c.workerCount; i++ {
-		workChs[i] = make(chan kafka.Message, 64)
-		wg.Add(1)
-		go func(ch chan kafka.Message) {
-			defer wg.Done()
-			c.workerLoop(ctx, ch)
-		}(workChs[i])
+	// Fetch has its own cancellation handle so Stop can unblock FetchMessage
+	// without closing the reader before in-flight work drains and commits.
+	fetchCtx, fetchCancel := context.WithCancel(ctx)
+	c.lifecycleMu.Lock()
+	c.fetchCancel = fetchCancel
+	c.lifecycleMu.Unlock()
+	defer fetchCancel()
+
+	// Readiness must not depend on the first message: an idle topic is still
+	// healthy. Probe topic metadata (and therefore broker connectivity) in the
+	// background, while the consumer group joins independently.
+	go c.probeMetadata(fetchCtx)
+
+	c.commits = newCommitTracker(c.reader, c.commitBatchSize, c.commitFlushInterval, c.log.Logger())
+	// The committer must outlive the fetch context: it drains completions from
+	// the dispatcher during graceful shutdown before Stop closes the reader.
+	c.commits.start(context.Background())
+
+	maxInflight := c.maxInflight
+	if maxInflight <= 0 {
+		maxInflight = c.workerCount * 256
 	}
-
-	// Close all worker channels when the read loop exits so workers shut down.
-	defer func() {
-		for _, ch := range workChs {
-			close(ch)
+	var batchHandler func(context.Context, []kafka.Message) bool
+	if c.batchHandler != nil && c.batchSize > 1 {
+		batchHandler = func(handlerCtx context.Context, msgs []kafka.Message) bool {
+			return c.handleBatch(handlerCtx, msgs)
 		}
-		wg.Wait()
+	}
+	c.dispatcher = newKeyedDispatcherWithBatch(c.workerCount, maxInflight, c.batchSize,
+		func(handlerCtx context.Context, msg kafka.Message) bool {
+			return c.handleMessage(handlerCtx, msg)
+		},
+		batchHandler,
+		func(msg kafka.Message, ok bool) {
+			c.commits.complete(msg, ok)
+		},
+		c.log.Logger())
+	c.dispatcher.start(ctx)
+
+	defer func() {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		c.dispatcher.stopAndDrain(drainCtx)
+		cancel()
+		c.commits.stop()
 	}()
 
 	for {
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-fetchCtx.Done():
+			return nil
 		case <-c.stopCh:
 			return nil
 		default:
 		}
 
-		// FetchMessage never commits. The worker owns the commit after the
-		// handler succeeds (or the message is safely parked in the DLQ).
-		// ReadMessage would commit here, before the handler runs, which turns
-		// every handler failure or process crash into silent message loss.
-		msg, err := c.reader.FetchMessage(ctx)
+		// FetchMessage never commits. Completion is tracked by commitTracker,
+		// which commits the lowest unfinished offset per partition.
+		msg, err := c.reader.FetchMessage(fetchCtx)
 		if err != nil {
-			if ctx.Err() != nil || c.isStopped() || isShutdownError(err) {
+			if fetchCtx.Err() != nil || c.isStopped() || isShutdownError(err) {
 				return nil
 			}
 			c.log.Errorf("read message error: %v", err)
@@ -259,15 +310,11 @@ func (c *Consumer) Start(ctx context.Context) error {
 		}
 
 		c.ready.Store(true)
+		c.commits.trackFetched(msg)
 		c.log.Debugf("consumed message: topic=%s partition=%d offset=%d key=%s",
 			msg.Topic, msg.Partition, msg.Offset, string(msg.Key))
 
-		workerID := msg.Partition % c.workerCount
-		select {
-		case workChs[workerID] <- msg:
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-c.stopCh:
+		if !c.dispatcher.dispatch(fetchCtx, msg) {
 			return nil
 		}
 	}
@@ -287,75 +334,59 @@ func (c *Consumer) Ready() bool {
 	if !c.started.Load() {
 		return false
 	}
-	if c.ready.Load() {
+	if c.ready.Load() || c.metadataReady.Load() {
 		return true
 	}
 	return c.reader != nil && c.reader.Stats().Fetches > 0
 }
 
-func (c *Consumer) workerLoop(ctx context.Context, ch chan kafka.Message) {
-	defer func() {
-		if r := recover(); r != nil {
-			c.log.Errorf("worker panic recovered: %v", r)
-		}
-	}()
-
-	pending := make([]kafka.Message, 0, c.commitBatchSize)
-	commit := func(commitCtx context.Context) error {
-		if len(pending) == 0 {
-			return nil
-		}
-		if err := c.reader.CommitMessages(commitCtx, pending...); err != nil {
-			if c.isStopped() || isShutdownError(err) {
-				c.log.Debugf("commit offsets skipped during shutdown: count=%d err=%v", len(pending), err)
-			} else {
-				c.log.Errorf("commit offsets failed; keeping offsets pending: count=%d err=%v", len(pending), err)
-			}
-			// Never advance past an uncommitted message. Committing a later
-			// batch would implicitly skip this range and silently lose it.
-			return err
-		}
-		c.log.Debugf("committed offsets: count=%d", len(pending))
-		pending = pending[:0]
-		return nil
+// Lag reports the reader's current lag estimate. It is a gauge; callers should
+// not use it for offset accounting.
+func (c *Consumer) Lag() int64 {
+	if c.reader == nil {
+		return 0
 	}
-	commitOnShutdown := func() {
-		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = commit(commitCtx)
+	return c.reader.Stats().Lag
+}
+
+// probeMetadata marks the consumer ready once the topic exists and the broker
+// answers metadata. It retries until the topic is created or the consumer stops,
+// so a deployment that creates topics after the process starts converges
+// without requiring a worker restart.
+func (c *Consumer) probeMetadata(ctx context.Context) {
+	if len(c.brokers) == 0 || c.topic == "" {
+		return
 	}
-
-	ticker := time.NewTicker(c.commitFlushInterval)
-	defer ticker.Stop()
-
+	if c.metadataReady.Load() {
+		return
+	}
+	dialer := &kafka.Dialer{Timeout: 3 * time.Second, ClientID: "nonoka-metadata-probe"}
 	for {
+		var lastErr error
+		for _, broker := range c.brokers {
+			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			_, err := dialer.LookupPartitions(probeCtx, "tcp", broker, c.topic)
+			cancel()
+			if err == nil {
+				c.metadataReady.Store(true)
+				c.log.Debugf("kafka topic metadata ready: topic=%s broker=%s", c.topic, broker)
+				return
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				return
+			}
+		}
+		if c.isStopped() || ctx.Err() != nil {
+			return
+		}
+		c.log.Debugf("kafka topic metadata not ready yet: topic=%s err=%v", c.topic, lastErr)
 		select {
+		case <-time.After(2 * time.Second):
 		case <-ctx.Done():
-			commitOnShutdown()
 			return
 		case <-c.stopCh:
-			commitOnShutdown()
 			return
-		case <-ticker.C:
-			commit(ctx)
-		case msg, ok := <-ch:
-			if !ok {
-				commitOnShutdown()
-				return
-			}
-			// Only append to pending commits if the message was fully processed
-			// (successfully or moved to DLQ). If processing was interrupted by
-			// shutdown/context cancellation, do not commit so it will be
-			// redelivered. Stop the loop: continuing could process a later
-			// offset and commit past the skipped message.
-			if !c.handleMessage(ctx, msg) {
-				commitOnShutdown()
-				return
-			}
-			pending = append(pending, msg)
-			if len(pending) >= c.commitBatchSize {
-				commit(ctx)
-			}
 		}
 	}
 }
@@ -465,6 +496,49 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafka.Message) bool {
 	return true
 }
 
+// handleBatch tries the batch handler once, then falls back to the normal
+// per-message retry/DLQ path. The fallback is important: a batch handler may
+// fail because one message is poison, and we must not lose the other messages
+// or skip DLQ accounting. Batch and per-message paths are idempotent by
+// client_msg_id, so a partial batch followed by fallback is safe.
+func (c *Consumer) handleBatch(ctx context.Context, msgs []kafka.Message) bool {
+	if len(msgs) == 0 {
+		return true
+	}
+	if c.batchHandler == nil || len(msgs) == 1 {
+		for _, msg := range msgs {
+			if !c.handleMessage(ctx, msg) {
+				return false
+			}
+		}
+		return true
+	}
+
+	handlerCtx, cancel := context.WithTimeout(ctx, c.handlerTimeout)
+	err := c.batchHandler(handlerCtx, msgs)
+	cancel()
+	if err == nil {
+		return true
+	}
+	if c.isStopped() || (errors.Is(err, context.Canceled) && ctx.Err() != nil) {
+		return false
+	}
+	if c.handler == nil {
+		c.log.Errorf("batch handler failed and no per-message handler is configured: key=%s err=%v",
+			string(msgs[0].Key), err)
+		return false
+	}
+
+	c.log.Warnf("batch handler failed; falling back to per-message handling: count=%d key=%s err=%v",
+		len(msgs), string(msgs[0].Key), err)
+	for _, msg := range msgs {
+		if !c.handleMessage(ctx, msg) {
+			return false
+		}
+	}
+	return true
+}
+
 // invokeHandler contains a panic from one message so the worker remains
 // alive. Letting it escape the goroutine would silently kill that partition's
 // consumer and stall the reader when its queue fills.
@@ -535,15 +609,44 @@ func (c *Consumer) SetHandler(handler MessageHandler) {
 	c.handler = handler
 }
 
+// SetBatchHandler enables same-key batching. The handler receives up to
+// batchSize messages in one call. A batchSize below 2 disables batching and
+// keeps the per-message path. Must be called before Start.
+func (c *Consumer) SetBatchHandler(handler BatchMessageHandler, batchSize int) {
+	c.batchHandler = handler
+	if batchSize < 2 {
+		batchSize = 0
+	}
+	c.batchSize = batchSize
+}
+
 // Stop stops the consumer.
 func (c *Consumer) Stop() error {
 	c.stopped.Store(true)
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
 	})
-	if err := c.reader.Close(); err != nil {
-		_ = c.dlqWriter.Close()
-		return err
+	// Unblock FetchMessage without closing the reader yet: Start still needs
+	// the reader to commit the drained low-watermark offsets.
+	c.lifecycleMu.Lock()
+	fetchCancel := c.fetchCancel
+	c.lifecycleMu.Unlock()
+	if fetchCancel != nil {
+		fetchCancel()
 	}
-	return c.dlqWriter.Close()
+	var closeErr error
+	if c.started.Load() {
+		select {
+		case <-c.doneCh:
+		case <-time.After(40 * time.Second):
+			c.log.Warn("consumer stop grace elapsed; uncommitted messages will be redelivered")
+		}
+	}
+	if err := c.reader.Close(); err != nil {
+		closeErr = err
+	}
+	if err := c.dlqWriter.Close(); err != nil && closeErr == nil {
+		closeErr = err
+	}
+	return closeErr
 }

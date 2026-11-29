@@ -5,6 +5,10 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
+
+	"github.com/go-kratos/kratos/v2/log"
+	"github.com/segmentio/kafka-go"
 )
 
 func TestIsTransientHandlerError(t *testing.T) {
@@ -24,5 +28,57 @@ func TestIsTransientHandlerError(t *testing.T) {
 				t.Fatalf("isTransientHandlerError(%v) = %v, want %v", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandleBatchFallsBackPerMessage(t *testing.T) {
+	var batchCalls, messageCalls int
+	c := &Consumer{
+		handler: func(context.Context, []byte, []byte, map[string]string) error {
+			messageCalls++
+			return nil
+		},
+		batchHandler: func(context.Context, []kafka.Message) error {
+			batchCalls++
+			return errors.New("batch path failed")
+		},
+		handlerTimeout: time.Second,
+		log:            log.NewHelper(log.DefaultLogger),
+	}
+	msgs := []kafka.Message{
+		{Key: []byte("grp_1"), Value: []byte("a")},
+		{Key: []byte("grp_1"), Value: []byte("b")},
+	}
+	if !c.handleBatch(context.Background(), msgs) {
+		t.Fatal("handleBatch should return true after a successful per-message fallback")
+	}
+	if batchCalls != 1 || messageCalls != 2 {
+		t.Fatalf("batchCalls=%d messageCalls=%d, want 1 and 2", batchCalls, messageCalls)
+	}
+}
+
+func TestHandleBatchUsesBatchHandlerWhenItSucceeds(t *testing.T) {
+	var batchCalls, messageCalls int
+	c := &Consumer{
+		handler: func(context.Context, []byte, []byte, map[string]string) error {
+			messageCalls++
+			return nil
+		},
+		batchHandler: func(context.Context, []kafka.Message) error {
+			batchCalls++
+			return nil
+		},
+		handlerTimeout: time.Second,
+		log:            log.NewHelper(log.DefaultLogger),
+	}
+	msgs := []kafka.Message{
+		{Key: []byte("grp_1"), Value: []byte("a")},
+		{Key: []byte("grp_1"), Value: []byte("b")},
+	}
+	if !c.handleBatch(context.Background(), msgs) {
+		t.Fatal("handleBatch failed")
+	}
+	if batchCalls != 1 || messageCalls != 0 {
+		t.Fatalf("batchCalls=%d messageCalls=%d, want 1 and 0", batchCalls, messageCalls)
 	}
 }

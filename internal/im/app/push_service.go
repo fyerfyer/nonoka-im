@@ -24,6 +24,18 @@ type PushService struct {
 	receiptBatchSize    int
 	receiptBatchTimeout time.Duration
 	batcher             *receiptBatcher
+
+	groupBuckets int
+	groupQueue   int
+	bucketChs    []chan groupDelivery
+	bucketStopCh chan struct{}
+	bucketOnce   sync.Once
+	bucketWg     sync.WaitGroup
+}
+
+type groupDelivery struct {
+	msg        *domain.PushMessage
+	recipients []int64
 }
 
 func (s *PushService) log() *log.Helper {
@@ -44,25 +56,82 @@ func (s *PushService) ConfigureReceipts(batchSize int, timeout time.Duration) {
 	}
 }
 
+// ConfigureGroupFanout sets the number of recipient buckets used to parallelize
+// one group message's fan-out. A topic's messages are enqueued to the buckets in
+// order, and a user always maps to one bucket, so per-user delivery order is
+// preserved. Must be called before Start.
+//
+// Bucketing does not divide the message rate: every bucket contains some of a
+// message's recipients, so N buckets means N gRPC calls per message on the same
+// hot topic. The gateway's BatchPushToUsers already parallelizes inside one
+// call. Keep this at 1 unless a measured large-group fan-out says otherwise.
+func (s *PushService) ConfigureGroupFanout(buckets, queue int) {
+	if buckets > 0 {
+		s.groupBuckets = buckets
+	}
+	if queue > 0 {
+		s.groupQueue = queue
+	}
+}
+
 func (s *PushService) Start(ctx context.Context) {
-	if s.batcher != nil || s.Pusher == nil {
+	if s.Pusher == nil {
 		return
 	}
-	size, timeout := s.receiptBatchSize, s.receiptBatchTimeout
-	if size <= 0 {
-		size = 32
+	if s.batcher == nil {
+		size, timeout := s.receiptBatchSize, s.receiptBatchTimeout
+		if size <= 0 {
+			size = 32
+		}
+		if timeout <= 0 {
+			timeout = 10 * time.Millisecond
+		}
+		s.batcher = newReceiptBatcher(s, size, timeout, s.log().Logger())
+		s.batcher.Start(ctx)
 	}
-	if timeout <= 0 {
-		timeout = 10 * time.Millisecond
-	}
-	s.batcher = newReceiptBatcher(s, size, timeout, s.log().Logger())
-	s.batcher.Start(ctx)
+	s.startGroupBuckets(ctx)
 }
 
 func (s *PushService) Stop() {
+	if s.bucketStopCh != nil {
+		s.bucketOnce.Do(func() { close(s.bucketStopCh) })
+		s.bucketWg.Wait()
+	}
 	if s.batcher != nil {
 		s.batcher.Stop()
 		s.batcher = nil
+	}
+}
+
+func (s *PushService) startGroupBuckets(ctx context.Context) {
+	if s.groupBuckets <= 0 {
+		s.groupBuckets = 16
+	}
+	if s.groupQueue <= 0 {
+		s.groupQueue = 256
+	}
+	if len(s.bucketChs) == s.groupBuckets {
+		return
+	}
+	s.bucketStopCh = make(chan struct{})
+	s.bucketChs = make([]chan groupDelivery, s.groupBuckets)
+	for i := range s.bucketChs {
+		ch := make(chan groupDelivery, s.groupQueue)
+		s.bucketChs[i] = ch
+		s.bucketWg.Add(1)
+		go func() {
+			defer s.bucketWg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-s.bucketStopCh:
+					return
+				case task := <-ch:
+					s.runBucketTask(task)
+				}
+			}
+		}()
 	}
 }
 
@@ -104,50 +173,91 @@ func (s *PushService) deliverP2POrSystem(ctx context.Context, msg *domain.Messag
 
 func (s *PushService) deliverGroup(ctx context.Context, msg *domain.Message) {
 	push := buildPushMessage(msg)
-	mentions := s.humanRecipients(ctx, msg.MentionedUserIDs)
-	if len(mentions) > 0 && s.Pusher != nil {
-		if _, failed, err := s.Pusher.BatchPushToUsers(ctx, mentions, push); err != nil {
-			s.log().Warnf("push mentions to online users failed: %v", err)
-			s.handleFailedPushes(ctx, mentions, push)
-		} else {
-			s.handleFailedPushes(ctx, failed, push)
-		}
-	}
-	if s.GroupMembers != nil && s.Pusher != nil {
+	// Mentioned users and ordinary group members receive the same message; the
+	// mention metadata is carried on the payload. Union them once instead of
+	// making two RPCs per message.
+	recipients := append([]int64(nil), msg.MentionedUserIDs...)
+	if s.GroupMembers != nil {
 		groupID, err := domain.ExtractGroupID(msg.Topic)
 		if err != nil {
 			s.log().Warnf("extract group id failed: %v", err)
-			return
-		}
-		memberIDs, err := s.GroupMembers.GetGroupMembers(ctx, groupID)
-		if err != nil {
+		} else if memberIDs, err := s.GroupMembers.GetGroupMembers(ctx, groupID); err != nil {
 			s.log().Warnf("get group members failed: %v", err)
-			return
-		}
-		mentioned := make(map[int64]struct{}, len(msg.MentionedUserIDs))
-		for _, id := range msg.MentionedUserIDs {
-			mentioned[id] = struct{}{}
-		}
-		recipients := make([]int64, 0, len(memberIDs))
-		for _, id := range memberIDs {
-			if _, ok := mentioned[id]; ok {
-				continue
-			}
-			recipients = append(recipients, id)
-		}
-		// Keep the sender in the fan-out so their other devices see the
-		// message; clients dedupe their own local echo by client_msg_id.
-		recipients = uniqueUserIDs(recipients)
-		recipients = s.humanRecipients(ctx, recipients)
-		if len(recipients) > 0 {
-			if _, failed, err := s.Pusher.BatchPushToUsers(ctx, recipients, push); err != nil {
-				s.log().Warnf("push group message to online users failed: %v", err)
-			} else {
-				s.handleFailedPushes(ctx, failed, push)
-			}
+		} else {
+			recipients = append(recipients, memberIDs...)
 		}
 	}
+	recipients = uniqueUserIDs(recipients)
+	recipients = s.humanRecipients(ctx, recipients)
+	if len(recipients) > 0 && s.Pusher != nil {
+		s.enqueueGroup(ctx, push, recipients)
+	}
 	s.pushSendReceipt(msg)
+}
+
+// enqueueGroup splits one group fan-out across recipient buckets. The per-topic
+// push shard calls this in sequence, so a given user's messages enter the same
+// bucket in topic_seq order. A full bucket drops the push (the message is
+// durable and pull/gap-sync recovers it) rather than blocking every other topic
+// on the shard.
+func (s *PushService) runBucketTask(task groupDelivery) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log().Errorf("group fan-out panic recovered: topic=%s users=%d err=%v", task.msg.Topic, len(task.recipients), r)
+		}
+	}()
+	pushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.pushRecipients(pushCtx, task.msg, task.recipients)
+}
+
+func (s *PushService) enqueueGroup(ctx context.Context, msg *domain.PushMessage, recipients []int64) {
+	if s.groupBuckets <= 1 || len(s.bucketChs) != s.groupBuckets {
+		s.pushRecipients(ctx, msg, recipients)
+		return
+	}
+	bucketed := make([][]int64, s.groupBuckets)
+	for _, uid := range recipients {
+		idx := int(uint64(uid) % uint64(s.groupBuckets))
+		bucketed[idx] = append(bucketed[idx], uid)
+	}
+	for i, ids := range bucketed {
+		if len(ids) == 0 {
+			continue
+		}
+		task := groupDelivery{msg: msg, recipients: ids}
+		select {
+		case s.bucketChs[i] <- task:
+			continue
+		default:
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case s.bucketChs[i] <- task:
+			timer.Stop()
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			if s.Metrics != nil {
+				s.Metrics.IncPushDropped()
+			}
+			s.log().Warnf("group fan-out bucket full; dropping push: topic=%s bucket=%d users=%d", msg.Topic, i, len(ids))
+		}
+	}
+}
+
+// pushRecipients delivers one message to a subset of recipients.
+func (s *PushService) pushRecipients(ctx context.Context, msg *domain.PushMessage, recipients []int64) {
+	if len(recipients) == 0 || s.Pusher == nil {
+		return
+	}
+	if _, failed, err := s.Pusher.BatchPushToUsers(ctx, recipients, msg); err != nil {
+		s.log().Warnf("push group message to online users failed: %v", err)
+		s.handleFailedPushes(ctx, recipients, msg)
+	} else {
+		s.handleFailedPushes(ctx, failed, msg)
+	}
 }
 
 func (s *PushService) pushSendReceipt(msg *domain.Message) {

@@ -126,6 +126,33 @@ type ConversationRepository interface {
 	MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error
 }
 
+// ConversationUpdate is one persisted message that should be reflected in the
+// per-user conversation summaries. It is queued asynchronously so the Kafka
+// consume path does not wait for PostgreSQL.
+type ConversationUpdate struct {
+	Message      domain.Message
+	RecipientIDs []int64
+	IsGroup      bool
+	GroupMembers []int64
+	// Duplicate is true for a replayed client_msg_id. The summary cursor and
+	// preview may still be repaired, but unread must not be incremented twice.
+	Duplicate bool
+}
+
+// ConversationUnreadRepository is an optional extension used by the
+// coalescer. It carries the number of genuinely new messages per user, so
+// unread does not depend on sequence density (the sequence allocator can leave
+// gaps when a worker restarts).
+type ConversationUnreadRepository interface {
+	UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error
+}
+
+// ConversationQueue accepts summary updates. Implementations coalesce updates
+// per topic; the no-op/absent implementation falls back to a synchronous write.
+type ConversationQueue interface {
+	Enqueue(update ConversationUpdate)
+}
+
 // GroupRepository persists groups and membership.
 type GroupRepository interface {
 	CreateGroup(ctx context.Context, name string, ownerID int64, memberIDs []int64) (*domain.Group, error)

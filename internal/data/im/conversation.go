@@ -51,6 +51,18 @@ func NewConversationRepo(db *gorm.DB, logger log.Logger) ConversationRepo {
 // It replaces the old SELECT + UPDATE + INSERT loop (which was O(recipients)
 // round trips) with a single multi-row INSERT ... ON CONFLICT.
 func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error {
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil)
+}
+
+// UpsertConversationsWithUnread is the coalescer path. unread carries the
+// number of genuinely new messages per recipient in this flush; because the
+// sequence allocator can leave gaps, unread must not be derived from seq
+// subtraction.
+func (r *conversationRepo) UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread)
+}
+
+func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
 	if msg == nil || msg.Topic == "" || len(userIDs) == 0 {
 		return nil
 	}
@@ -106,39 +118,40 @@ func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []in
 		}
 		chunk := unique[start:end]
 		values := make([]string, 0, len(chunk))
-		args := make([]any, 0, len(chunk)*12+2)
+		args := make([]any, 0, len(chunk)*12+1)
 		for _, userID := range chunk {
 			lastReadSeq := uint64(0)
-			unread := int32(1)
+			delta := int32(0)
 			if userID == msg.SenderID {
 				lastReadSeq = topicSeq
-				unread = 0
+			} else if unread != nil {
+				delta = unread[userID]
+			} else {
+				// Direct/synchronous fallback: one message means one unread.
+				delta = 1
 			}
 			values = append(values, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 			args = append(args,
 				userID, msg.Topic, convType, peerIDs[userID], peerNames[userID],
-				preview, msg.Timestamp, topicSeq, lastReadSeq, unread, now, now,
+				preview, msg.Timestamp, topicSeq, lastReadSeq, delta, now, now,
 			)
 		}
-		args = append(args, msg.SenderID, msg.SenderID)
+		args = append(args, msg.SenderID)
 		query := fmt.Sprintf(`
 			INSERT INTO conversations
 				(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
 			VALUES %s
 			ON CONFLICT (user_id, topic) DO UPDATE SET
-				type = EXCLUDED.type,
-				peer_id = EXCLUDED.peer_id,
+				type = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.type ELSE conversations.type END,
+				peer_id = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.peer_id ELSE conversations.peer_id END,
 				peer_username = CASE WHEN EXCLUDED.peer_username <> '' THEN EXCLUDED.peer_username ELSE conversations.peer_username END,
 				last_msg_preview = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_preview ELSE conversations.last_msg_preview END,
 				last_msg_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_at ELSE conversations.last_msg_at END,
 				last_seq = GREATEST(conversations.last_seq, EXCLUDED.last_seq),
 				last_read_seq = CASE WHEN EXCLUDED.user_id = ? THEN GREATEST(conversations.last_read_seq, EXCLUDED.last_read_seq) ELSE conversations.last_read_seq END,
-				unread_count = CASE
-					WHEN EXCLUDED.last_seq > conversations.last_seq THEN
-						CASE WHEN EXCLUDED.user_id = ? THEN 0 ELSE conversations.unread_count + 1 END
-					ELSE conversations.unread_count
-				END,
-				updated_at = EXCLUDED.updated_at
+				unread_count = GREATEST(0, conversations.unread_count +
+					CASE WHEN EXCLUDED.last_seq > conversations.last_seq THEN EXCLUDED.unread_count ELSE 0 END),
+				updated_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.updated_at ELSE conversations.updated_at END
 		`, strings.Join(values, ", "))
 		if err := r.db.WithContext(ctx).Exec(query, args...).Error; err != nil {
 			return fmt.Errorf("upsert conversations: %w", err)

@@ -12,11 +12,24 @@ import (
 	"time"
 )
 
-// SaveP2PMessage saves a P2P message using write扩散.
-// Writes the message to the receiver's inbox.
-// Returns isDuplicate=true if the message already exists (idempotent).
+// saveP2P persists both participant copies of a P2P message.
+//
+// The happy path is one unordered InsertMany: no pre-read and no Mongo
+// transaction. The unique (user_id, client_msg_id) index makes retries safe.
+// Only a duplicate/partial-write path does the read-repair work and reuses the
+// canonical msg_id/topic_seq.
 func (s *Store) saveP2P(ctx context.Context, msg *domain.Message) ([]int64, bool, error) {
-	msgID, topicSeq := msg.ID, msg.TopicSeq
+	return s.saveP2PWithPrecheck(ctx, msg, false)
+}
+
+// saveP2PPrechecked is used inside a transaction. Mongo aborts a transaction
+// as soon as an insert hits a duplicate key, so the idempotency read must run
+// before the insert on that path.
+func (s *Store) saveP2PPrechecked(ctx context.Context, msg *domain.Message) ([]int64, bool, error) {
+	return s.saveP2PWithPrecheck(ctx, msg, true)
+}
+
+func (s *Store) saveP2PWithPrecheck(ctx context.Context, msg *domain.Message, precheck bool) ([]int64, bool, error) {
 	s.incMongoOp(CollectionInboxes, "insert")
 	uid1, uid2, err := domain.ExtractUserIDsFromP2PTopic(msg.GetTopic())
 	if err != nil {
@@ -30,64 +43,135 @@ func (s *Store) saveP2P(ctx context.Context, msg *domain.Message) ([]int64, bool
 		receiverID = uid1
 	}
 	recipients := []int64{receiverID, msg.GetSenderId()}
+	if receiverID == msg.GetSenderId() {
+		// Note-to-self: one inbox row, not two identical docs that always
+		// collide on the unique index and take the repair path.
+		recipients = []int64{msg.GetSenderId()}
+	}
 
-	// The two inbox copies are one logical message. A retry after a partial
-	// write must reuse the original msg_id/topic_seq instead of allocating a
-	// new sequence and leaving the participants on different sequences.
+	now := time.Now()
+	if precheck {
+		existing, findErr := s.findP2PExisting(ctx, msg.GetTopic(), msg.GetClientMsgId(), uid1, uid2)
+		if findErr != nil {
+			return nil, false, findErr
+		}
+		if len(existing) > 0 {
+			dup, repairErr := s.repairP2P(ctx, msg, recipients, existing, now)
+			return recipients, dup, repairErr
+		}
+	}
+
+	docs := make([]interface{}, 0, len(recipients))
+	for _, userID := range recipients {
+		docs = append(docs, s.p2pInboxRow(msg, userID, now))
+	}
+	if _, err := s.collection(CollectionInboxes).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false)); err == nil {
+		s.log.Debugf("p2p message saved: msg_id=%d, topic=%s, receiver=%d, sender=%d", msg.ID, msg.GetTopic(), receiverID, msg.GetSenderId())
+		return recipients, false, nil
+	} else if !IsDuplicateError(err) {
+		return nil, false, fmt.Errorf("insert p2p inbox messages: %w", err)
+	}
+
 	existing, err := s.findP2PExisting(ctx, msg.GetTopic(), msg.GetClientMsgId(), uid1, uid2)
 	if err != nil {
 		return nil, false, err
 	}
-	for _, row := range existing {
-		msgID, topicSeq = row.MsgID, row.TopicSeq
-		break
+	if len(existing) == 0 {
+		return nil, false, fmt.Errorf("p2p insert hit duplicate key but no existing client_msg_id row: topic=%s client_msg_id=%s", msg.GetTopic(), msg.GetClientMsgId())
 	}
-	if len(existing) == len(recipients) {
-		s.cacheMessageSender(ctx, msg.GetTopic(), topicSeq, msg.GetSenderId())
+	dup, repairErr := s.repairP2P(ctx, msg, recipients, existing, now)
+	return recipients, dup, repairErr
+}
+
+// repairP2P normalizes both participant rows to one canonical msg_id/seq. It
+// returns duplicate=true only when both rows already matched the canonical
+// values; a repaired partial/mismatched write must still be pushed.
+func (s *Store) repairP2P(ctx context.Context, msg *domain.Message, recipients []int64, existing map[int64]*inboxMessageRow, now time.Time) (bool, error) {
+	// Pick the canonical row deterministically by participant order. A map
+	// iteration would make retries disagree about which seq is canonical.
+	canonicalID, canonicalSeq := msg.ID, msg.TopicSeq
+	for _, userID := range recipients {
+		if row, ok := existing[userID]; ok && row.MsgID != 0 {
+			canonicalID, canonicalSeq = row.MsgID, row.TopicSeq
+			break
+		}
+	}
+	msg.ID, msg.TopicSeq = canonicalID, canonicalSeq
+
+	allCanonical := len(existing) == len(recipients)
+	if allCanonical {
+		for _, userID := range recipients {
+			row, ok := existing[userID]
+			if !ok || row.MsgID != canonicalID || row.TopicSeq != canonicalSeq {
+				allCanonical = false
+				break
+			}
+		}
+	}
+	if allCanonical {
 		s.log.Debugf("duplicate p2p message ignored: client_msg_id=%s, sender=%d",
 			msg.GetClientMsgId(), msg.GetSenderId())
-		return recipients, true, nil
+		return true, nil
 	}
-	msg.ID, msg.TopicSeq = msgID, topicSeq
 
-	now := time.Now()
-	docs := make([]interface{}, 0, len(recipients))
 	for _, userID := range recipients {
-		if _, done := existing[userID]; done {
+		if row, ok := existing[userID]; ok && row.MsgID == canonicalID && row.TopicSeq == canonicalSeq {
 			continue
 		}
-		docs = append(docs, &inboxMessageRow{
-			UserID:      userID,
-			MsgID:       msgID,
-			Topic:       msg.GetTopic(),
-			SenderID:    msg.GetSenderId(),
-			MsgType:     msg.GetMsgType(),
-			Content:     msg.GetContent(),
-			ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
-			Timestamp:   msg.GetTimestamp(),
-			TopicSeq:    topicSeq,
-			ClientMsgID: msg.GetClientMsgId(),
-			Read:        userID == msg.GetSenderId(), // sender's own copy is considered read
-			CreatedAt:   now,
-		})
-	}
-	if len(docs) > 0 {
-		if _, err = s.collection(CollectionInboxes).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false)); err != nil {
-			// A concurrent delivery can win the unique index between the
-			// pre-check and insert. Let the caller retry; the next attempt
-			// observes the existing row and repairs only the missing copy.
-			return nil, false, fmt.Errorf("insert p2p inbox messages: %w", err)
+		// Remove any copy for this client id that is not the canonical
+		// (msg_id, topic_seq) pair (including a mismatched participant left by
+		// a partial write that reused the canonical seq with a newer msg_id).
+		if _, delErr := s.collection(CollectionInboxes).DeleteOne(ctx, bson.M{
+			"user_id": userID, "topic": msg.GetTopic(), "client_msg_id": msg.GetClientMsgId(),
+			"$or": []bson.M{
+				{"topic_seq": bson.M{"$ne": canonicalSeq}},
+				{"msg_id": bson.M{"$ne": canonicalID}},
+			},
+		}); delErr != nil {
+			return false, fmt.Errorf("repair p2p inbox stray copy: %w", delErr)
+		}
+		if _, insErr := s.collection(CollectionInboxes).InsertOne(ctx, s.p2pInboxRow(msg, userID, now)); insErr != nil {
+			if !IsDuplicateError(insErr) {
+				return false, fmt.Errorf("repair p2p inbox copy: %w", insErr)
+			}
+			// A duplicate here is only safe when the existing row is the same
+			// logical message (a concurrent repair won the race).
+			var row inboxMessageRow
+			if findErr := s.collection(CollectionInboxes).FindOne(ctx, bson.M{
+				"user_id": userID, "topic": msg.GetTopic(), "topic_seq": canonicalSeq,
+			}).Decode(&row); findErr != nil {
+				return false, fmt.Errorf("verify repaired p2p inbox copy: %w", findErr)
+			}
+			if row.ClientMsgID != msg.GetClientMsgId() || row.MsgID != canonicalID {
+				return false, fmt.Errorf("p2p inbox seq collision: topic=%s seq=%d existing_msg=%d existing_client=%s",
+					msg.GetTopic(), canonicalSeq, row.MsgID, row.ClientMsgID)
+			}
 		}
 	}
+	s.log.Debugf("repaired p2p message: msg_id=%d, topic=%s, seq=%d", msg.ID, msg.GetTopic(), msg.TopicSeq)
+	return false, nil
+}
 
-	s.cacheMessageSender(ctx, msg.GetTopic(), topicSeq, msg.GetSenderId())
-	s.log.Debugf("p2p message saved: msg_id=%d, topic=%s, receiver=%d, sender=%d", msgID, msg.GetTopic(), receiverID, msg.GetSenderId())
-	return recipients, false, nil
+func (s *Store) p2pInboxRow(msg *domain.Message, userID int64, now time.Time) *inboxMessageRow {
+	return &inboxMessageRow{
+		UserID:      userID,
+		MsgID:       msg.ID,
+		Topic:       msg.GetTopic(),
+		SenderID:    msg.GetSenderId(),
+		MsgType:     msg.GetMsgType(),
+		Content:     msg.GetContent(),
+		ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
+		Timestamp:   msg.GetTimestamp(),
+		TopicSeq:    msg.TopicSeq,
+		ClientMsgID: msg.GetClientMsgId(),
+		Read:        userID == msg.GetSenderId(), // sender's own copy is considered read
+		CreatedAt:   now,
+	}
 }
 
 // findP2PExisting returns the participant inbox rows that already exist for a
-// client idempotency key. It is the first statement in the message transaction
-// so a retry does not hit a duplicate-key abort inside MongoDB.
+// client idempotency key. It is only called on the duplicate/repair path; the
+// normal write is a single unordered InsertMany.
 func (s *Store) findP2PExisting(ctx context.Context, topic, clientMsgID string, userIDs ...int64) (map[int64]*inboxMessageRow, error) {
 	out := make(map[int64]*inboxMessageRow, len(userIDs))
 	if clientMsgID == "" || len(userIDs) == 0 {
@@ -111,6 +195,24 @@ func (s *Store) findP2PExisting(ctx context.Context, topic, clientMsgID string, 
 		return nil, fmt.Errorf("iterate existing p2p inbox messages: %w", err)
 	}
 	return out, nil
+}
+
+// saveGroupPrechecked is the transactional-path variant. Mongo aborts a
+// transaction on a duplicate-key insert, so the client_msg_id lookup must run
+// before the insert.
+func (s *Store) saveGroupPrechecked(ctx context.Context, msg *domain.Message) (bool, error) {
+	if msg.GetClientMsgId() != "" {
+		n, err := s.collection(CollectionMessages).CountDocuments(ctx, bson.M{
+			"topic": msg.GetTopic(), "sender_id": msg.GetSenderId(), "client_msg_id": msg.GetClientMsgId(),
+		})
+		if err != nil {
+			return false, fmt.Errorf("precheck group duplicate: %w", err)
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return s.saveGroup(ctx, msg)
 }
 
 // SaveGroupMessage saves a group message using read扩散.
@@ -157,7 +259,6 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 		return false, fmt.Errorf("insert group message: %w", err)
 	}
 
-	s.cacheMessageSender(ctx, msg.GetTopic(), topicSeq, msg.GetSenderId())
 	s.log.Debugf("group message saved: msg_id=%d, topic=%s", msgID, msg.GetTopic())
 	return false, nil
 }
@@ -223,9 +324,6 @@ func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) (int
 		return 0, false, fmt.Errorf("insert group message batch: %w", err)
 	}
 
-	for _, msg := range msgs {
-		s.cacheMessageSender(ctx, msg.GetTopic(), msg.TopicSeq, msg.GetSenderId())
-	}
 	s.log.Debugf("group message batch saved: count=%d", len(msgs))
 	return len(msgs), false, nil
 }
@@ -291,7 +389,6 @@ func (s *Store) SaveSystem(ctx context.Context, msg *domain.Message) ([]int64, b
 		return nil, false, fmt.Errorf("insert system inbox message: %w", err)
 	}
 
-	s.cacheMessageSender(ctx, msg.GetTopic(), topicSeq, msg.GetSenderId())
 	s.enqueueSearchBestEffort(ctx, msg)
 	return []int64{targetUID}, false, nil
 }

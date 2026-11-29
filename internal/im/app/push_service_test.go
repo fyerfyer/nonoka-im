@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"nonoka-im/internal/im/domain"
 )
@@ -36,5 +37,125 @@ func TestPushServiceIncludesSenderForMultiDevice(t *testing.T) {
 	}, []int64{2, 1})
 	if len(pusher.users) != 2 || pusher.users[0] != 2 || pusher.users[1] != 1 {
 		t.Fatalf("sender device was not included: %v", pusher.users)
+	}
+}
+
+type staticGroupMembers struct{ ids []int64 }
+
+func (s staticGroupMembers) GetGroupMembers(context.Context, string) ([]int64, error) {
+	return append([]int64(nil), s.ids...), nil
+}
+
+func TestPushServiceGroupFanoutBucketsDeduplicatesRecipients(t *testing.T) {
+	pusher := &recordingPusher{}
+	members := make([]int64, 0, 100)
+	for id := int64(1); id <= 100; id++ {
+		members = append(members, id)
+	}
+	svc := &PushService{Pusher: pusher, GroupMembers: staticGroupMembers{ids: members}}
+	svc.ConfigureGroupFanout(4, 32)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.Start(ctx)
+	defer svc.Stop()
+
+	msg := &domain.Message{
+		ID: 1, Topic: "grp_abc", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("hello"), TopicSeq: 5, ClientMsgID: "c1",
+		MentionedUserIDs: []int64{2, 3},
+	}
+	svc.deliverGroup(ctx, msg)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pusher.mu.Lock()
+		n := len(pusher.users)
+		pusher.mu.Unlock()
+		if n >= len(members) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fan-out delivered %d users, want %d", n, len(members))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pusher.mu.Lock()
+	defer pusher.mu.Unlock()
+	seen := make(map[int64]int, len(pusher.users))
+	for _, id := range pusher.users {
+		seen[id]++
+	}
+	for _, id := range members {
+		if seen[id] != 1 {
+			t.Fatalf("user %d delivered %d times, want once", id, seen[id])
+		}
+	}
+}
+
+type seqRecordingPusher struct {
+	mu      sync.Mutex
+	perUser map[int64][]uint64
+}
+
+func (p *seqRecordingPusher) BatchPushToUsers(_ context.Context, userIDs []int64, msg *domain.PushMessage) (int32, []int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.perUser == nil {
+		p.perUser = make(map[int64][]uint64)
+	}
+	for _, id := range userIDs {
+		p.perUser[id] = append(p.perUser[id], msg.TopicSeq)
+	}
+	return int32(len(userIDs)), nil, nil
+}
+func (p *seqRecordingPusher) PushReceiptToUser(context.Context, int64, *domain.SendReceipt) (int32, error) {
+	return 1, nil
+}
+func (p *seqRecordingPusher) BatchPushReceiptsToUsers(context.Context, []domain.ReceiptBatchItem) (int32, []domain.ReceiptFailure, error) {
+	return 0, nil, nil
+}
+func (p *seqRecordingPusher) Close() error { return nil }
+
+func TestPushServiceGroupFanoutPreservesPerUserOrder(t *testing.T) {
+	pusher := &seqRecordingPusher{}
+	members := []int64{1, 2, 3, 4, 5, 6, 7, 8}
+	svc := &PushService{Pusher: pusher, GroupMembers: staticGroupMembers{ids: members}}
+	svc.ConfigureGroupFanout(4, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.Start(ctx)
+	defer svc.Stop()
+
+	for seq := uint64(1); seq <= 2; seq++ {
+		svc.deliverGroup(ctx, &domain.Message{
+			ID: int64(seq), Topic: "grp_order", SenderID: 1, Type: domain.MessageTypeText,
+			Content: []byte("x"), TopicSeq: seq, ClientMsgID: "c",
+		})
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pusher.mu.Lock()
+		ready := true
+		for _, id := range members {
+			if len(pusher.perUser[id]) < 2 {
+				ready = false
+				break
+			}
+		}
+		pusher.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for ordered fan-out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pusher.mu.Lock()
+	defer pusher.mu.Unlock()
+	for _, id := range members {
+		got := pusher.perUser[id]
+		if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+			t.Fatalf("user %d seq order=%v want [1 2]", id, got)
+		}
 	}
 }

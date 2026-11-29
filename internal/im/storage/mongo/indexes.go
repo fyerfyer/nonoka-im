@@ -45,6 +45,8 @@ func (s *Store) EnsureIndexesWithRetry(ctx context.Context, logger log.Logger, a
 
 // EnsureIndexes creates necessary indexes. It skips indexes that already exist
 // and does NOT drop existing indexes, making it safe for production use.
+// Search-only indexes are created when the Store was configured for the
+// MongoDB search backend (see SetSearchIndexes).
 func (s *Store) EnsureIndexes(ctx context.Context) error {
 	// Index for group messages: topic + topic_seq
 	if err := s.createIndex(ctx, CollectionMessages, "topic_seq_unique", mongo.IndexModel{
@@ -54,20 +56,26 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create messages index: %w", err)
 	}
 
-	// Unique index on client_msg_id + sender_id for deduplication (messages collection)
-	if err := s.createIndex(ctx, CollectionMessages, "client_msg_id_dedup", mongo.IndexModel{
-		Keys: bson.D{{Key: "sender_id", Value: 1}, {Key: "client_msg_id", Value: 1}},
+	// Unique index on topic + sender_id + client_msg_id. Including the topic
+	// keeps the index compatible with a future `{topic: "hashed"}` shard key;
+	// a unique (sender_id, client_msg_id) index cannot be created on a sharded
+	// messages collection. Client IDs are still unique per sender and topic.
+	if err := s.createIndex(ctx, CollectionMessages, "client_msg_id_topic_dedup", mongo.IndexModel{
+		Keys: bson.D{
+			{Key: "topic", Value: 1},
+			{Key: "sender_id", Value: 1},
+			{Key: "client_msg_id", Value: 1},
+		},
 		Options: options.Index().SetUnique(true).SetPartialFilterExpression(
 			bson.M{"client_msg_id": bson.M{"$exists": true}},
 		),
 	}); err != nil {
 		return fmt.Errorf("create messages dedup index: %w", err)
 	}
-
-	if err := s.createIndex(ctx, CollectionMessages, "messages_topic_time", mongo.IndexModel{
-		Keys: bson.D{{Key: "topic", Value: 1}, {Key: "timestamp", Value: -1}},
-	}); err != nil {
-		return fmt.Errorf("create messages topic/time index: %w", err)
+	// Remove the old global dedup index after the replacement exists. Ignore
+	// IndexNotFound for fresh databases.
+	if err := s.dropIndexIfExists(ctx, CollectionMessages, "client_msg_id_dedup"); err != nil {
+		return fmt.Errorf("drop legacy messages dedup index: %w", err)
 	}
 
 	// Index for inbox: user_id + topic + topic_seq
@@ -76,12 +84,6 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		Options: options.Index().SetUnique(true),
 	}); err != nil {
 		return fmt.Errorf("create inbox index: %w", err)
-	}
-
-	if err := s.createIndex(ctx, CollectionInboxes, "inbox_topic_time", mongo.IndexModel{
-		Keys: bson.D{{Key: "topic", Value: 1}, {Key: "timestamp", Value: -1}},
-	}); err != nil {
-		return fmt.Errorf("create inbox topic/time index: %w", err)
 	}
 
 	// Recovery reads the highest persisted seq for a topic without a user
@@ -161,7 +163,45 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create search outbox due index: %w", err)
 	}
 
+	for _, spec := range searchIndexPlan(s.searchIndexes) {
+		if err := s.createIndex(ctx, spec.collection, spec.name, mongo.IndexModel{Keys: spec.keys}); err != nil {
+			return fmt.Errorf("create %s index: %w", spec.name, err)
+		}
+	}
+
 	return nil
+}
+
+// searchIndexSpec describes an index that only the MongoDB search backend
+// uses. internal/im/search/mongo.go filters by topic and sorts/range-filters
+// by timestamp on both the messages and inboxes collections.
+type searchIndexSpec struct {
+	collection string
+	name       string
+	keys       bson.D
+}
+
+// searchIndexPlan returns the search-only indexes to create. It returns nil
+// when the MongoDB search backend is not active, so deployments using
+// Meilisearch or no search at all do not pay the write amplification. Existing
+// indexes are never dropped; operators must drop them manually after switching
+// backends.
+func searchIndexPlan(mongoSearchEnabled bool) []searchIndexSpec {
+	if !mongoSearchEnabled {
+		return nil
+	}
+	return []searchIndexSpec{
+		{
+			collection: CollectionMessages,
+			name:       "messages_topic_time",
+			keys:       bson.D{{Key: "topic", Value: 1}, {Key: "timestamp", Value: -1}},
+		},
+		{
+			collection: CollectionInboxes,
+			name:       "inbox_topic_time",
+			keys:       bson.D{{Key: "topic", Value: 1}, {Key: "timestamp", Value: -1}},
+		},
+	}
 }
 
 // createIndex creates an index if it does not already exist. It ignores
@@ -196,6 +236,21 @@ func (s *Store) createIndex(ctx context.Context, collection, indexName string, m
 		if err != nil {
 			return fmt.Errorf("recreate index %s on %s after drop: %w", indexName, collection, err)
 		}
+		return nil
+	}
+	return err
+}
+
+func (s *Store) dropIndexIfExists(ctx context.Context, collection, indexName string) error {
+	err := s.collection(collection).Indexes().DropOne(ctx, indexName)
+	if err == nil {
+		return nil
+	}
+	var cmdErr mongo.CommandError
+	if errors.As(err, &cmdErr) && cmdErr.Code == 27 { // IndexNotFound
+		return nil
+	}
+	if strings.Contains(err.Error(), "index not found") {
 		return nil
 	}
 	return err

@@ -139,3 +139,117 @@ func TestFilterMentionsDropsNonMembersAndDuplicates(t *testing.T) {
 		t.Fatalf("filterMentions = %v, want [6 5]", got)
 	}
 }
+
+type countingIDStub struct{ n int64 }
+
+func (s *countingIDStub) NextID() int64 { s.n++; return s.n }
+
+type countingSeqStub struct{ n uint64 }
+
+func (s *countingSeqStub) NextSeq(context.Context, string) (uint64, error) {
+	s.n++
+	return s.n, nil
+}
+func (s *countingSeqStub) NextSeqBatch(_ context.Context, _ string, count int) ([]uint64, error) {
+	out := make([]uint64, count)
+	for i := range out {
+		s.n++
+		out[i] = s.n
+	}
+	return out, nil
+}
+
+type batchWriterStub struct {
+	MessageWriter
+	batches   [][]*domain.Message
+	mentions  [][]int64
+	backups   int
+	inserted  int
+	duplicate bool
+	batchErr  error
+}
+
+func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) (int, bool, error) {
+	if w.batchErr != nil {
+		return 0, false, w.batchErr
+	}
+	cp := make([]*domain.Message, len(msgs))
+	copy(cp, msgs)
+	w.batches = append(w.batches, cp)
+	if w.inserted > 0 {
+		return w.inserted, w.duplicate, nil
+	}
+	return len(msgs), w.duplicate, nil
+}
+
+func (w *batchWriterStub) SaveMentionInbox(_ context.Context, _ *domain.Message, ids []int64) error {
+	w.mentions = append(w.mentions, append([]int64(nil), ids...))
+	return nil
+}
+
+func (w *batchWriterStub) BackupTopicSeq(context.Context, string, uint64) error {
+	w.backups++
+	return nil
+}
+
+func TestHandleIncomingGroupBatchUsesOneInsertMany(t *testing.T) {
+	writer := &batchWriterStub{}
+	svc := &MessageService{
+		Writer:       writer,
+		IDs:          &countingIDStub{},
+		Seqs:         &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}},
+	}
+	msgs := []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("a"), ClientMsgID: "c1", MentionedUserIDs: []int64{2, 3}},
+		{Topic: "grp_7", SenderID: 2, Type: domain.MessageTypeText, Content: []byte("b"), ClientMsgID: "c2"},
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("c"), ClientMsgID: "c3"},
+	}
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), msgs)
+	if err != nil {
+		t.Fatalf("batch handle: %v", err)
+	}
+	if len(writer.batches) != 1 || len(writer.batches[0]) != 3 {
+		t.Fatalf("SaveGroupBatch calls = %d, want one call with 3 messages", len(writer.batches))
+	}
+	if len(results) != 3 {
+		t.Fatalf("results = %d, want 3", len(results))
+	}
+	for i, result := range results {
+		if !result.IsGroup || result.Message.TopicSeq != uint64(i+1) || result.Message.ID != int64(i+1) {
+			t.Fatalf("result[%d] = %+v, want group with seq/id %d", i, result, i+1)
+		}
+	}
+	if len(writer.mentions) != 1 || len(writer.mentions[0]) != 1 || writer.mentions[0][0] != 2 {
+		t.Fatalf("mention inbox = %v, want one filtered mention [2]", writer.mentions)
+	}
+	if results[0].Message.MentionedUserIDs[0] != 2 {
+		t.Fatalf("result mentions = %v, want [2]", results[0].Message.MentionedUserIDs)
+	}
+}
+
+func TestHandleIncomingGroupBatchFallsBackOnPartialWrite(t *testing.T) {
+	writer := &batchWriterStub{inserted: 1}
+	svc := &MessageService{
+		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1}},
+	}
+	_, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "b"},
+	})
+	if err == nil {
+		t.Fatal("partial batch insert should return an error so the consumer can fall back")
+	}
+}
+
+func TestHandleIncomingGroupBatchRejectsMixedTopics(t *testing.T) {
+	svc := &MessageService{Writer: &batchWriterStub{}, IDs: &countingIDStub{}, Seqs: &countingSeqStub{}}
+	_, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText},
+		{Topic: "grp_8", SenderID: 1, Type: domain.MessageTypeText},
+	})
+	if err == nil {
+		t.Fatal("mixed-topic batch should be rejected")
+	}
+}

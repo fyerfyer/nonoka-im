@@ -106,6 +106,9 @@ func main() {
 			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("search index setup deferred: %v", err))
 		}
 	}
+	// Only the Mongo search backend reads these topic/timestamp indexes; skip
+	// them for Meilisearch/disabled deployments to avoid write amplification.
+	storage.SetSearchIndexes(search.MongoBackendActive(bc.Search))
 	if err := storage.EnsureIndexesWithRetry(ctx, logger, 6, 5*time.Second); err != nil {
 		logger.Log(log.LevelFatal, "msg", fmt.Sprintf("ensure indexes: %v", err))
 		os.Exit(1)
@@ -149,7 +152,6 @@ func main() {
 		return storage.GetTopicMaxSeq(ctx, topic)
 	})
 	seqGen.SetAllocator(storage)
-	storage.SetRedis(redisClient)
 
 	nodeID := int64(1)
 	var lease *seq.NodeLease
@@ -173,13 +175,24 @@ func main() {
 	}
 	ids := seq.NewIDs(nodeID)
 	conversations := imdata.NewConversationRepo(dataLayer.DB(), logger)
+	conversationFlush := 100 * time.Millisecond
+	if bc.Msgworker != nil && bc.Msgworker.GetConversationFlushInterval() != nil {
+		conversationFlush = bc.Msgworker.GetConversationFlushInterval().AsDuration()
+	}
+	conversationQueue := app.NewConversationCoalescer(conversations, logger,
+		conversationFlush,
+		int(bc.Msgworker.GetConversationQueueSize()), int(bc.Msgworker.GetConversationWorkers()))
+	conversationQueue.SetMetrics(m)
+	conversationQueue.Start(ctx)
+	defer conversationQueue.Stop()
 	groupMembers := imgroup.NewService(imdata.NewGroupMemberRepo(dataLayer.DB(), logger), redisClient, logger)
 	botIndex := imgroup.NewBotIndexWithQuery(dataLayer.ListBotUserIDs, dataLayer.IsBotUser, logger)
 	botIndex.SetQueryMany(dataLayer.BotUserIDsAmong)
 
 	messages := &app.MessageService{
 		Writer: storage, IDs: ids, Seqs: seqGen, Conversations: conversations,
-		GroupMembers: groupMembers, Bots: botIndex, AgentEvents: true,
+		ConversationQueue: conversationQueue,
+		GroupMembers:      groupMembers, Bots: botIndex, AgentEvents: true,
 		Metrics: m, Log: log.NewHelper(logger),
 	}
 	retryQueue := impush.NewRetryQueue(redisClient, pusher, logger)
@@ -189,6 +202,7 @@ func main() {
 	}
 	if bc.Msgworker != nil {
 		push.ConfigureReceipts(int(bc.Msgworker.ReceiptBatchSize), bc.Msgworker.GetReceiptBatchTimeout().AsDuration())
+		push.ConfigureGroupFanout(int(bc.Msgworker.GetGroupFanoutBuckets()), int(bc.Msgworker.GetGroupFanoutQueue()))
 	}
 
 	eventBrokers := kafkaBrokers(bc.Data)
@@ -210,20 +224,90 @@ func main() {
 	}
 
 	consumerCfg := kafkaConsumerConfig(bc.Data.Kafka)
+	if bc.Msgworker != nil {
+		if workers := int(bc.Msgworker.GetPersistWorkers()); workers > 0 {
+			consumerCfg.WorkerCount = workers
+		}
+		if mailbox := int(bc.Msgworker.GetMailboxQueueSize()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
+			consumerCfg.MaxInflight = consumerCfg.WorkerCount * mailbox
+		}
+	}
 	if bc.Data.Kafka != nil && bc.Data.Kafka.Partitions > 0 {
-		checkCtx, checkCancel := context.WithTimeout(ctx, 5*time.Second)
-		partitions, checkErr := kafkax.TopicPartitionCount(checkCtx, consumerCfg.Brokers, consumerCfg.Topic)
-		checkCancel()
-		if checkErr != nil {
-			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("kafka partition validation skipped for %s: %v", consumerCfg.Topic, checkErr))
-		} else if partitions < int(bc.Data.Kafka.Partitions) {
-			logger.Log(log.LevelError, "msg", fmt.Sprintf(
-				"kafka topic %s has %d partitions but config expects %d; consumer parallelism is capped at %d",
-				consumerCfg.Topic, partitions, bc.Data.Kafka.Partitions, partitions))
+		expected := int(bc.Data.Kafka.Partitions)
+		strict := truthyEnv("KAFKA_STRICT_PARTITIONS")
+		ensure := truthyEnv("KAFKA_ENSURE_TOPICS")
+		if ensure || strict {
+			replication := 1
+			if raw := strings.TrimSpace(os.Getenv("KAFKA_REPLICATION_FACTOR")); raw != "" {
+				if parsed, parseErr := strconv.Atoi(raw); parseErr == nil && parsed > 0 {
+					replication = parsed
+				}
+			}
+			topics := []string{consumerCfg.Topic}
+			dlq := consumerCfg.DLQTopic
+			if dlq == "" {
+				dlq = consumerCfg.Topic + "-dlq"
+			}
+			topics = append(topics, dlq)
+			ensureCtx, ensureCancel := context.WithTimeout(ctx, 15*time.Second)
+			for i, topic := range topics {
+				if topic == "" {
+					continue
+				}
+				spec := kafkax.TopicSpec{
+					Topic: topic, Partitions: expected, ReplicationFactor: replication,
+					Configs: map[string]string{"cleanup.policy": "delete"},
+				}
+				var err error
+				if i == 0 {
+					err = kafkax.EnsureTopic(ensureCtx, consumerCfg.Brokers, spec)
+				} else {
+					// A pre-existing DLQ may legitimately have a different
+					// shape; create it if missing but do not fail startup.
+					err = kafkax.EnsureTopicBestEffort(ensureCtx, consumerCfg.Brokers, spec)
+				}
+				if err != nil {
+					if i == 0 {
+						ensureCancel()
+						logger.Log(log.LevelFatal, "msg", fmt.Sprintf("kafka topic shape check failed for %s: %v", topic, err))
+						os.Exit(1)
+					}
+					logger.Log(log.LevelWarn, "msg", fmt.Sprintf("kafka dlq ensure skipped for %s: %v", topic, err))
+				}
+			}
+			ensureCancel()
+		} else {
+			checkCtx, checkCancel := context.WithTimeout(ctx, 5*time.Second)
+			partitions, checkErr := kafkax.TopicPartitionCount(checkCtx, consumerCfg.Brokers, consumerCfg.Topic)
+			checkCancel()
+			if checkErr != nil {
+				logger.Log(log.LevelWarn, "msg", fmt.Sprintf("kafka partition validation skipped for %s: %v", consumerCfg.Topic, checkErr))
+			} else if partitions != expected {
+				logger.Log(log.LevelError, "msg", fmt.Sprintf(
+					"kafka topic %s has %d partitions but config expects %d",
+					consumerCfg.Topic, partitions, expected))
+			}
 		}
 	}
 	consumer := kafkax.NewConsumer(consumerCfg, nil, logger)
 	worker := imconsumer.NewWorker(consumer, messages, push, outbox, logger, m)
+	if bc.Msgworker != nil {
+		// Same-key batching amortizes the Mongo round trip for a hot group.
+		// SetBatchHandler treats values below 2 as disabled.
+		consumer.SetBatchHandler(worker.HandleBatch, int(bc.Msgworker.GetGroupBatchSize()))
+	}
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.SetKafkaLag(consumer.Lag())
+			}
+		}
+	}()
 	var searchRelay *search.Relay
 	if searchClient != nil && searchClient.Enabled() {
 		searchRelay = &search.Relay{
@@ -367,6 +451,15 @@ func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 		cfg.GroupID = "msgworker-group"
 	}
 	return cfg
+}
+
+func truthyEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func mustHostname() string {

@@ -20,21 +20,11 @@ import (
 // rates.
 func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain.OutboxEvent) ([]int64, bool, error) {
 	if outbox == nil {
-		// The receiver and sender inbox copies are one logical write. Without a
-		// transaction a partial success followed by a Kafka retry can assign a
-		// different topic_seq to each participant and skip the push.
-		sess, err := s.db.Client().StartSession()
-		if err != nil {
-			return nil, false, fmt.Errorf("start mongo transaction session: %w", err)
-		}
-		defer sess.EndSession(ctx)
-		var recipients []int64
-		var duplicate bool
-		_, err = sess.WithTransaction(ctx, func(txCtx context.Context) (any, error) {
-			var txErr error
-			recipients, duplicate, txErr = s.saveP2P(txCtx, msg)
-			return nil, txErr
-		})
+		// Two inbox copies are written with one unordered InsertMany. The
+		// unique (user_id, client_msg_id) index plus the read-repair path in
+		// saveP2P make a retry idempotent without paying for a transaction on
+		// every human-to-human message.
+		recipients, duplicate, err := s.saveP2P(ctx, msg)
 		if err != nil {
 			return nil, false, fmt.Errorf("persist p2p inbox messages: %w", err)
 		}
@@ -51,7 +41,7 @@ func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain
 	var recipients []int64
 	var duplicate bool
 	_, err = sess.WithTransaction(ctx, func(txCtx context.Context) (any, error) {
-		recipients, duplicate, err = s.saveP2P(txCtx, msg)
+		recipients, duplicate, err = s.saveP2PPrechecked(txCtx, msg)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +89,7 @@ func (s *Store) SaveGroup(ctx context.Context, msg *domain.Message, outbox *doma
 	defer sess.EndSession(ctx)
 	var duplicate bool
 	_, err = sess.WithTransaction(ctx, func(txCtx context.Context) (any, error) {
-		duplicate, err = s.saveGroup(txCtx, msg)
+		duplicate, err = s.saveGroupPrechecked(txCtx, msg)
 		if err != nil {
 			return nil, err
 		}

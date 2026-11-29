@@ -47,14 +47,17 @@ type MessageService struct {
 	IDs           IDGenerator
 	Seqs          SeqGenerator
 	Conversations ConversationRepository
-	GroupMembers  GroupMemberReader
-	Bots          BotDirectory
-	Authorizer    TopicAuthorizer
-	Producer      MessageProducer
-	Attachments   AttachmentSharer
-	AgentEvents   bool
-	Metrics       *metrics.Metrics
-	Log           *log.Helper
+	// ConversationQueue, when set, asynchronously coalesces summary updates.
+	// Conversations remains the synchronous fallback used by tests/embedders.
+	ConversationQueue ConversationQueue
+	GroupMembers      GroupMemberReader
+	Bots              BotDirectory
+	Authorizer        TopicAuthorizer
+	Producer          MessageProducer
+	Attachments       AttachmentSharer
+	AgentEvents       bool
+	Metrics           *metrics.Metrics
+	Log               *log.Helper
 }
 
 func (s *MessageService) log() *log.Helper {
@@ -200,6 +203,15 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		s.Attachments.ShareToTopic(ctx, in.SenderID, in.Type, in.Content, in.Topic)
 	}
 
+	// Queue the summary before the duplicate check so a P2P replay repairs a
+	// summary that was lost between persistence and enqueue. P2P's save path
+	// rewrites in.TopicSeq to the canonical row sequence; group/system
+	// duplicates do not expose a canonical seq, so they must not enqueue a
+	// newer allocation into the summary.
+	if !duplicate || topicType == domain.TopicTypeP2P {
+		s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers, duplicate)
+	}
+
 	if duplicate {
 		if s.Metrics != nil {
 			s.Metrics.IncMessagesDuplicate()
@@ -219,7 +231,6 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 			s.log().Warnf("backup topic seq failed: %v", err)
 		}
 	}
-	s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers)
 	if s.Metrics != nil {
 		s.Metrics.IncMessagesProcessed()
 		s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
@@ -227,6 +238,106 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 	result.Message = in
 	result.RecipientIDs = recipients
 	return result, nil
+}
+
+// HandleIncomingGroupBatch persists several group messages for one topic with
+// a single Mongo InsertMany. The caller must only pass messages with the same
+// group topic; the keyed dispatcher guarantees that because it batches per
+// Kafka key. Any condition that needs the transactional single-message path
+// (an agent outbox event, a partial/duplicate write) returns an error so the
+// consumer can fall back to HandleIncoming per message.
+func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []domain.Message) ([]HandleResult, error) {
+	if len(ins) == 0 {
+		return nil, nil
+	}
+	start := time.Now()
+	if s.IDs == nil || s.Seqs == nil || s.Writer == nil {
+		return nil, fmt.Errorf("message service dependencies unavailable")
+	}
+	topic := ins[0].Topic
+	if domain.ParseTopicType(topic) != domain.TopicTypeGroup {
+		return nil, fmt.Errorf("group batch requires a group topic, got %s", topic)
+	}
+	for i := range ins {
+		if ins[i].Topic != topic {
+			return nil, fmt.Errorf("group batch mixed topics: %s and %s", topic, ins[i].Topic)
+		}
+	}
+
+	var members []int64
+	if s.GroupMembers != nil {
+		groupID, err := domain.ExtractGroupID(topic)
+		if err != nil {
+			return nil, fmt.Errorf("extract group id: %w", err)
+		}
+		members, err = s.GroupMembers.GetGroupMembers(ctx, groupID)
+		if err != nil {
+			return nil, fmt.Errorf("load group members: %w", err)
+		}
+	}
+
+	msgs := make([]*domain.Message, len(ins))
+	for i := range ins {
+		msg := &ins[i]
+		msg.ID = s.IDs.NextID()
+		seq, err := s.Seqs.NextSeq(ctx, msg.Topic)
+		if err != nil {
+			return nil, fmt.Errorf("generate topic seq: %w", err)
+		}
+		msg.TopicSeq = seq
+		if msg.CreatedAt.IsZero() {
+			msg.CreatedAt = time.Now()
+		}
+		// A group message may mention arbitrary user IDs; only members may
+		// receive the mention. Filter before the agent outbox check so a
+		// non-member mention cannot trigger a run.
+		if s.GroupMembers != nil {
+			msg.MentionedUserIDs = filterMentions(members, msg.MentionedUserIDs)
+		}
+		outbox, err := s.agentOutbox(ctx, msg)
+		if err != nil {
+			return nil, err
+		}
+		if outbox != nil {
+			// Keep the message+outbox transaction semantics; the consumer
+			// falls back to per-message HandleIncoming.
+			return nil, fmt.Errorf("group batch contains an agent trigger")
+		}
+		msgs[i] = msg
+	}
+
+	inserted, duplicate, err := s.Writer.SaveGroupBatch(ctx, msgs)
+	if err != nil {
+		return nil, fmt.Errorf("save group message batch: %w", err)
+	}
+	if duplicate || inserted != len(msgs) {
+		return nil, fmt.Errorf("group batch was not fully inserted: inserted=%d duplicate=%v", inserted, duplicate)
+	}
+
+	results := make([]HandleResult, len(msgs))
+	for i, msg := range msgs {
+		if s.Attachments != nil {
+			s.Attachments.ShareToTopic(ctx, msg.SenderID, msg.Type, msg.Content, msg.Topic)
+		}
+		if len(msg.MentionedUserIDs) > 0 {
+			if err := s.Writer.SaveMentionInbox(ctx, msg, msg.MentionedUserIDs); err != nil {
+				return nil, fmt.Errorf("save mention inbox: %w", err)
+			}
+		}
+		s.upsertConversations(ctx, msg, members, true, members, false)
+		if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
+			if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
+				s.log().Warnf("backup topic seq failed: %v", err)
+			}
+		}
+		if s.Metrics != nil {
+			s.Metrics.IncMessagesConsumed()
+			s.Metrics.IncMessagesProcessed()
+			s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
+		}
+		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+	}
+	return results, nil
 }
 
 // agentOutbox decides whether this message can trigger an agent and builds the
@@ -288,8 +399,14 @@ func (s *MessageService) messageCanTriggerAgent(ctx context.Context, msg *domain
 	}
 }
 
-func (s *MessageService) upsertConversations(ctx context.Context, msg *domain.Message, recipientIDs []int64, isGroup bool, groupMembers []int64) {
-	if s.Conversations == nil {
+func (s *MessageService) upsertConversations(ctx context.Context, msg *domain.Message, recipientIDs []int64, isGroup bool, groupMembers []int64, duplicate bool) {
+	if s.ConversationQueue != nil {
+		s.ConversationQueue.Enqueue(ConversationUpdate{
+			Message: *msg, RecipientIDs: recipientIDs, IsGroup: isGroup, GroupMembers: groupMembers, Duplicate: duplicate,
+		})
+		return
+	}
+	if s.Conversations == nil || duplicate {
 		return
 	}
 	var userIDs []int64

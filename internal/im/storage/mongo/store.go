@@ -1,15 +1,11 @@
 package mongostore
 
 import (
-	"context"
 	"errors"
-	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
-	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -43,11 +39,6 @@ const (
 	// agentEventPruneLimit bounds a single prune pass so cleanup cannot stall
 	// the relay when a large backlog of published rows accumulates.
 	agentEventPruneLimit = 500
-
-	// senderCacheKeyPrefix is the Redis key prefix for message sender cache.
-	senderCacheKeyPrefix = "im:sender"
-	// senderCacheTTL is the time-to-live for sender cache entries.
-	senderCacheTTL = 24 * time.Hour
 )
 
 // storedMessageRow represents a message stored in MongoDB (read扩散 for groups).
@@ -149,19 +140,23 @@ var errAgentEventDuplicate = errors.New("agent event already recorded")
 // Store handles MongoDB persistence for messages.
 type Store struct {
 	db            *mongo.Database
-	redis         redis.UniversalClient
 	metrics       *metrics.Metrics
 	log           *log.Helper
 	writeConcern  *writeconcern.WriteConcern
 	searchEnabled bool
+	// searchIndexes controls creation of the Mongo search-only indexes
+	// (messages_topic_time / inbox_topic_time). It defaults to true and should
+	// be set from the active search backend before EnsureIndexes runs.
+	searchIndexes bool
 }
 
 // NewStore creates a new Store.
 func NewStore(db *mongo.Database, logger log.Logger, m ...*metrics.Metrics) *Store {
 	s := &Store{
-		db:           db,
-		log:          log.NewHelper(logger),
-		writeConcern: writeconcern.Majority(),
+		db:            db,
+		log:           log.NewHelper(logger),
+		writeConcern:  writeconcern.Majority(),
+		searchIndexes: true,
 	}
 	if len(m) > 0 {
 		s.metrics = m[0]
@@ -179,6 +174,14 @@ func NewStore(db *mongo.Database, logger log.Logger, m ...*metrics.Metrics) *Sto
 // SetSearchEnabled makes message writes enqueue durable search-index tasks in
 // the same MongoDB transaction. It must be set before the consumer starts.
 func (s *Store) SetSearchEnabled(enabled bool) { s.searchEnabled = enabled }
+
+// SetSearchIndexes controls whether EnsureIndexes creates the indexes used only
+// by the MongoDB search backend (messages_topic_time / inbox_topic_time). Set
+// it to false when search is disabled or another backend (for example
+// Meilisearch) is active. It never drops existing indexes, so a deployment that
+// switches backends keeps them until an operator drops them manually. It must
+// be set before EnsureIndexes runs.
+func (s *Store) SetSearchIndexes(enabled bool) { s.searchIndexes = enabled }
 
 func (s *Store) SetWriteConcern(label string) {
 	switch strings.ToLower(label) {
@@ -204,49 +207,11 @@ func (s *Store) SetMetrics(m *metrics.Metrics) {
 	s.metrics = m
 }
 
-// SetRedis configures an optional Redis client for caches (e.g., sender lookup).
-func (s *Store) SetRedis(redis redis.UniversalClient) {
-	s.redis = redis
-}
-
 // incMongoOp increments the MongoDB operation counter if metrics is configured.
 func (s *Store) incMongoOp(collection, op string) {
 	if s.metrics != nil {
 		s.metrics.IncMongoOps(collection, op)
 	}
-}
-
-// senderCacheKey returns the Redis key for caching a message's sender.
-func senderCacheKey(topic string, topicSeq uint64) string {
-	return fmt.Sprintf("%s:%s:%d", senderCacheKeyPrefix, topic, topicSeq)
-}
-
-// cacheMessageSender writes the sender ID to Redis for fast lookup.
-func (s *Store) cacheMessageSender(ctx context.Context, topic string, topicSeq uint64, senderID int64) {
-	if s.redis == nil {
-		return
-	}
-	key := senderCacheKey(topic, topicSeq)
-	if err := s.redis.Set(ctx, key, senderID, senderCacheTTL).Err(); err != nil {
-		s.log.Warnf("cache message sender failed: topic=%s seq=%d err=%v", topic, topicSeq, err)
-	}
-}
-
-// getCachedMessageSender reads the sender ID from Redis cache if available.
-func (s *Store) getCachedMessageSender(ctx context.Context, topic string, topicSeq uint64) (int64, bool) {
-	if s.redis == nil {
-		return 0, false
-	}
-	key := senderCacheKey(topic, topicSeq)
-	val, err := s.redis.Get(ctx, key).Result()
-	if err != nil {
-		return 0, false
-	}
-	senderID, err := strconv.ParseInt(val, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return senderID, true
 }
 
 // IsDuplicateError checks if a MongoDB error is a duplicate key error.

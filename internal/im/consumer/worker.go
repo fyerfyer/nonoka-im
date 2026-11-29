@@ -20,6 +20,7 @@ import (
 	"nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
+	segkafka "github.com/segmentio/kafka-go"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -235,26 +236,105 @@ func (w *Worker) HandleMessage(ctx context.Context, key, value []byte, headers m
 			err = fmt.Errorf("panic recovered: %v", r)
 		}
 	}()
-	var upstream v1.UpstreamMessage
-	if err = proto.Unmarshal(value, &upstream); err != nil {
-		return fmt.Errorf("unmarshal upstream message: %w", err)
-	}
-	msg := domain.Message{
-		Topic: upstream.GetTopic(), SenderID: upstream.GetSenderId(), Type: domain.MessageType(upstream.GetMsgType()),
-		Content: upstream.GetContent(), Timestamp: upstream.GetTimestamp(), ClientMsgID: upstream.GetClientMsgId(),
-		MentionedUserIDs: upstream.GetMentionedUserIds(),
+	msg, err := upstreamToDomain(value)
+	if err != nil {
+		return err
 	}
 	result, err := w.Messages.HandleIncoming(ctx, msg)
 	if err != nil {
 		return err
 	}
-	if result.Duplicate {
+	w.enqueuePush(result)
+	w.Log.Debugf("message persisted: msg_id=%d topic=%s seq=%d elapsed=%s",
+		result.Message.ID, result.Message.Topic, result.Message.TopicSeq, time.Since(start))
+	return nil
+}
+
+// HandleBatch persists a batch of same-key messages. The consumer calls this
+// only when the batch handler is enabled; non-group topics fall back to the
+// normal per-message handler so their ordering and retry behavior is unchanged.
+func (w *Worker) HandleBatch(ctx context.Context, msgs []segkafka.Message) (err error) {
+	if len(msgs) == 0 {
 		return nil
+	}
+	if len(msgs) == 1 || domain.ParseTopicType(string(msgs[0].Key)) != domain.TopicTypeGroup {
+		for _, msg := range msgs {
+			headers := make(map[string]string, len(msg.Headers))
+			for _, h := range msg.Headers {
+				headers[h.Key] = string(h.Value)
+			}
+			if err := w.HandleMessage(ctx, msg.Key, msg.Value, headers); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	start := time.Now()
+	w.handlerMu.Lock()
+	if w.stopping.Load() {
+		w.handlerMu.Unlock()
+		return context.Canceled
+	}
+	w.inflight.Add(len(msgs))
+	w.handlerMu.Unlock()
+	defer func() {
+		for range msgs {
+			w.inflight.Done()
+		}
+	}()
+	defer func() {
+		if r := recover(); r != nil {
+			w.Log.Errorf("HandleBatch panic recovered: count=%d err=%v", len(msgs), r)
+			err = fmt.Errorf("panic recovered: %v", r)
+		}
+	}()
+
+	domainMsgs := make([]domain.Message, len(msgs))
+	for i, msg := range msgs {
+		domainMsgs[i], err = upstreamToDomain(msg.Value)
+		if err != nil {
+			return err
+		}
+		if domainMsgs[i].Topic != string(msgs[0].Key) {
+			return fmt.Errorf("batch topic mismatch: key=%s message=%s", string(msgs[0].Key), domainMsgs[i].Topic)
+		}
+	}
+	results, err := w.Messages.HandleIncomingGroupBatch(ctx, domainMsgs)
+	if err != nil {
+		return err
+	}
+	for _, result := range results {
+		w.enqueuePush(result)
+	}
+	w.Log.Debugf("group batch persisted: topic=%s count=%d elapsed=%s",
+		string(msgs[0].Key), len(msgs), time.Since(start))
+	return nil
+}
+
+func upstreamToDomain(value []byte) (domain.Message, error) {
+	var upstream v1.UpstreamMessage
+	if err := proto.Unmarshal(value, &upstream); err != nil {
+		return domain.Message{}, fmt.Errorf("unmarshal upstream message: %w", err)
+	}
+	return domain.Message{
+		Topic: upstream.GetTopic(), SenderID: upstream.GetSenderId(), Type: domain.MessageType(upstream.GetMsgType()),
+		Content: upstream.GetContent(), Timestamp: upstream.GetTimestamp(), ClientMsgID: upstream.GetClientMsgId(),
+		MentionedUserIDs: upstream.GetMentionedUserIds(),
+	}, nil
+}
+
+// enqueuePush hands a persisted result to the topic-ordered push pipeline. A
+// full/stopped queue drops only the live push; the durable message remains
+// available through pull/gap sync.
+func (w *Worker) enqueuePush(result app.HandleResult) {
+	if result.Duplicate {
+		return
 	}
 	shard := w.pushShard(result.Message.Topic)
 	if shard == nil {
 		w.Log.Warnf("push shard unavailable, delivery dropped: msg_id=%d", result.Message.ID)
-		return nil
+		return
 	}
 	select {
 	case shard <- deliveryTask{result: result}:
@@ -262,10 +342,14 @@ func (w *Worker) HandleMessage(ctx context.Context, key, value []byte, headers m
 		// The message is already durable. Pull/offline sync is the recovery
 		// path when a shutdown races the push handoff.
 		w.Log.Debugf("push queue stopped; delivery remains available via pull: msg_id=%d", result.Message.ID)
+	default:
+		// Persistence must not be held hostage by a slow push pipeline. The
+		// message is durable; clients detect the seq gap and pull it.
+		if w.Metrics != nil {
+			w.Metrics.IncPushDropped()
+		}
+		w.Log.Debugf("push queue full; delivery remains available via pull: msg_id=%d topic=%s", result.Message.ID, result.Message.Topic)
 	}
-	w.Log.Debugf("message persisted: msg_id=%d topic=%s seq=%d elapsed=%s",
-		result.Message.ID, result.Message.Topic, result.Message.TopicSeq, time.Since(start))
-	return nil
 }
 
 // MessagesService exposes the application message service for integration tests.

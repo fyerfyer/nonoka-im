@@ -157,10 +157,6 @@ func (s *Store) RecallMessage(ctx context.Context, topic string, topicSeq uint64
 // It first checks Redis cache, then searches inbox, mention_inbox, and messages
 // collections in parallel (#25).
 func (s *Store) GetMessageSender(ctx context.Context, topic string, topicSeq uint64) (int64, error) {
-	if senderID, ok := s.getCachedMessageSender(ctx, topic, topicSeq); ok {
-		return senderID, nil
-	}
-
 	type result struct {
 		senderID int64
 		err      error
@@ -218,7 +214,6 @@ func (s *Store) GetMessageSender(ctx context.Context, topic string, topicSeq uin
 	for i := 0; i < 3; i++ {
 		r := <-ch
 		if r.err == nil {
-			s.cacheMessageSender(ctx, topic, topicSeq, r.senderID)
 			return r.senderID, nil
 		}
 		lastErr = r.err

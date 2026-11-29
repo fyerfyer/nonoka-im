@@ -286,3 +286,90 @@ func TestKafkaConsumer_TransientErrorsDoNotConsumePoisonBudget(t *testing.T) {
 		t.Fatalf("handler calls = %d, want 3 (transient retries must not stop at MaxRetries=0)", got)
 	}
 }
+
+// TestKafkaConsumer_ReadyOnIdleTopic verifies that an existing but empty topic
+// reports ready. The previous implementation waited for Stats().Fetches > 0,
+// which never advances on an idle topic and kept /readyz at 503 until the first
+// message arrived.
+func TestKafkaConsumer_ReadyOnIdleTopic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode: requires kafka")
+	}
+	if err := waitForKafka(testKafkaBroker); err != nil {
+		t.Fatalf("kafka not ready: %v", err)
+	}
+	topic := fmt.Sprintf("kafka-idle-ready-%d", time.Now().UnixNano())
+	if err := cleanupAndCreateTopic(testKafkaBroker, topic, 1); err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	t.Cleanup(func() {
+		conn, err := kafka.Dial("tcp", testKafkaBroker)
+		if err != nil {
+			return
+		}
+		_ = conn.DeleteTopics(topic)
+		_ = conn.Close()
+	})
+	if err := waitForTopicReady(testKafkaBroker, topic); err != nil {
+		t.Fatalf("topic not ready: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	consumer := kafkax.NewConsumer(kafkax.ConsumerConfig{
+		Brokers: []string{testKafkaBroker}, Topic: topic,
+		GroupID: fmt.Sprintf("kafka-idle-group-%d", time.Now().UnixNano()),
+	}, func(context.Context, []byte, []byte, map[string]string) error { return nil }, testLogger)
+	go func() { _ = consumer.Start(ctx) }()
+
+	deadline := time.Now().Add(15 * time.Second)
+	for !consumer.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("consumer did not become ready on an idle topic")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	_ = consumer.Stop()
+}
+
+// TestKafkaEnsureTopicCreatesAndValidates verifies the explicit topic-shape
+// contract used by KAFKA_ENSURE_TOPICS/KAFKA_STRICT_PARTITIONS.
+func TestKafkaEnsureTopicCreatesAndValidates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode: requires kafka")
+	}
+	if err := waitForKafka(testKafkaBroker); err != nil {
+		t.Fatalf("kafka not ready: %v", err)
+	}
+	topic := fmt.Sprintf("kafka-ensure-%d", time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	spec := kafkax.TopicSpec{Topic: topic, Partitions: 2, ReplicationFactor: 1}
+	if err := kafkax.EnsureTopic(ctx, []string{testKafkaBroker}, spec); err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	t.Cleanup(func() {
+		conn, err := kafka.Dial("tcp", testKafkaBroker)
+		if err != nil {
+			return
+		}
+		_ = conn.DeleteTopics(topic)
+		_ = conn.Close()
+	})
+	if err := kafkax.EnsureTopic(ctx, []string{testKafkaBroker}, spec); err != nil {
+		t.Fatalf("idempotent ensure: %v", err)
+	}
+	partitions, err := kafkax.TopicPartitionCount(ctx, []string{testKafkaBroker}, topic)
+	if err != nil {
+		t.Fatalf("partition count: %v", err)
+	}
+	if partitions != 2 {
+		t.Fatalf("partitions=%d want 2", partitions)
+	}
+	bad := spec
+	bad.Partitions = 3
+	if err := kafkax.EnsureTopic(ctx, []string{testKafkaBroker}, bad); err == nil {
+		t.Fatal("EnsureTopic accepted a partition mismatch")
+	}
+}

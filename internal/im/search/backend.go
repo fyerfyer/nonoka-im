@@ -64,3 +64,8 @@ func NewIndex(c *conf.Search, db *mongo.Database) (imapp.SearchIndex, error) {
 
 // IsMeilisearch reports whether the durable index outbox/relay should run.
 func IsMeilisearch(c *conf.Search) bool { return Backend(c) == BackendMeilisearch }
+
+// MongoBackendActive reports whether the MongoDB adapter is the active search
+// backend. Message storage uses it to decide whether to create the search-only
+// topic/timestamp indexes that add write amplification.
+func MongoBackendActive(c *conf.Search) bool { return Backend(c) == BackendMongo }
