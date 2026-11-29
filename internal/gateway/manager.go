@@ -178,24 +178,38 @@ func (m *Manager) GetAll(userID int64) []*Connection {
 	return result
 }
 
-// broadcastSendTimeout is the timeout for broadcast messages to each device.
-const broadcastSendTimeout = 100 * time.Millisecond
-
 // BroadcastToUser sends a packet to all devices of a user.
 // It pre-serializes the packet once and copies the bytes for each connection,
-// avoiding N repeated protobuf marshals.
+// avoiding N repeated protobuf marshals. Control packets (receipts, recalls,
+// ACKs) are routed to the control lane; notification traffic uses the data
+// lane.
 func (m *Manager) BroadcastToUser(userID int64, packet *v1.Packet) int {
 	data, err := proto.Marshal(packet)
 	if err != nil {
 		m.log.Warnf("marshal packet for broadcast failed: %v", err)
 		return 0
 	}
-	return m.BroadcastToUserRaw(userID, data)
+	if isControlCommand(packet.GetCmd()) {
+		return m.broadcastToUserRaw(userID, data, sendLaneControl)
+	}
+	return m.broadcastToUserRaw(userID, data, sendLaneData)
 }
 
-// BroadcastToUserRaw sends pre-marshaled data to all devices of a user.
-// The caller must ensure data is not modified after this call.
+// BroadcastToUserRaw sends pre-marshaled data to all devices of a user on the
+// data lane. The caller must ensure data is not modified after this call.
 func (m *Manager) BroadcastToUserRaw(userID int64, data []byte) int {
+	return m.broadcastToUserRaw(userID, data, sendLaneData)
+}
+
+// BroadcastToUserRawControl sends pre-marshaled control data (ACK/receipt/
+// recall frames) to all devices of a user on the control lane. The caller must
+// ensure data is not modified after this call and must not pass notification
+// frames.
+func (m *Manager) BroadcastToUserRawControl(userID int64, data []byte) int {
+	return m.broadcastToUserRaw(userID, data, sendLaneControl)
+}
+
+func (m *Manager) broadcastToUserRaw(userID int64, data []byte, lane sendLane) int {
 	start := time.Now()
 	conns := m.GetAll(userID)
 	if len(conns) == 0 {
@@ -204,9 +218,27 @@ func (m *Manager) BroadcastToUserRaw(userID int64, data []byte) int {
 
 	sent := 0
 	for _, c := range conns {
-		// data is immutable during this call, skip per-connection copy
-		if err := c.SendRawBytesWithTimeoutUnsafe(data, broadcastSendTimeout); err != nil {
-			m.log.Warnf("broadcast to conn %s failed: %v", c.ConnID(), err)
+		// data is immutable during this call, skip per-connection copy. The
+		// send is non-blocking: a slow client must not make every other user on
+		// this gateway wait, and durable messages are recoverable via pull.
+		var err error
+		if lane == sendLaneControl {
+			err = c.SendRawBytesControlUnsafe(data)
+		} else {
+			err = c.SendRawBytesUnsafe(data)
+		}
+		if err != nil {
+			switch err {
+			case ErrSendChannelFull:
+				m.metrics.IncGatewayPushDropped()
+				m.log.Debugf("broadcast to conn %s dropped: send queue full", c.ConnID())
+			case ErrControlChannelFull:
+				// The connection already incremented the control-drop counter;
+				// keep this at debug level to avoid a log storm on slow clients.
+				m.log.Debugf("broadcast control to conn %s dropped: control queue full", c.ConnID())
+			default:
+				m.log.Warnf("broadcast to conn %s failed: %v", c.ConnID(), err)
+			}
 			continue
 		}
 		sent++

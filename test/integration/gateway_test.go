@@ -233,7 +233,7 @@ func TestGateway_Heartbeat(t *testing.T) {
 
 	// Verify Redis session was set and has TTL
 	ctx := context.Background()
-	ttl, err := ts.redis.TTL(ctx, fmt.Sprintf("im:session:%d", userID)).Result()
+	ttl, err := ts.redis.TTL(ctx, fmt.Sprintf("im:session:{%d}", userID)).Result()
 	if err != nil {
 		t.Fatalf("get session ttl failed: %v", err)
 	}

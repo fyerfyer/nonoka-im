@@ -4,7 +4,6 @@ import (
 	"context"
 	"runtime"
 	"sync"
-	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"google.golang.org/protobuf/proto"
@@ -97,7 +96,7 @@ func (s *PushService) BatchPushToUsers(ctx context.Context, req *pb.BatchPushToU
 	}
 
 	// Use worker pool for concurrent delivery
-	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, marshaled)
+	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, marshaled, sendLaneData)
 
 	s.log.Debugf("batch push: users=%d, total_delivered=%d, failed=%d",
 		len(userIDs), totalDelivered, len(failedUserIDs))
@@ -193,8 +192,9 @@ func (s *PushService) BatchPushReceiptToUsers(ctx context.Context, req *pb.Batch
 		return &pb.BatchPushReceiptToUsersReply{TotalDelivered: 0}, nil
 	}
 
-	// Use worker pool for concurrent delivery
-	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, marshaled)
+	// Receipts are control traffic: keep them off the notification lane so a
+	// saturated group push cannot head-of-line block publish confirmations.
+	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, marshaled, sendLaneControl)
 
 	s.log.Debugf("batch push receipts: users=%d, total_delivered=%d, failed=%d",
 		len(userIDs), totalDelivered, len(failedUserIDs))
@@ -303,7 +303,12 @@ func (s *PushService) broadcastReceiptsToUser(userID int64, receipts []*pb.SendR
 	sent := 0
 	for _, c := range conns {
 		for _, b := range data {
-			if err := c.SendRawBytesWithTimeoutUnsafe(b, 100*time.Millisecond); err != nil {
+			if err := c.SendRawBytesControlUnsafe(b); err != nil {
+				if err == ErrControlChannelFull {
+					// Already counted by the connection; clients can recover
+					// receipts from the durable message on pull.
+					continue
+				}
 				s.log.Warnf("broadcast receipt to conn %s failed: %v", c.ConnID(), err)
 				continue
 			}
@@ -313,8 +318,9 @@ func (s *PushService) broadcastReceiptsToUser(userID int64, receipts []*pb.SendR
 	return sent
 }
 
-// batchPushConcurrent distributes users across a fixed worker pool.
-func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, marshaled []byte) (int, []int64) {
+// batchPushConcurrent distributes users across a fixed worker pool and routes
+// every pre-marshaled frame to the given lane.
+func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, marshaled []byte, lane sendLane) (int, []int64) {
 	workerCount := min(len(userIDs), getPushWorkerCount())
 
 	type result struct {
@@ -354,7 +360,12 @@ func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, 
 				default:
 				}
 
-				delivered := s.manager.BroadcastToUserRaw(userID, marshaled)
+				var delivered int
+				if lane == sendLaneControl {
+					delivered = s.manager.BroadcastToUserRawControl(userID, marshaled)
+				} else {
+					delivered = s.manager.BroadcastToUserRaw(userID, marshaled)
+				}
 				resultCh <- result{userID: userID, delivered: delivered}
 			}
 		}(userIDs[start:end])

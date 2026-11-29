@@ -65,8 +65,11 @@ func TestPeerBusFansOutToOtherGatewayManagers(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-conn.sendCh:
+	case <-conn.controlCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("peer packet was not delivered to the remote local manager")
+		t.Fatal("peer control packet was not delivered to the remote local manager")
+	}
+	if got := len(conn.sendCh); got != 0 {
+		t.Fatalf("receipt fanout leaked into the data lane: %d frames", got)
 	}
 }

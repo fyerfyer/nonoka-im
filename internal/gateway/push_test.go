@@ -95,6 +95,71 @@ func TestBatchPushReceiptsToUsers_Empty(t *testing.T) {
 	}
 }
 
+// TestPushService_RoutesReceiptsToControlLane verifies that publish receipts
+// bypass the notification lane, which is the path that collapsed publish ACKs
+// under a 1000-member group push.
+func TestPushService_RoutesReceiptsToControlLane(t *testing.T) {
+	mgr := NewManager(log.NewStdLogger(io.Discard))
+	svc := NewPushService(mgr, log.NewStdLogger(io.Discard))
+
+	c := NewConnection(nil, "receipt-conn", 0, 0, nil)
+	c.SetAuthed(42, "test")
+	mgr.Add(c)
+
+	if _, err := svc.PushReceiptToUser(context.Background(), &v1.PushReceiptToUserRequest{
+		UserId:  42,
+		Receipt: &v1.SendReceipt{ClientMsgId: "cmid-1", MsgId: 1},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := len(c.controlCh); got != 1 {
+		t.Fatalf("expected receipt on control lane, got %d control frames", got)
+	}
+	if got := len(c.sendCh); got != 0 {
+		t.Fatalf("receipt must not use the data lane, got %d data frames", got)
+	}
+
+	// Batch receipts use a separate pre-marshaled path; it must also stay on
+	// the control lane.
+	if _, err := svc.BatchPushReceiptsToUsers(context.Background(), &v1.BatchPushReceiptsToUsersRequest{
+		Items: []*v1.ReceiptBatchItem{
+			{UserId: 42, Receipt: &v1.SendReceipt{ClientMsgId: "cmid-2", MsgId: 2}},
+		},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := len(c.controlCh); got != 2 {
+		t.Fatalf("expected 2 control frames after batch receipt, got %d", got)
+	}
+	if got := len(c.sendCh); got != 0 {
+		t.Fatalf("batch receipt must not use the data lane, got %d data frames", got)
+	}
+}
+
+// TestPushService_NotificationsStayOnDataLane verifies notifications still use
+// the bulk data lane after the control-lane split.
+func TestPushService_NotificationsStayOnDataLane(t *testing.T) {
+	mgr := NewManager(log.NewStdLogger(io.Discard))
+	svc := NewPushService(mgr, log.NewStdLogger(io.Discard))
+
+	c := NewConnection(nil, "notify-conn", 0, 0, nil)
+	c.SetAuthed(42, "test")
+	mgr.Add(c)
+
+	if _, err := svc.PushToUser(context.Background(), &v1.PushToUserRequest{
+		UserId:  42,
+		Message: &v1.MessagePush{MsgId: 1, Content: []byte("hello")},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := len(c.sendCh); got != 1 {
+		t.Fatalf("expected notification on data lane, got %d data frames", got)
+	}
+	if got := len(c.controlCh); got != 0 {
+		t.Fatalf("notification must not use the control lane, got %d control frames", got)
+	}
+}
+
 // TestBatchPushReceiptsToUsers_OfflineUser reports the offline user as failed.
 func TestBatchPushReceiptsToUsers_OfflineUser(t *testing.T) {
 	mgr := NewManager(log.NewStdLogger(io.Discard))

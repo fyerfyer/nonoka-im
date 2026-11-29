@@ -60,18 +60,20 @@ func publishPacket(seq uint64) *v1.Packet {
 	}
 }
 
-// readSendChPacket reads one packet from the connection's send buffer.
-func readSendChPacket(t *testing.T, c *Connection) *v1.Packet {
+// readControlPacket reads one publish ACK/error from the connection's control
+// buffer. Publish replies are control traffic and must not queue behind
+// notifications.
+func readControlPacket(t *testing.T, c *Connection) *v1.Packet {
 	t.Helper()
 	select {
-	case data := <-c.sendCh:
+	case data := <-c.controlCh:
 		var pkt v1.Packet
 		if err := proto.Unmarshal(data, &pkt); err != nil {
 			t.Fatalf("failed to unmarshal sent packet: %v", err)
 		}
 		return &pkt
 	case <-time.After(2 * time.Second):
-		t.Fatalf("no packet written to send channel")
+		t.Fatalf("no packet written to control channel")
 		return nil
 	}
 }
@@ -83,7 +85,7 @@ func TestHandler_PublishRateLimit_BurstThenReject(t *testing.T) {
 	// First 3 publishes are accepted and ACKed.
 	for i := 1; i <= 3; i++ {
 		h.HandlePacket(c, publishPacket(uint64(i)))
-		pkt := readSendChPacket(t, c)
+		pkt := readControlPacket(t, c)
 		if pkt.GetSendReply() == nil {
 			t.Fatalf("burst packet %d: expected ACK, got %v", i, pkt)
 		}
@@ -91,7 +93,7 @@ func TestHandler_PublishRateLimit_BurstThenReject(t *testing.T) {
 
 	// The 4th exceeds the bucket: error packet, no ACK, connection stays open.
 	h.HandlePacket(c, publishPacket(4))
-	pkt := readSendChPacket(t, c)
+	pkt := readControlPacket(t, c)
 	errResp := pkt.GetError()
 	if errResp == nil {
 		t.Fatalf("expected error response when rate limited, got %v", pkt)
@@ -110,10 +112,10 @@ func TestHandler_PublishRateLimit_PerConnectionBuckets(t *testing.T) {
 	// Exhaust conn1's bucket.
 	for i := 1; i <= 2; i++ {
 		h.HandlePacket(c1, publishPacket(uint64(i)))
-		readSendChPacket(t, c1)
+		readControlPacket(t, c1)
 	}
 	h.HandlePacket(c1, publishPacket(3))
-	if pkt := readSendChPacket(t, c1); pkt.GetError() == nil {
+	if pkt := readControlPacket(t, c1); pkt.GetError() == nil {
 		t.Fatalf("expected conn1 to be rate limited")
 	}
 
@@ -121,7 +123,7 @@ func TestHandler_PublishRateLimit_PerConnectionBuckets(t *testing.T) {
 	c2 := NewConnection(nil, "other-conn", 0, 0, nil)
 	c2.SetAuthed(2, "dev-2")
 	h.HandlePacket(c2, publishPacket(1))
-	if pkt := readSendChPacket(t, c2); pkt.GetSendReply() == nil {
+	if pkt := readControlPacket(t, c2); pkt.GetSendReply() == nil {
 		t.Fatalf("expected conn2 publish to be accepted, got %v", pkt)
 	}
 }
@@ -130,9 +132,9 @@ func TestHandler_PublishRateLimit_CloseReleasesBucket(t *testing.T) {
 	h, c := newRateLimitTestHandler(t, 0.001, 1)
 
 	h.HandlePacket(c, publishPacket(1))
-	readSendChPacket(t, c)
+	readControlPacket(t, c)
 	h.HandlePacket(c, publishPacket(2))
-	if pkt := readSendChPacket(t, c); pkt.GetError() == nil {
+	if pkt := readControlPacket(t, c); pkt.GetError() == nil {
 		t.Fatalf("expected rate limited packet")
 	}
 
@@ -145,7 +147,7 @@ func TestHandler_PublishRateLimit_CloseReleasesBucket(t *testing.T) {
 	c2 := NewConnection(nil, c.ConnID(), 0, 0, nil)
 	c2.SetAuthed(1, "dev-1")
 	h.HandlePacket(c2, publishPacket(3))
-	if pkt := readSendChPacket(t, c2); pkt.GetSendReply() == nil {
+	if pkt := readControlPacket(t, c2); pkt.GetSendReply() == nil {
 		t.Fatalf("expected fresh bucket after close, got %v", pkt)
 	}
 }
@@ -154,7 +156,7 @@ func TestHandler_PublishRateLimit_DisabledAllowsAll(t *testing.T) {
 	h, c := newRateLimitTestHandler(t, 0, 0) // disabled
 	for i := 1; i <= 50; i++ {
 		h.HandlePacket(c, publishPacket(uint64(i)))
-		if pkt := readSendChPacket(t, c); pkt.GetSendReply() == nil {
+		if pkt := readControlPacket(t, c); pkt.GetSendReply() == nil {
 			t.Fatalf("publish %d must be allowed when limiter disabled, got %v", i, pkt)
 		}
 	}

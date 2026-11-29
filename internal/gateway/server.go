@@ -99,7 +99,7 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	wsConn.SetReadLimit(maxWebSocketFrameBytes)
 	connID := uuid.New().String()
-	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose)
+	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose, s.handler.metrics)
 
 	// Start handling packets. A handler panic must not crash the whole
 	// gateway process; close only the offending connection.

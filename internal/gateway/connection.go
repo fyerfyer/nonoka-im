@@ -8,6 +8,7 @@ import (
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
 	v1 "nonoka-im/api/im/v1"
+	"nonoka-im/internal/metrics"
 )
 
 const (
@@ -15,10 +16,23 @@ const (
 	// not accumulate thousands of payloads; when the buffer is full Send
 	// returns ErrSendChannelFull and durable messages remain pullable.
 	defaultSendBufferSize = 1024
+	// defaultControlBufferSize bounds the low-latency lane used by ACKs,
+	// auth/heartbeat replies and receipts. It is intentionally much smaller
+	// than the notification lane: control frames are small and rare, and a
+	// full control lane means the writer is stalled on the socket.
+	defaultControlBufferSize = 64
 	// maxWebSocketFrameBytes caps a single inbound frame before protobuf
 	// parsing. Application content is limited to 64 KiB, so 1 MiB leaves room
 	// for envelopes without allowing a memory DoS.
 	maxWebSocketFrameBytes = 1 << 20
+)
+
+// sendLane selects which per-connection queue a frame is written to.
+type sendLane uint8
+
+const (
+	sendLaneData sendLane = iota
+	sendLaneControl
 )
 
 // ConnState represents the current state of a connection.
@@ -41,7 +55,19 @@ type Connection struct {
 
 	state atomic.Int32
 
-	sendCh chan []byte // pre-marshaled data to avoid repeated serialization
+	// sendCh carries bulk notification traffic (CMD_NOTIFY and other push
+	// frames) pre-marshaled to avoid repeated serialization.
+	sendCh chan []byte
+	// controlCh carries low-rate control replies (publish ACKs, auth,
+	// heartbeat, receipts, recall). writeLoop drains it before sendCh so a
+	// saturated notification lane cannot head-of-line block control packets.
+	controlCh chan []byte
+
+	// writeFn is an unexported test seam. Production connections write
+	// through wsConn; nil means use the real websocket.
+	writeFn func(data []byte) error
+
+	metrics *metrics.Metrics
 
 	closeCh chan struct{}
 
@@ -58,16 +84,21 @@ type Connection struct {
 	writeTimeout time.Duration
 }
 
-// NewConnection creates a new connection wrapper.
-func NewConnection(wsConn *websocket.Conn, connID string, readTimeout time.Duration, writeTimeout time.Duration, onClose func(c *Connection)) *Connection {
+// NewConnection creates a new connection wrapper. Metrics are optional so
+// existing callers and tests can omit them.
+func NewConnection(wsConn *websocket.Conn, connID string, readTimeout time.Duration, writeTimeout time.Duration, onClose func(c *Connection), m ...*metrics.Metrics) *Connection {
 	c := &Connection{
 		wsConn:       wsConn,
 		connID:       connID,
 		sendCh:       make(chan []byte, defaultSendBufferSize),
+		controlCh:    make(chan []byte, defaultControlBufferSize),
 		closeCh:      make(chan struct{}),
 		onClose:      onClose,
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
+	}
+	if len(m) > 0 {
+		c.metrics = m[0]
 	}
 	c.lastActive.Store(time.Now().UnixNano())
 	c.state.Store(int32(ConnStateConnected))
@@ -118,44 +149,94 @@ func (c *Connection) readLoop(handler func(*v1.Packet)) {
 }
 
 // writeLoop sends pre-marshaled packets to the client.
+// Control frames have priority over notification frames: when both lanes hold
+// data the control lane is drained first, so a publish ACK cannot sit behind
+// hundreds of queued CMD_NOTIFY frames. The nested select is deliberate; a
+// single select over both channels would pick randomly.
 // Note: we do NOT defer c.Close() here because readLoop already does it.
 // Both loops exiting will trigger Close via readLoop's defer.
 func (c *Connection) writeLoop() {
 	for {
+		// Fast path: drain a queued control frame before considering data.
 		select {
-		case data := <-c.sendCh:
-			if c.writeTimeout > 0 {
-				_ = c.wsConn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
-			}
-			if err := c.wsConn.WriteMessage(websocket.BinaryMessage, data); err != nil {
-				// Trigger readLoop to exit by closing the underlying conn
-				c.wsConn.Close()
+		case data := <-c.controlCh:
+			if !c.writeFrame(data) {
 				return
 			}
-			if c.writeTimeout > 0 {
-				// Clear write deadline after a successful write.
-				_ = c.wsConn.SetWriteDeadline(time.Time{})
-			}
+			continue
+		default:
+		}
 
+		// Park until either lane or close is ready. If both lanes became ready
+		// while parked, select may wake on data; re-check control before
+		// writing it so priority does not depend on select's random choice.
+		select {
+		case data := <-c.controlCh:
+			if !c.writeFrame(data) {
+				return
+			}
+		case data := <-c.sendCh:
+			select {
+			case control := <-c.controlCh:
+				if !c.writeFrame(control) {
+					return
+				}
+			default:
+			}
+			if !c.writeFrame(data) {
+				return
+			}
 		case <-c.closeCh:
 			return
 		}
 	}
 }
 
+// writeFrame writes one binary frame. It returns false when the socket is no
+// longer usable, which terminates writeLoop. writeFn is an unexported test
+// seam; production connections always write through wsConn.
+func (c *Connection) writeFrame(data []byte) bool {
+	if c.writeFn != nil {
+		return c.writeFn(data) == nil
+	}
+	if c.wsConn == nil {
+		return false
+	}
+	if c.writeTimeout > 0 {
+		_ = c.wsConn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+	}
+	if err := c.wsConn.WriteMessage(websocket.BinaryMessage, data); err != nil {
+		// Trigger readLoop to exit by closing the underlying conn.
+		c.wsConn.Close()
+		return false
+	}
+	if c.writeTimeout > 0 {
+		// Clear write deadline after a successful write.
+		_ = c.wsConn.SetWriteDeadline(time.Time{})
+	}
+	return true
+}
+
 // Send marshals and sends a packet to the client asynchronously (non-blocking).
-// Returns ErrSendChannelFull if the send buffer is full.
+// The lane is selected by command: control replies (publish ACK, auth,
+// heartbeat, receipts, recall) use controlCh and notification traffic uses
+// sendCh. Returns ErrSendChannelFull or ErrControlChannelFull when the
+// corresponding buffer is full.
 func (c *Connection) Send(packet *v1.Packet) error {
 	data, err := proto.Marshal(packet)
 	if err != nil {
 		return err
 	}
+	if isControlCommand(packet.GetCmd()) {
+		return c.SendRawBytesControl(data)
+	}
 	return c.SendRawBytes(data)
 }
 
-// SendRawBytes sends pre-marshaled data to the client asynchronously (non-blocking).
-// The data is copied before sending to avoid modification by the caller.
-// Returns ErrSendChannelFull if the send buffer is full.
+// SendRawBytes sends pre-marshaled data on the data (notification) lane
+// asynchronously (non-blocking). The data is copied before sending to avoid
+// modification by the caller. Returns ErrSendChannelFull if the send buffer is
+// full.
 func (c *Connection) SendRawBytes(data []byte) error {
 	if c.State() == ConnStateClosed {
 		return ErrConnectionClosed
@@ -168,13 +249,41 @@ func (c *Connection) SendRawBytes(data []byte) error {
 	return c.sendRawBytesInternal(buf)
 }
 
-// SendRawBytesUnsafe sends pre-marshaled data without copying.
-// The caller MUST ensure the data is not modified after this call.
+// SendRawBytesUnsafe sends pre-marshaled data on the data (notification) lane
+// without copying. The caller MUST ensure the data is not modified after this
+// call.
 func (c *Connection) SendRawBytesUnsafe(data []byte) error {
 	if c.State() == ConnStateClosed {
 		return ErrConnectionClosed
 	}
 	return c.sendRawBytesInternal(data)
+}
+
+// SendRawBytesControl sends pre-marshaled data on the control lane. The data is
+// copied before sending to avoid modification by the caller. Control sends
+// never block: when the control buffer is full the frame is dropped and
+// ErrControlChannelFull is returned.
+func (c *Connection) SendRawBytesControl(data []byte) error {
+	if c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
+
+	// Copy data to prevent caller from modifying it after send
+	buf := make([]byte, len(data))
+	copy(buf, data)
+
+	return c.sendRawBytesControlInternal(buf)
+}
+
+// SendRawBytesControlUnsafe sends pre-marshaled data on the control lane
+// without copying. The caller MUST ensure the data is not modified after this
+// call. Use only for control frames (ACKs, receipts, recalls), never for
+// notifications.
+func (c *Connection) SendRawBytesControlUnsafe(data []byte) error {
+	if c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
+	return c.sendRawBytesControlInternal(data)
 }
 
 func (c *Connection) sendRawBytesInternal(data []byte) error {
@@ -188,12 +297,54 @@ func (c *Connection) sendRawBytesInternal(data []byte) error {
 	}
 }
 
-// SendWithTimeout sends a packet with a timeout.
-// Use this for critical messages (e.g., ACKs, auth responses) where delivery is important.
+// sendRawBytesControlInternal never blocks. A full control lane means the
+// writer is stalled on the socket, so waiting here would block the read loop.
+// Dropping is safe: clients retry auth/heartbeat and durable messages remain
+// pullable.
+func (c *Connection) sendRawBytesControlInternal(data []byte) error {
+	select {
+	case c.controlCh <- data:
+		return nil
+	case <-c.closeCh:
+		return ErrConnectionClosed
+	default:
+		c.metrics.IncGatewayControlDropped()
+		return ErrControlChannelFull
+	}
+}
+
+// isControlCommand reports whether a server-to-client packet is a low-rate
+// control reply that must not be head-of-line blocked by notification traffic.
+// The list is a whitelist: new push/notification commands default to the data
+// lane so they cannot accidentally fill the small control buffer.
+func isControlCommand(cmd v1.Command) bool {
+	switch cmd {
+	case v1.Command_CMD_PUBLISH, // publish ACK/error (packet carries SendReply/Error)
+		v1.Command_CMD_AUTH,         // auth success/error reply
+		v1.Command_CMD_HEARTBEAT,    // heartbeat echo
+		v1.Command_CMD_SEND_RECEIPT, // publish confirmed by msgworker
+		v1.Command_CMD_DELIVERY_RECEIPT,
+		v1.Command_CMD_READ_RECEIPT,
+		v1.Command_CMD_RECALL: // recall ACK and recall notice
+		return true
+	default:
+		// CMD_NOTIFY, CMD_AGENT_RUN_EVENT, CMD_BOT_STREAM_EVENT, CMD_PULL
+		// replies and any future NOTIFY_BATCH stay on the data lane.
+		return false
+	}
+}
+
+// SendWithTimeout sends a packet with a timeout on the data lane.
+// Control packets are enqueued on the control lane without waiting: dropping
+// them immediately is preferable to blocking a connection's read loop, and
+// clients can retry auth/heartbeat while durable messages remain pullable.
 func (c *Connection) SendWithTimeout(packet *v1.Packet, timeout time.Duration) error {
 	data, err := proto.Marshal(packet)
 	if err != nil {
 		return err
+	}
+	if isControlCommand(packet.GetCmd()) {
+		return c.SendRawBytesControl(data)
 	}
 	return c.SendRawBytesWithTimeout(data, timeout)
 }
@@ -248,7 +399,9 @@ func (c *Connection) Close() {
 	c.state.Store(int32(ConnStateClosed))
 	c.lifecycleMu.Unlock()
 
-	c.wsConn.Close()
+	if c.wsConn != nil {
+		c.wsConn.Close()
+	}
 	close(c.closeCh)
 	if c.onClose != nil {
 		c.onClose(c)

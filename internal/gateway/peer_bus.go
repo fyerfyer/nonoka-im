@@ -22,7 +22,11 @@ const peerFanoutChannel = "im:gateway:fanout"
 type peerFanout struct {
 	Origin  string  `json:"origin"`
 	UserIDs []int64 `json:"user_ids"`
-	Data    []byte  `json:"data"`
+	// Control marks ACK/receipt/recall frames so the receiving gateway puts
+	// them on the control lane. Older gateways ignore the field and fall back
+	// to the data lane, which preserves compatibility during rolling deploys.
+	Control bool   `json:"control,omitempty"`
+	Data    []byte `json:"data"`
 }
 
 // PeerBus fans out receipt/read/recall packets to every gateway node. User
@@ -122,7 +126,11 @@ func (b *PeerBus) work(ctx context.Context) {
 					continue
 				}
 				seen[userID] = struct{}{}
-				b.manager.BroadcastToUserRaw(userID, event.Data)
+				if event.Control {
+					b.manager.BroadcastToUserRawControl(userID, event.Data)
+				} else {
+					b.manager.BroadcastToUserRaw(userID, event.Data)
+				}
 			}
 		}
 	}
@@ -141,7 +149,12 @@ func (b *PeerBus) Publish(ctx context.Context, userIDs []int64, packet *v1.Packe
 	if err != nil {
 		return fmt.Errorf("marshal peer fanout packet: %w", err)
 	}
-	payload, err := json.Marshal(peerFanout{Origin: b.origin, UserIDs: userIDs, Data: data})
+	payload, err := json.Marshal(peerFanout{
+		Origin:  b.origin,
+		UserIDs: userIDs,
+		Control: isControlCommand(packet.GetCmd()),
+		Data:    data,
+	})
 	if err != nil {
 		return fmt.Errorf("marshal peer fanout envelope: %w", err)
 	}
