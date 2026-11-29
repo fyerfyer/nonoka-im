@@ -1,0 +1,64 @@
+# Development reference for a Redis Sentinel topology. This is not a
+# production orchestrator: run the master, replica and sentinels on separate
+# hosts/failure domains in production.
+#
+# App config:
+#   data:
+#     redis:
+#       mode: sentinel
+#       master_name: nonoka
+#       addrs: ["redis-sentinel-1:26379", "redis-sentinel-2:26379", "redis-sentinel-3:26379"]
+#       password: ${REDIS_PASSWORD:-}
+#
+# Usage:
+#   docker compose -f deploy/compose/redis-sentinel.yml up -d
+#   docker compose -f deploy/compose/redis-sentinel.yml down -v
+services:
+  redis-master:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: [redis-master-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis-replica:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--replicaof", "redis-master", "6379"]
+    depends_on:
+      redis-master: {condition: service_healthy}
+    volumes: [redis-replica-data:/data]
+
+  redis-sentinel-1:
+    image: redis:7-alpine
+    command: ["sh", "-c", "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"]
+    depends_on:
+      redis-master: {condition: service_healthy}
+    ports: ["127.0.0.1:26379:26379"]
+    volumes:
+      - ./redis/sentinel.conf:/etc/redis/sentinel.conf:ro
+
+  redis-sentinel-2:
+    image: redis:7-alpine
+    command: ["sh", "-c", "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"]
+    depends_on:
+      redis-master: {condition: service_healthy}
+    ports: ["127.0.0.1:26380:26379"]
+    volumes:
+      - ./redis/sentinel.conf:/etc/redis/sentinel.conf:ro
+
+  redis-sentinel-3:
+    image: redis:7-alpine
+    command: ["sh", "-c", "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"]
+    depends_on:
+      redis-master: {condition: service_healthy}
+    ports: ["127.0.0.1:26381:26379"]
+    volumes:
+      - ./redis/sentinel.conf:/etc/redis/sentinel.conf:ro
+
+volumes:
+  redis-master-data:
+  redis-replica-data:

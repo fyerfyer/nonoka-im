@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Create the Nonoka IM Kafka topics before any application starts.
+#
+# The scale compose stack disables broker-side auto-creation on purpose:
+# silently inheriting broker defaults is how production clusters end up with
+# 1-partition topics or DLQs with the wrong replication factor.
+#
+# Idempotent:
+#   * missing topics are created with the requested partitions/replication;
+#   * existing topics only ever have their partition count increased;
+#   * min.insync.replicas is (re)applied to every topic.
+#
+# Replication factor changes on an existing topic require a partition
+# reassignment and are reported, not attempted, here.
+set -euo pipefail
+
+bootstrap="${KAFKA_BOOTSTRAP:-kafka:19092}"
+topics="${KAFKA_TOPICS:-im-messages im-messages-dlq agent-events agent-events-dlq}"
+partitions="${KAFKA_NUM_PARTITIONS:-12}"
+replication="${KAFKA_REPLICATION_FACTOR:-1}"
+min_isr="${KAFKA_MIN_INSYNC_REPLICAS:-}"
+
+if [[ -z "${min_isr}" ]]; then
+  if (( replication >= 2 )); then
+    min_isr=2
+  else
+    min_isr=1
+  fi
+fi
+
+if ! [[ "${partitions}" =~ ^[0-9]+$ ]] || (( partitions < 1 )); then
+  echo "KAFKA_NUM_PARTITIONS must be a positive integer, got '${partitions}'" >&2
+  exit 1
+fi
+if ! [[ "${replication}" =~ ^[0-9]+$ ]] || (( replication < 1 )); then
+  echo "KAFKA_REPLICATION_FACTOR must be a positive integer, got '${replication}'" >&2
+  exit 1
+fi
+if (( min_isr > replication )); then
+  echo "KAFKA_MIN_INSYNC_REPLICAS (${min_isr}) cannot exceed KAFKA_REPLICATION_FACTOR (${replication})" >&2
+  exit 1
+fi
+
+describe_field() {
+  # $1 = topic, $2 = "PartitionCount:" or "ReplicationFactor:"
+  kafka-topics --bootstrap-server "${bootstrap}" --describe --topic "$1" 2>/dev/null |
+    awk -v field="$2" '{ for (i = 1; i < NF; i++) if ($i == field) { print $(i + 1); exit } }'
+}
+
+echo "kafka-init: bootstrap=${bootstrap} partitions=${partitions} replication=${replication} min.insync.replicas=${min_isr}"
+for topic in ${topics}; do
+  kafka-topics --bootstrap-server "${bootstrap}" \
+    --create --if-not-exists \
+    --topic "${topic}" \
+    --partitions "${partitions}" \
+    --replication-factor "${replication}" \
+    --config "min.insync.replicas=${min_isr}"
+
+  current_partitions="$(describe_field "${topic}" "PartitionCount:")"
+  current_replication="$(describe_field "${topic}" "ReplicationFactor:")"
+  if [[ -z "${current_partitions}" ]]; then
+    echo "kafka-init: could not read metadata for ${topic}" >&2
+    exit 1
+  fi
+
+  if (( current_partitions < partitions )); then
+    echo "kafka-init: growing ${topic} partitions ${current_partitions} -> ${partitions}"
+    kafka-topics --bootstrap-server "${bootstrap}" --alter --topic "${topic}" --partitions "${partitions}"
+  elif (( current_partitions > partitions )); then
+    # Never shrink: it drops data and Kafka does not support it.
+    echo "kafka-init: keeping ${topic} at ${current_partitions} partitions (requested ${partitions})"
+  fi
+
+  if (( current_replication < replication )); then
+    echo "kafka-init: WARNING ${topic} has replication factor ${current_replication}, requested ${replication}; run a partition reassignment to fix" >&2
+  fi
+
+  # Apply the durability setting even when the topic already existed.
+  # kafka-topics --alter no longer accepts --config in Kafka 3.x; the
+  # kafka-configs CLI is the supported path for topic config overrides.
+  kafka-configs --bootstrap-server "${bootstrap}" \
+    --entity-type topics --entity-name "${topic}" \
+    --alter --add-config "min.insync.replicas=${min_isr}" >/dev/null
+  final_partitions="${current_partitions}"
+  if (( partitions > final_partitions )); then final_partitions="${partitions}"; fi
+  echo "kafka-init: ${topic} ready (partitions=${final_partitions} replication=${current_replication} min.insync.replicas=${min_isr})"
+done
+
+echo "kafka-init: all topics ready"

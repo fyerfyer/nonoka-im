@@ -4,21 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
+	"nonoka-im/internal/gatewayregistry"
+
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/redis/go-redis/v9"
-)
-
-// Redis keys used by the gateway registry. They live in the shared realtime
-// adapter so job workers and the gateway agree on the routing index.
-const (
-	gatewayNodesKey      = "im:gateway:nodes"
-	gatewayNodeKey       = "im:gateway:%s"
-	sessionChangeChannel = "im:session:changes"
 )
 
 // sessionChangeEvent mirrors gateway.SessionChangeEvent without importing the
@@ -31,14 +23,8 @@ type sessionChangeEvent struct {
 	At       int64  `json:"at"`
 }
 
-// GatewayNodeInfo holds the discovery data for a single gateway node.
-// It mirrors gateway.GatewayNode without importing the gateway package.
-type GatewayNodeInfo struct {
-	NodeID    string
-	URL       string
-	GrpcAddr  string
-	ConnCount int
-}
+// GatewayNodeInfo is an alias for the shared discovery shape.
+type GatewayNodeInfo = gatewayregistry.Node
 
 // sessionCacheEntry holds the locally cached node IDs for a single user.
 type sessionCacheEntry struct {
@@ -120,7 +106,7 @@ func (r *GatewayRouter) Start(ctx context.Context) error {
 		r.sessionCacheMu.Unlock()
 		return nil
 	}
-	r.pubsub = r.redis.Subscribe(ctx, sessionChangeChannel)
+	r.pubsub = r.redis.Subscribe(ctx, gatewayregistry.SessionChangeChannel)
 	r.sessionCacheMu.Unlock()
 
 	r.wg.Add(1)
@@ -303,7 +289,7 @@ func (r *GatewayRouter) ResolveUserNodesWithNodes(ctx context.Context, userIDs [
 	pipe := r.redis.Pipeline()
 	cmds := make([]*redis.MapStringStringCmd, len(missing))
 	for i, uid := range missing {
-		deviceKey := fmt.Sprintf("im:session:%d:devices", uid)
+		deviceKey := gatewayregistry.DeviceSessionKey(uid)
 		cmds[i] = pipe.HGetAll(ctx, deviceKey)
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
@@ -347,8 +333,7 @@ func (r *GatewayRouter) ResolveUserNodesWithNodes(ctx context.Context, userIDs [
 // sessionNodeID supports both legacy node IDs and the node|connection values
 // written by current gateways.
 func sessionNodeID(value string) string {
-	nodeID, _, _ := strings.Cut(value, "|")
-	return nodeID
+	return gatewayregistry.SessionNodeID(value)
 }
 
 // GetAliveNodes returns all gateway nodes whose heartbeat is within the TTL window.
@@ -386,54 +371,9 @@ func (r *GatewayRouter) GetAliveNodes(ctx context.Context) ([]*GatewayNodeInfo, 
 	return nodes, nil
 }
 
-// fetchAliveNodes loads alive gateway nodes from Redis using a single SMembers
-// followed by a pipeline of HGetAll for all node metadata hashes.
+// fetchAliveNodes loads alive gateway nodes from the shared registry query.
 func (r *GatewayRouter) fetchAliveNodes(ctx context.Context) ([]*GatewayNodeInfo, error) {
-	nodeIDs, err := r.redis.SMembers(ctx, gatewayNodesKey).Result()
-	if err != nil {
-		return nil, fmt.Errorf("smembers failed: %w", err)
-	}
-	if len(nodeIDs) == 0 {
-		return nil, nil
-	}
-
-	now := time.Now()
-	cutoff := now.Add(-r.nodeTTL).Unix()
-
-	// Fetch all node metadata in one pipeline to avoid N round-trips.
-	pipe := r.redis.Pipeline()
-	cmds := make([]*redis.MapStringStringCmd, len(nodeIDs))
-	for i, id := range nodeIDs {
-		nodeKey := fmt.Sprintf(gatewayNodeKey, id)
-		cmds[i] = pipe.HGetAll(ctx, nodeKey)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, fmt.Errorf("pipeline hgetall failed: %w", err)
-	}
-
-	nodes := make([]*GatewayNodeInfo, 0, len(nodeIDs))
-	for i, id := range nodeIDs {
-		vals, err := cmds[i].Result()
-		if err != nil || len(vals) == 0 {
-			continue
-		}
-
-		heartbeatStr := vals["heartbeat"]
-		heartbeat, _ := strconv.ParseInt(heartbeatStr, 10, 64)
-		if heartbeat < cutoff {
-			continue
-		}
-
-		conns, _ := strconv.Atoi(vals["conns"])
-		nodes = append(nodes, &GatewayNodeInfo{
-			NodeID:    id,
-			URL:       vals["url"],
-			GrpcAddr:  vals["grpc_addr"],
-			ConnCount: conns,
-		})
-	}
-
-	return nodes, nil
+	return gatewayregistry.GetAliveNodes(ctx, r.redis, r.nodeTTL)
 }
 
 // GetAliveNodesMap returns alive nodes as a map from node ID to node info.

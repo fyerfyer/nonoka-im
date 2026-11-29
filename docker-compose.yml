@@ -213,6 +213,8 @@ services:
       # Encrypts per-agent model API keys at rest; must match the agent worker.
       AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-nonoka-local-agent-secret-key-change-me}
       INTERNAL_PUSH_TOKEN: ${INTERNAL_PUSH_TOKEN:-nonoka-local-internal-push-token}
+      OBSERVABILITY_PPROF_TOKEN: ${OBSERVABILITY_PPROF_TOKEN:-}
+      OBSERVABILITY_PPROF_DISABLED: ${OBSERVABILITY_PPROF_DISABLED:-}
       # Platform admins (OpenFGA platform:global admin), bootstrapped at start.
       AGENT_ADMIN_USER_IDS: ${AGENT_ADMIN_USER_IDS:-}
       BIFROST_URL: http://bifrost:8080
@@ -224,6 +226,7 @@ services:
       BIFROST_AGENT_REQUEST_PER_MINUTE: ${BIFROST_AGENT_REQUEST_PER_MINUTE:-60}
       BIFROST_AGENT_TOKENS_PER_MINUTE: ${BIFROST_AGENT_TOKENS_PER_MINUTE:-200000}
       AGENT_QUOTA_TIMEZONE: ${AGENT_QUOTA_TIMEZONE:-Asia/Shanghai}
+      AGENT_QUOTA_USAGE_CACHE_MS: ${AGENT_QUOTA_USAGE_CACHE_MS:-2000}
       MEDIA_URL_SECRET: ${MEDIA_URL_SECRET:-}
       AGENT_MCP_ALLOW_PRIVATE: ${AGENT_MCP_ALLOW_PRIVATE:-false}
       AGENT_MCP_ALLOW_INSECURE_HTTP: ${AGENT_MCP_ALLOW_INSECURE_HTTP:-false}
@@ -265,6 +268,15 @@ services:
       MEILISEARCH_URL: http://meilisearch:7700
       MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
       SEARCH_BACKEND: ${SEARCH_BACKEND:-mongo}
+      # MsgWorker calls the Gateway PushService over gRPC. The Gateway fails
+      # closed when this token is missing, so it must match the Gateway value.
+      INTERNAL_PUSH_TOKEN: ${INTERNAL_PUSH_TOKEN:-nonoka-local-internal-push-token}
+      OBSERVABILITY_PPROF_TOKEN: ${OBSERVABILITY_PPROF_TOKEN:-}
+      OBSERVABILITY_PPROF_DISABLED: ${OBSERVABILITY_PPROF_DISABLED:-}
+      # The demo broker uses auto-create; make the expected partition count
+      # explicit so a stale 1-partition topic fails loudly instead of silently
+      # capping consumer parallelism.
+      KAFKA_ENSURE_TOPICS: "true"
       AGENT_OUTBOX_ALERT_WEBHOOK: ${AGENT_OUTBOX_ALERT_WEBHOOK:-}
       AGENT_OUTBOX_ALERT_MIN_INTERVAL: ${AGENT_OUTBOX_ALERT_MIN_INTERVAL:-15m}
       AGENT_OUTBOX_ALERT_MAX_AGE: ${AGENT_OUTBOX_ALERT_MAX_AGE:-5m}
@@ -298,6 +310,8 @@ services:
       IM_HTTP_URL: http://nonoka-im:8000
       GATEWAY_GRPC_ADDR: nonoka-im:9002
       INTERNAL_PUSH_TOKEN: ${INTERNAL_PUSH_TOKEN:-nonoka-local-internal-push-token}
+      OBSERVABILITY_PPROF_TOKEN: ${OBSERVABILITY_PPROF_TOKEN:-}
+      OBSERVABILITY_PPROF_DISABLED: ${OBSERVABILITY_PPROF_DISABLED:-}
       OPENFGA_API_URL: ${OPENFGA_API_URL:-http://openfga:8080}
       OPENFGA_AUTO_BOOTSTRAP: ${OPENFGA_AUTO_BOOTSTRAP:-true}
       OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
@@ -315,6 +329,7 @@ services:
       BIFROST_AGENT_REQUEST_PER_MINUTE: ${BIFROST_AGENT_REQUEST_PER_MINUTE:-60}
       BIFROST_AGENT_TOKENS_PER_MINUTE: ${BIFROST_AGENT_TOKENS_PER_MINUTE:-200000}
       AGENT_QUOTA_TIMEZONE: ${AGENT_QUOTA_TIMEZONE:-Asia/Shanghai}
+      AGENT_QUOTA_USAGE_CACHE_MS: ${AGENT_QUOTA_USAGE_CACHE_MS:-2000}
       AGENT_USER_MAX_CONCURRENT_RUNS: ${AGENT_USER_MAX_CONCURRENT_RUNS:-2}
       AGENT_USER_DAILY_RUNS: ${AGENT_USER_DAILY_RUNS:-200}
       AGENT_USER_DAILY_TOKENS: ${AGENT_USER_DAILY_TOKENS:-2000000}

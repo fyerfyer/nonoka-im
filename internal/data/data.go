@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"nonoka-im/internal/conf"
@@ -30,6 +31,71 @@ type Data struct {
 
 // DB exposes the shared PostgreSQL handle for subpackage repositories.
 func (d *Data) DB() *gorm.DB { return d.db }
+
+// newRedisClient builds a single-node, Sentinel or Cluster Redis client. The
+// application only depends on redis.UniversalClient, so the topology is a
+// deployment choice rather than a code branch in every caller.
+func newRedisClient(c *conf.Data_Redis) (redis.UniversalClient, error) {
+	if c == nil {
+		return nil, nil
+	}
+	readTimeout := time.Duration(0)
+	if c.ReadTimeout != nil {
+		readTimeout = c.ReadTimeout.AsDuration()
+	}
+	writeTimeout := time.Duration(0)
+	if c.WriteTimeout != nil {
+		writeTimeout = c.WriteTimeout.AsDuration()
+	}
+	addrs := make([]string, 0, len(c.Addrs)+1)
+	for _, addr := range c.Addrs {
+		if addr = strings.TrimSpace(addr); addr != "" {
+			addrs = append(addrs, addr)
+		}
+	}
+	if len(addrs) == 0 && strings.TrimSpace(c.Addr) != "" {
+		addrs = append(addrs, strings.TrimSpace(c.Addr))
+	}
+	mode := strings.ToLower(strings.TrimSpace(c.Mode))
+	if mode == "" {
+		mode = "single"
+	}
+	switch mode {
+	case "single":
+		if len(addrs) == 0 {
+			return nil, nil
+		}
+		return redis.NewClient(&redis.Options{
+			Addr: addrs[0], Username: c.Username, Password: c.Password, DB: int(c.Db),
+			ReadTimeout: readTimeout, WriteTimeout: writeTimeout,
+		}), nil
+	case "sentinel":
+		if strings.TrimSpace(c.MasterName) == "" {
+			return nil, fmt.Errorf("redis.master_name is required when redis.mode=sentinel")
+		}
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("redis.addrs or redis.addr is required when redis.mode=sentinel")
+		}
+		return redis.NewFailoverClient(&redis.FailoverOptions{
+			MasterName: c.MasterName, SentinelAddrs: addrs,
+			Username: c.Username, Password: c.Password, DB: int(c.Db),
+			ReadTimeout: readTimeout, WriteTimeout: writeTimeout,
+		}), nil
+	case "cluster":
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("redis.addrs is required when redis.mode=cluster")
+		}
+		if c.Db != 0 {
+			return nil, fmt.Errorf("redis.db must be 0 when redis.mode=cluster")
+		}
+		return redis.NewClusterClient(&redis.ClusterOptions{
+			Addrs: addrs, Username: c.Username, Password: c.Password,
+			ReadTimeout: readTimeout, WriteTimeout: writeTimeout,
+		}), nil
+	default:
+		return nil, fmt.Errorf("unsupported redis.mode %q (want single, sentinel or cluster)", c.Mode)
+	}
+}
 
 // ListBotUserIDs returns the IDs of all bot users (agent accounts).
 func (d *Data) ListBotUserIDs(ctx context.Context) ([]int64, error) {
@@ -72,7 +138,7 @@ func (d *Data) CleanTestData() error {
 		agent_approvals, agent_tool_invocations, idempotency_keys,
 		model_catalog, agent_gateway_keys, platform_gateway_keys, gateway_key_cleanup,
 		agent_quotas, agent_usage_daily, agent_usage_events, agent_quota_notices,
-		audit_events, bots, bot_tokens, bot_webhooks, bot_deliveries RESTART IDENTITY CASCADE`).Error
+		audit_events, audit_outbox, bots, bot_tokens, bot_webhooks, bot_deliveries RESTART IDENTITY CASCADE`).Error
 	})
 }
 
@@ -129,21 +195,9 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 		return nil, nil, err
 	}
 
-	// Initialize Redis client
-	var redisClient redis.UniversalClient
-	if c.Redis != nil && c.Redis.Addr != "" {
-		opts := &redis.Options{Addr: c.Redis.Addr}
-		if c.Redis.ReadTimeout != nil {
-			if d := c.Redis.ReadTimeout.AsDuration(); d > 0 {
-				opts.ReadTimeout = d
-			}
-		}
-		if c.Redis.WriteTimeout != nil {
-			if d := c.Redis.WriteTimeout.AsDuration(); d > 0 {
-				opts.WriteTimeout = d
-			}
-		}
-		redisClient = redis.NewClient(opts)
+	redisClient, err := newRedisClient(c.Redis)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	d := &Data{db: db, Redis: redisClient}

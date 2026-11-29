@@ -3,18 +3,17 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
+
+	"nonoka-im/internal/gatewayregistry"
 
 	"github.com/redis/go-redis/v9"
 )
 
 const (
 	// SessionChangeChannel is the Redis Pub/Sub channel used to broadcast
-	// session registration/unregistration events. Consumers (e.g. MsgWorker
-	// routers) can subscribe to this channel to invalidate local caches.
-	SessionChangeChannel = "im:session:changes"
+	// session registration/unregistration events.
+	SessionChangeChannel = gatewayregistry.SessionChangeChannel
 )
 
 // SessionChangeEvent describes a change in the distributed session index.
@@ -65,12 +64,12 @@ func NewSessionManager(redis redis.UniversalClient, nodeID string) *SessionManag
 
 // userSessionKey returns the Redis key for a user's session.
 func (s *SessionManager) userSessionKey(userID int64) string {
-	return fmt.Sprintf("im:session:%d", userID)
+	return gatewayregistry.SessionKey(userID)
 }
 
 // deviceSessionKey returns the Redis key for a user's device session index.
 func (s *SessionManager) deviceSessionKey(userID int64) string {
-	return fmt.Sprintf("im:session:%d:devices", userID)
+	return gatewayregistry.DeviceSessionKey(userID)
 }
 
 // SetSession registers a user's session to this node with TTL.
@@ -205,12 +204,11 @@ func (s *SessionManager) IsUserOnline(ctx context.Context, userID int64, nodeTTL
 }
 
 func sessionValue(nodeID, connID string) string {
-	return nodeID + "|" + connID
+	return gatewayregistry.SessionValue(nodeID, connID)
 }
 
 // sessionNodeID accepts both the current node|connection format and legacy
 // node-only values so rolling upgrades do not interrupt message routing.
 func sessionNodeID(value string) string {
-	nodeID, _, _ := strings.Cut(value, "|")
-	return nodeID
+	return gatewayregistry.SessionNodeID(value)
 }

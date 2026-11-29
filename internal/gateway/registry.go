@@ -10,29 +10,22 @@ import (
 	"sync"
 	"time"
 
+	"nonoka-im/internal/gatewayregistry"
+
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/redis/go-redis/v9"
 )
 
 const (
-	// Redis keys
-	gatewayNodesKey = "im:gateway:nodes"
-	gatewayNodeKey  = "im:gateway:%s"
-
 	// DefaultVirtualReplicas is the default number of virtual replicas per node
 	// on the consistent hash ring.
 	DefaultVirtualReplicas = 150
 )
 
-// GatewayNode represents a discovered gateway instance.
-type GatewayNode struct {
-	NodeID    string
-	URL       string
-	GrpcAddr  string
-	ConnCount int
-	UpdatedAt time.Time
-}
+// GatewayNode is kept as an alias so existing callers/tests do not care which
+// package owns the discovery shape.
+type GatewayNode = gatewayregistry.Node
 
 // GatewayRegistry manages this node's registration and discovers other nodes.
 // It uses Redis as the shared registry with TTL-based heartbeat.
@@ -99,8 +92,8 @@ func (r *GatewayRegistry) Stop(ctx context.Context) {
 
 	// Remove this node from the registry
 	pipe := r.redis.Pipeline()
-	pipe.SRem(ctx, gatewayNodesKey, r.nodeID)
-	pipe.Del(ctx, fmt.Sprintf(gatewayNodeKey, r.nodeID))
+	pipe.SRem(ctx, gatewayregistry.NodesKey, r.nodeID)
+	pipe.Del(ctx, gatewayregistry.NodeKey(r.nodeID))
 	if _, err := pipe.Exec(ctx); err != nil {
 		r.log.Warnf("failed to unregister node %s: %v", r.nodeID, err)
 	}
@@ -116,9 +109,9 @@ func (r *GatewayRegistry) reportOnce() error {
 		connCount = r.manager.Count()
 	}
 
-	nodeKey := fmt.Sprintf(gatewayNodeKey, r.nodeID)
+	nodeKey := gatewayregistry.NodeKey(r.nodeID)
 	pipe := r.redis.Pipeline()
-	pipe.SAdd(ctx, gatewayNodesKey, r.nodeID)
+	pipe.SAdd(ctx, gatewayregistry.NodesKey, r.nodeID)
 	pipe.HSet(ctx, nodeKey, map[string]interface{}{
 		"url":       r.url,
 		"grpc_addr": r.grpcAddr,
@@ -126,7 +119,7 @@ func (r *GatewayRegistry) reportOnce() error {
 		"heartbeat": time.Now().Unix(),
 	})
 	pipe.Expire(ctx, nodeKey, r.ttl)
-	pipe.Expire(ctx, gatewayNodesKey, r.ttl*2)
+	pipe.Expire(ctx, gatewayregistry.NodesKey, r.ttl*2)
 
 	_, err := pipe.Exec(ctx)
 	if err == nil && (r.lastReconcile.IsZero() || time.Since(r.lastReconcile) > r.ttl) {
@@ -143,7 +136,7 @@ func (r *GatewayRegistry) pruneStaleNodes(ctx context.Context) {
 	if r.ttl <= 0 {
 		return
 	}
-	ids, err := r.redis.SMembers(ctx, gatewayNodesKey).Result()
+	ids, err := r.redis.SMembers(ctx, gatewayregistry.NodesKey).Result()
 	if err != nil {
 		return
 	}
@@ -153,7 +146,7 @@ func (r *GatewayRegistry) pruneStaleNodes(ctx context.Context) {
 		if id == r.nodeID {
 			continue
 		}
-		values, err := r.redis.HGetAll(ctx, fmt.Sprintf(gatewayNodeKey, id)).Result()
+		values, err := r.redis.HGetAll(ctx, gatewayregistry.NodeKey(id)).Result()
 		if err != nil {
 			continue
 		}
@@ -169,9 +162,9 @@ func (r *GatewayRegistry) pruneStaleNodes(ctx context.Context) {
 	args := make([]interface{}, len(stale))
 	for i, id := range stale {
 		args[i] = id
-		pipe.Del(ctx, fmt.Sprintf(gatewayNodeKey, id))
+		pipe.Del(ctx, gatewayregistry.NodeKey(id))
 	}
-	pipe.SRem(ctx, gatewayNodesKey, args...)
+	pipe.SRem(ctx, gatewayregistry.NodesKey, args...)
 	if _, err := pipe.Exec(ctx); err != nil {
 		r.log.Warnf("prune stale gateway nodes: %v", err)
 	}
@@ -179,54 +172,7 @@ func (r *GatewayRegistry) pruneStaleNodes(ctx context.Context) {
 
 // GetAliveNodes returns all gateway nodes whose heartbeat is within the TTL window.
 func GetAliveNodes(ctx context.Context, client redis.UniversalClient, nodeTTL time.Duration) ([]*GatewayNode, error) {
-	nodeIDs, err := client.SMembers(ctx, gatewayNodesKey).Result()
-	if err != nil {
-		return nil, fmt.Errorf("smembers failed: %w", err)
-	}
-	if len(nodeIDs) == 0 {
-		return nil, nil
-	}
-
-	now := time.Now()
-	cutoff := now.Add(-nodeTTL).Unix()
-
-	// One pipeline instead of N sequential HGetAll calls: the dispatch
-	// endpoint is called during reconnect storms, when per-node round-trips
-	// multiply quickly.
-	pipe := client.Pipeline()
-	cmds := make([]*redis.MapStringStringCmd, len(nodeIDs))
-	for i, id := range nodeIDs {
-		cmds[i] = pipe.HGetAll(ctx, fmt.Sprintf(gatewayNodeKey, id))
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, fmt.Errorf("pipeline gateway node metadata: %w", err)
-	}
-
-	nodes := make([]*GatewayNode, 0, len(nodeIDs))
-	for i, id := range nodeIDs {
-		vals, err := cmds[i].Result()
-		if err != nil || len(vals) == 0 {
-			continue
-		}
-
-		heartbeatStr := vals["heartbeat"]
-		heartbeat, _ := strconv.ParseInt(heartbeatStr, 10, 64)
-		if heartbeat < cutoff {
-			// Stale node, skip
-			continue
-		}
-
-		conns, _ := strconv.Atoi(vals["conns"])
-		nodes = append(nodes, &GatewayNode{
-			NodeID:    id,
-			URL:       vals["url"],
-			GrpcAddr:  vals["grpc_addr"],
-			ConnCount: conns,
-			UpdatedAt: time.Unix(heartbeat, 0),
-		})
-	}
-
-	return nodes, nil
+	return gatewayregistry.GetAliveNodes(ctx, client, nodeTTL)
 }
 
 // -------------------- Consistent Hash --------------------

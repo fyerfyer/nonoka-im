@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"nonoka-im/internal/gatewayregistry"
+
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/redis/go-redis/v9"
 )
@@ -26,7 +28,7 @@ func TestGatewayRouter_SessionCache_HitAndMiss(t *testing.T) {
 	router.SetSessionCacheTTL(5 * time.Second)
 
 	// Seed Redis session index for user 1 on node-a.
-	if err := redisCli.HSet(ctx, "im:session:1:devices", "d1", "node-a").Err(); err != nil {
+	if err := redisCli.HSet(ctx, "im:session:{1}:devices", "d1", "node-a").Err(); err != nil {
 		t.Fatalf("hset failed: %v", err)
 	}
 
@@ -42,7 +44,7 @@ func TestGatewayRouter_SessionCache_HitAndMiss(t *testing.T) {
 	}
 
 	// Delete Redis entry; subsequent lookup should still succeed via cache.
-	if err := redisCli.Del(ctx, "im:session:1:devices").Err(); err != nil {
+	if err := redisCli.Del(ctx, "im:session:{1}:devices").Err(); err != nil {
 		t.Fatalf("del failed: %v", err)
 	}
 	mapping, err = router.ResolveUserNodesWithNodes(ctx, []int64{1}, alive)
@@ -96,7 +98,7 @@ func TestGatewayRouter_SessionCache_PubSubInvalidation(t *testing.T) {
 	defer router.Stop()
 
 	// Seed session and warm cache.
-	if err := redisCli.HSet(ctx, "im:session:2:devices", "d1", "node-b").Err(); err != nil {
+	if err := redisCli.HSet(ctx, "im:session:{2}:devices", "d1", "node-b").Err(); err != nil {
 		t.Fatalf("hset failed: %v", err)
 	}
 	alive := []*GatewayNodeInfo{{NodeID: "node-b", GrpcAddr: "127.0.0.1:9001"}}
@@ -105,11 +107,11 @@ func TestGatewayRouter_SessionCache_PubSubInvalidation(t *testing.T) {
 	}
 
 	// Delete Redis entry and publish a session change event.
-	if err := redisCli.Del(ctx, "im:session:2:devices").Err(); err != nil {
+	if err := redisCli.Del(ctx, "im:session:{2}:devices").Err(); err != nil {
 		t.Fatalf("del failed: %v", err)
 	}
 	event := `{"user_id":2,"device_id":"d1","action":"del","node_id":"node-b","at":0}`
-	if err := redisCli.Publish(ctx, sessionChangeChannel, event).Err(); err != nil {
+	if err := redisCli.Publish(ctx, gatewayregistry.SessionChangeChannel, event).Err(); err != nil {
 		t.Fatalf("publish failed: %v", err)
 	}
 
