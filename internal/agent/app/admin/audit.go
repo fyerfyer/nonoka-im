@@ -141,7 +141,9 @@ func (s *AgentService) record(ctx context.Context, actor int64, action, resource
 	if s.Audit == nil {
 		return nil
 	}
-	return s.Audit.Record(ctx, audit.Event{
+	// The mutation already succeeded. A failed audit insert goes to the
+	// durable outbox instead of turning publish/delete/status/share into a 500.
+	return s.Audit.RecordOrEnqueue(ctx, audit.Event{
 		ActorUserID: actor, Action: action, ResourceType: resourceType, ResourceID: resourceID,
 		Before: before, After: after, CreatedAt: time.Now(),
 	})
@@ -151,7 +153,7 @@ func recordAudit(ctx context.Context, svc *audit.Service, actor int64, action, r
 	if svc == nil {
 		return nil
 	}
-	return svc.Record(ctx, audit.Event{
+	return svc.RecordOrEnqueue(ctx, audit.Event{
 		ActorUserID: actor, Action: action, ResourceType: resourceType, ResourceID: resourceID,
 		Before: before, After: after, CreatedAt: time.Now(),
 	})

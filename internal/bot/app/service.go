@@ -81,6 +81,15 @@ func (s *Service) record(ctx context.Context, actor int64, action, resourceType,
 	if s.Audit == nil {
 		return
 	}
+	if best, ok := s.Audit.(interface {
+		RecordBestEffort(context.Context, audit.Event)
+	}); ok {
+		best.RecordBestEffort(ctx, audit.Event{
+			ActorUserID: actor, Action: action, ResourceType: resourceType,
+			ResourceID: resourceID, Before: before, After: after,
+		})
+		return
+	}
 	if err := s.Audit.Record(ctx, audit.Event{
 		ActorUserID: actor, Action: action, ResourceType: resourceType,
 		ResourceID: resourceID, Before: before, After: after,

@@ -43,6 +43,9 @@ type QuotaConfig struct {
 	Agent            domain.QuotaLimits
 	MaxSessionQueued int
 	MaxGlobalQueued  int
+	// UsageCacheTTL avoids re-reading daily usage on every model/tool step.
+	// Zero uses 2s. The Bifrost hard budget remains the cross-worker backstop.
+	UsageCacheTTL time.Duration
 }
 
 type QuotaAuthorizer interface {
@@ -251,7 +254,7 @@ func (s *QuotaService) AdminUpdate(ctx context.Context, userID int64, scope, key
 		return nil, err
 	}
 	if s.Audit != nil {
-		if err := s.Audit.Record(ctx, audit.Event{
+		if err := s.Audit.RecordOrEnqueue(ctx, audit.Event{
 			ActorUserID: userID, Action: "quota.update", ResourceType: "quota", ResourceID: scope + ":" + key,
 			Before: quotaAuditFields(before), After: quotaAuditFields(row),
 		}); err != nil {
@@ -270,7 +273,7 @@ func (s *QuotaService) AdminReset(ctx context.Context, userID int64, scope, key 
 		return err
 	}
 	if s.Audit != nil {
-		if err := s.Audit.Record(ctx, audit.Event{
+		if err := s.Audit.RecordOrEnqueue(ctx, audit.Event{
 			ActorUserID: userID, Action: "quota.reset", ResourceType: "quota", ResourceID: scope + ":" + key,
 			Before: quotaAuditFields(before),
 		}); err != nil {

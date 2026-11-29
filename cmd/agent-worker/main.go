@@ -174,6 +174,7 @@ func main() {
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
 		MaxGlobalQueued:  envInt("AGENT_MAX_GLOBAL_QUEUED", 200),
+		UsageCacheTTL:    time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
 	})
 
 	replySender := &adapters.Sender{
@@ -303,6 +304,13 @@ func main() {
 		SearchEnabled: searchIndex != nil, Log: log.NewHelper(logger),
 	}
 	auditSvc := audit.NewService(registry)
+	auditRelay := &audit.Relay{
+		Events:    registry,
+		Outbox:    registry,
+		Log:       log.NewHelper(logger),
+		BatchSize: envInt("AUDIT_OUTBOX_BATCH_SIZE", 50),
+		Interval:  envDuration("AUDIT_OUTBOX_RELAY_INTERVAL", 2*time.Second),
+	}
 	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, llm.EnvSealer{Key: sealKey}, auditSvc, logger)
 	mcpAdmin.Metrics = agentMetrics
 	dispatcher := &worker.Dispatcher{
@@ -326,6 +334,7 @@ func main() {
 			func(ctx context.Context) { groupMembers.StartInvalidationSubscriber(ctx) },
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },
 			func(ctx context.Context) { mcpAdmin.HealthCheckLoop(ctx, 5*time.Minute) },
+			func(ctx context.Context) { auditRelay.Run(ctx) },
 			func(ctx context.Context) { ensureAgentGatewayKeys(ctx, store, modelSvc, logger) },
 			func(ctx context.Context) {
 				ticker := time.NewTicker(24 * time.Hour)

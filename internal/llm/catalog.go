@@ -54,7 +54,7 @@ func (s *Service) UpdateCuration(ctx context.Context, userID int64, id uint64, c
 		return nil, err
 	}
 	if s.Audit != nil {
-		if err := s.Audit.Record(ctx, audit.Event{
+		if err := s.Audit.RecordOrEnqueue(ctx, audit.Event{
 			ActorUserID: userID, Action: "model.update", ResourceType: "model", ResourceID: fmt.Sprintf("%d", id),
 			Before: modelAuditFields(before), After: modelAuditFields(model),
 		}); err != nil {
@@ -70,7 +70,7 @@ func (s *Service) SyncCatalog(ctx context.Context, userID int64) (int, error) {
 	}
 	n, err := s.syncCatalog(ctx)
 	if err == nil && s.Audit != nil {
-		if aerr := s.Audit.Record(ctx, audit.Event{
+		if aerr := s.Audit.RecordOrEnqueue(ctx, audit.Event{
 			ActorUserID: userID, Action: "model.sync", ResourceType: "model", ResourceID: "catalog",
 			After: map[string]any{"synced": n},
 		}); aerr != nil {

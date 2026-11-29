@@ -26,6 +26,9 @@ type RunGuard struct {
 	dbAgentTokens int64
 	dbAgentCost   float64
 	maxTurns      int
+	refreshEvery  time.Duration
+	lastRefresh   time.Time
+	refreshDay    time.Time
 
 	mu         sync.Mutex
 	step       int
@@ -59,12 +62,16 @@ func (s *QuotaService) BeginRun(ctx context.Context, run *domain.AgentRun, model
 	if maxTurns <= 0 || (userLimits.MaxToolTurns > 0 && userLimits.MaxToolTurns < maxTurns) {
 		maxTurns = userLimits.MaxToolTurns
 	}
+	refreshEvery := s.Cfg.UsageCacheTTL
+	if refreshEvery <= 0 {
+		refreshEvery = 2 * time.Second
+	}
 	guard := &RunGuard{
 		quota: s, run: run, model: model, day: day,
 		retryAt: s.NextReset(time.Now()), userLimits: userLimits, agentLimits: agentLimits,
 		dbUserTokens: startUserTokens, dbUserCost: startUserCost,
 		dbAgentTokens: startAgentTokens, dbAgentCost: startAgentCost,
-		maxTurns: maxTurns,
+		maxTurns: maxTurns, refreshEvery: refreshEvery, lastRefresh: time.Now(), refreshDay: day,
 	}
 	return guard, maxTurns, nil
 }
@@ -126,6 +133,9 @@ func (g *RunGuard) AfterModel(ctx context.Context, cumulative port.Usage) error 
 }
 
 func (g *RunGuard) refreshAndCheckLocked(ctx context.Context) error {
+	if !g.lastRefresh.IsZero() && g.refreshDay.Equal(g.day) && time.Since(g.lastRefresh) < g.refreshEvery {
+		return g.checkLocked()
+	}
 	userUsage, err := g.quota.Store.GetUsage(ctx, g.day, domain.QuotaScopeUser, key(g.run.ActorUserID))
 	if err != nil {
 		return fmt.Errorf("refresh user usage: %w", err)
@@ -138,6 +148,12 @@ func (g *RunGuard) refreshAndCheckLocked(ctx context.Context) error {
 	g.dbUserCost = userUsage.CostUSD
 	g.dbAgentTokens = agentUsage.InputTokens + agentUsage.OutputTokens
 	g.dbAgentCost = agentUsage.CostUSD
+	// The DB snapshot now includes every usage event recorded so far in this
+	// run; reset the local delta to avoid double counting on the next check.
+	g.usedTokens = 0
+	g.usedCost = 0
+	g.lastRefresh = time.Now()
+	g.refreshDay = g.day
 	return g.checkLocked()
 }
 
@@ -153,17 +169,21 @@ func (g *RunGuard) BeforeTool(ctx context.Context, _ string) error {
 }
 
 func (g *RunGuard) checkLocked() error {
-	if g.userLimits.DailyTokens > 0 && g.dbUserTokens >= g.userLimits.DailyTokens {
-		return g.budgetError(domain.QuotaScopeUser, "tokens", float64(g.userLimits.DailyTokens), float64(g.dbUserTokens))
+	userTokens := g.dbUserTokens + g.usedTokens
+	userCost := g.dbUserCost + g.usedCost
+	agentTokens := g.dbAgentTokens + g.usedTokens
+	agentCost := g.dbAgentCost + g.usedCost
+	if g.userLimits.DailyTokens > 0 && userTokens >= g.userLimits.DailyTokens {
+		return g.budgetError(domain.QuotaScopeUser, "tokens", float64(g.userLimits.DailyTokens), float64(userTokens))
 	}
-	if g.userLimits.DailyCostUSD > 0 && g.dbUserCost >= g.userLimits.DailyCostUSD {
-		return g.budgetError(domain.QuotaScopeUser, "cost", g.userLimits.DailyCostUSD, g.dbUserCost)
+	if g.userLimits.DailyCostUSD > 0 && userCost >= g.userLimits.DailyCostUSD {
+		return g.budgetError(domain.QuotaScopeUser, "cost", g.userLimits.DailyCostUSD, userCost)
 	}
-	if g.agentLimits.DailyTokens > 0 && g.dbAgentTokens >= g.agentLimits.DailyTokens {
-		return g.budgetError(domain.QuotaScopeAgent, "tokens", float64(g.agentLimits.DailyTokens), float64(g.dbAgentTokens))
+	if g.agentLimits.DailyTokens > 0 && agentTokens >= g.agentLimits.DailyTokens {
+		return g.budgetError(domain.QuotaScopeAgent, "tokens", float64(g.agentLimits.DailyTokens), float64(agentTokens))
 	}
-	if g.agentLimits.DailyCostUSD > 0 && g.dbAgentCost >= g.agentLimits.DailyCostUSD {
-		return g.budgetError(domain.QuotaScopeAgent, "cost", g.agentLimits.DailyCostUSD, g.dbAgentCost)
+	if g.agentLimits.DailyCostUSD > 0 && agentCost >= g.agentLimits.DailyCostUSD {
+		return g.budgetError(domain.QuotaScopeAgent, "cost", g.agentLimits.DailyCostUSD, agentCost)
 	}
 	return nil
 }

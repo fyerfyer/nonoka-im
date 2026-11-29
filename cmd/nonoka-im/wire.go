@@ -249,8 +249,9 @@ func provideMongoDB(c *conf.Data) (*mongo.Database, func(), error) {
 }
 
 // provideMessageStorage creates a MessageStorage from MongoDB database and ensures indexes.
-func provideMessageStorage(db *mongo.Database, logger log.Logger, m *metrics.Metrics) (*mongostore.Store, error) {
+func provideMessageStorage(db *mongo.Database, searchConf *conf.Search, logger log.Logger, m *metrics.Metrics) (*mongostore.Store, error) {
 	storage := mongostore.NewStore(db, logger, m)
+	storage.SetSearchIndexes(search.MongoBackendActive(searchConf))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := storage.EnsureIndexesWithRetry(ctx, logger, 6, 5*time.Second); err != nil {
@@ -350,6 +351,7 @@ func provideQuotaService(store *agentdata.Store, az *authz.OpenFGA, auditor *aud
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
 		MaxGlobalQueued:  envInt("AGENT_MAX_GLOBAL_QUEUED", 200),
+		UsageCacheTTL:    time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
 	})
 	svc.Authz = az
 	svc.Audit = auditor

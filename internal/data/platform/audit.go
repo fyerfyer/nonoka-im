@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"nonoka-im/internal/audit"
@@ -46,6 +47,39 @@ func (r AuditEventRow) toDomain() audit.Event {
 }
 
 func (s *Store) RecordAuditEvent(ctx context.Context, event audit.Event) error {
+	return transient(insertAuditEvent(s.db.WithContext(ctx), event))
+}
+
+// RecordAuditEventOnce inserts the event unless an identical one is already
+// present. The relay uses it so replaying an outbox row after a crash between
+// append and delete does not duplicate the audit trail. The advisory lock
+// serializes concurrent replays of the same event.
+func (s *Store) RecordAuditEventOnce(ctx context.Context, event audit.Event) error {
+	event = normalizeAuditEvent(event)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", auditEventDedupeKey(event)).Error; err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.Raw(`SELECT EXISTS (
+			SELECT 1 FROM audit_events
+			WHERE actor_user_id = ? AND action = ? AND resource_type = ? AND resource_id = ?
+			  AND created_at = ? AND outcome = ? AND error_code = ?
+			  AND request_id = ? AND trace_id = ?
+		)`, event.ActorUserID, event.Action, event.ResourceType, event.ResourceID,
+			event.CreatedAt, event.Outcome, event.ErrorCode, event.RequestID, event.TraceID,
+		).Scan(&exists).Error; err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		return insertAuditEvent(tx, event)
+	})
+	return transient(err)
+}
+
+func insertAuditEvent(db *gorm.DB, event audit.Event) error {
 	before, _ := audit.MarshalDetails(event.Before)
 	after, _ := audit.MarshalDetails(event.After)
 	row := AuditEventRow{
@@ -58,10 +92,21 @@ func (s *Store) RecordAuditEvent(ctx context.Context, event audit.Event) error {
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = time.Now()
 	}
-	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
-		return transient(err)
+	return db.Create(&row).Error
+}
+
+func normalizeAuditEvent(event audit.Event) audit.Event {
+	if event.CreatedAt.IsZero() {
+		event.CreatedAt = time.Now()
 	}
-	return nil
+	event.CreatedAt = event.CreatedAt.Truncate(time.Microsecond)
+	return event
+}
+
+func auditEventDedupeKey(event audit.Event) string {
+	return fmt.Sprintf("%d|%d|%s|%s|%s|%s|%s|%s",
+		event.ActorUserID, event.CreatedAt.UnixNano(), event.Action,
+		event.ResourceType, event.ResourceID, event.RequestID, event.TraceID, event.Outcome)
 }
 
 func (s *Store) ListAuditEvents(ctx context.Context, filter audit.Filter, limit, offset int) ([]audit.Event, int64, error) {
@@ -139,4 +184,141 @@ func (s *Store) PurgeAuditEvents(ctx context.Context, cutoff time.Time, batch in
 		return nil
 	})
 	return total, transient(err)
+}
+
+// AuditOutboxRow is the durable fallback queue for audit_events inserts. It is
+// not append-only: rows are deleted after a successful relay.
+type AuditOutboxRow struct {
+	ID            int64           `gorm:"column:id;primaryKey;autoIncrement"`
+	Payload       json.RawMessage `gorm:"column:payload;type:jsonb;not null"`
+	Attempts      int             `gorm:"column:attempts;not null"`
+	NextAttemptAt time.Time       `gorm:"column:next_attempt_at;not null"`
+	LockedUntil   *time.Time      `gorm:"column:locked_until"`
+	LastError     string          `gorm:"column:last_error;type:text"`
+	CreatedAt     time.Time       `gorm:"column:created_at;not null"`
+}
+
+func (AuditOutboxRow) TableName() string { return "audit_outbox" }
+
+func (r AuditOutboxRow) toDomain() (audit.AuditOutboxItem, error) {
+	item := audit.AuditOutboxItem{
+		ID: r.ID, Attempts: r.Attempts, NextAttemptAt: r.NextAttemptAt,
+		LockedUntil: r.LockedUntil, LastError: r.LastError, CreatedAt: r.CreatedAt,
+	}
+	if err := json.Unmarshal(r.Payload, &item.Event); err != nil {
+		return audit.AuditOutboxItem{}, fmt.Errorf("decode audit outbox payload: %w", err)
+	}
+	return item, nil
+}
+
+// EnqueueAuditOutbox persists one serialized audit event for later replay.
+func (s *Store) EnqueueAuditOutbox(ctx context.Context, event audit.Event) error {
+	event = normalizeAuditEvent(event)
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("marshal audit event: %w", err)
+	}
+	now := time.Now()
+	row := AuditOutboxRow{
+		Payload: payload, NextAttemptAt: now, CreatedAt: now,
+	}
+	return transient(s.db.WithContext(ctx).Create(&row).Error)
+}
+
+// ClaimAuditOutbox leases up to limit due rows with FOR UPDATE SKIP LOCKED.
+// Attempts is incremented at claim time so a crashed relay eventually reaches
+// the retry bound even if it never records a failure.
+func (s *Store) ClaimAuditOutbox(ctx context.Context, limit int) ([]audit.AuditOutboxItem, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows []AuditOutboxRow
+	err := s.db.WithContext(ctx).Raw(`
+		WITH claimed AS (
+			SELECT id FROM audit_outbox
+			WHERE next_attempt_at <= now()
+			  AND (locked_until IS NULL OR locked_until < now())
+			  AND attempts < ?
+			ORDER BY next_attempt_at ASC, id ASC
+			LIMIT ?
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE audit_outbox o
+		SET locked_until = now() + (? * interval '1 second'),
+		    attempts = o.attempts + 1
+		FROM claimed
+		WHERE o.id = claimed.id
+		RETURNING o.id, o.payload, o.attempts, o.next_attempt_at,
+		          o.locked_until, o.last_error, o.created_at`,
+		audit.OutboxMaxAttempts, limit, audit.OutboxLease.Seconds(),
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, transient(err)
+	}
+	out := make([]audit.AuditOutboxItem, 0, len(rows))
+	for i := range rows {
+		item, err := rows[i].toDomain()
+		if err != nil {
+			return nil, transient(err)
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// CompleteAuditOutbox removes a delivered row. Repeating it is harmless.
+func (s *Store) CompleteAuditOutbox(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return nil
+	}
+	return transient(s.db.WithContext(ctx).Exec(`DELETE FROM audit_outbox WHERE id = ?`, id).Error)
+}
+
+// FailAuditOutbox releases a claimed row with a retry time and the last error.
+func (s *Store) FailAuditOutbox(ctx context.Context, id int64, cause error, retryAt time.Time) error {
+	if id <= 0 {
+		return nil
+	}
+	message := ""
+	if cause != nil {
+		message = truncateAuditError(cause.Error(), 2000)
+	}
+	if retryAt.IsZero() {
+		retryAt = time.Now()
+	}
+	return transient(s.db.WithContext(ctx).Exec(
+		`UPDATE audit_outbox SET next_attempt_at = ?, locked_until = NULL, last_error = ? WHERE id = ?`,
+		retryAt, message, id,
+	).Error)
+}
+
+// AuditOutboxStats reports the pending/failed split and the age of the oldest
+// pending row. One aggregate query keeps it safe to call from the relay loop.
+func (s *Store) AuditOutboxStats(ctx context.Context) (pending, failed int64, oldestAge time.Duration, err error) {
+	var row struct {
+		Pending       int64   `gorm:"column:pending"`
+		Failed        int64   `gorm:"column:failed"`
+		OldestSeconds float64 `gorm:"column:oldest_seconds"`
+	}
+	err = s.db.WithContext(ctx).Raw(`
+		SELECT
+			count(*) FILTER (WHERE attempts < ?) AS pending,
+			count(*) FILTER (WHERE attempts >= ?) AS failed,
+			COALESCE(EXTRACT(EPOCH FROM (
+				now() - MIN(created_at) FILTER (WHERE attempts < ?)
+			))::float8, 0) AS oldest_seconds
+		FROM audit_outbox`,
+		audit.OutboxMaxAttempts, audit.OutboxMaxAttempts, audit.OutboxMaxAttempts,
+	).Scan(&row).Error
+	if err != nil {
+		return 0, 0, 0, transient(err)
+	}
+	return row.Pending, row.Failed, time.Duration(row.OldestSeconds * float64(time.Second)), nil
+}
+
+func truncateAuditError(v string, max int) string {
+	if len(v) <= max {
+		return v
+	}
+	return v[:max]
 }
