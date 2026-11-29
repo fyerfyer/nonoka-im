@@ -45,6 +45,14 @@ collections:
 - matches case-insensitive substrings in `content_text`
 - de-duplicates P2P inbox copies by `msg_id`
 
+The `messages_topic_time` / `inbox_topic_time` indexes back this query shape
+(topic equality plus timestamp sort). They are created at startup only when
+this backend is active; disabling search or switching to Meilisearch stops
+creating them but never drops existing ones. Drop them manually with
+`db.messages.dropIndex("messages_topic_time")` and
+`db.inboxes.dropIndex("inbox_topic_time")` after the switch if the write
+amplification matters.
+
 This is intended for small/medium self-hosted deployments. For large corpora,
 use Meilisearch. Existing messages can be backfilled with:
 

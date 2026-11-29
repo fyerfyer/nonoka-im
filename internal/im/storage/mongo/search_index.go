@@ -52,6 +52,29 @@ func (s *Store) enqueueSearchTask(ctx context.Context, msg *domain.Message) erro
 	})
 }
 
+// SearchDocumentState reports the current durable state of a message that a
+// delayed search outbox upsert is about to index. If the message was recalled
+// (or removed), the relay must delete/skip instead of resurrecting it.
+func (s *Store) SearchDocumentState(ctx context.Context, msgID int64) (recalled bool, found bool, err error) {
+	if msgID <= 0 {
+		return false, false, nil
+	}
+	for _, name := range []string{CollectionMessages, CollectionInboxes} {
+		var row struct {
+			Recalled bool `bson:"recalled"`
+		}
+		ferr := s.collection(name).FindOne(ctx, bson.M{"msg_id": msgID},
+			options.FindOne().SetProjection(bson.M{"recalled": 1})).Decode(&row)
+		if ferr == nil {
+			return row.Recalled, true, nil
+		}
+		if !errors.Is(ferr, mongo.ErrNoDocuments) {
+			return false, false, ferr
+		}
+	}
+	return false, false, nil
+}
+
 func (s *Store) enqueueSearchDelete(ctx context.Context, msgID int64, topic string) error {
 	if !s.searchEnabled {
 		return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"nonoka-im/internal/im/app"
@@ -104,6 +105,9 @@ func (r *Relay) Relay(ctx context.Context, limit int) (int, error) {
 	var upserts []*domain.SearchIndexTask
 	var deletes []*domain.SearchIndexTask
 	var completed []string
+	stateReader, _ := r.Repo.(interface {
+		SearchDocumentState(ctx context.Context, msgID int64) (recalled bool, found bool, err error)
+	})
 	for _, task := range tasks {
 		if task.Attempts > relayMaxAttempts {
 			if err := r.Repo.AbandonSearchIndexTask(ctx, task.ID); err != nil {
@@ -125,6 +129,26 @@ func (r *Relay) Relay(ctx context.Context, limit int) (int, error) {
 				}
 				_ = r.Repo.FailSearchIndexTask(ctx, task.ID, fmt.Errorf("decode search document: %w", err), relayBackoff(task.Attempts))
 				continue
+			}
+			if stateReader != nil {
+				msgID, parseErr := strconv.ParseInt(doc.ID, 10, 64)
+				if parseErr == nil {
+					recalled, found, stateErr := stateReader.SearchDocumentState(ctx, msgID)
+					if stateErr != nil {
+						if r.OnError != nil {
+							r.OnError()
+						}
+						_ = r.Repo.FailSearchIndexTask(ctx, task.ID, stateErr, relayBackoff(task.Attempts))
+						continue
+					}
+					if recalled || !found {
+						// The message was recalled (or removed) after this
+						// upsert was queued. Turn it into a delete so a failed
+						// earlier delete cannot leave a stale search hit.
+						deletes = append(deletes, task)
+						continue
+					}
+				}
 			}
 			docs = append(docs, doc)
 			upserts = append(upserts, task)
