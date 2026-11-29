@@ -178,6 +178,11 @@ test: test-deps-up
 loadtest:
 	@mkdir -p bin && go build -o bin/loadtest ./test/loadtest
 
+.PHONY: perf-baseline
+# run the standard P2P/group matrix against a running stack (see test/loadtest/README.md)
+perf-baseline: loadtest
+	@./scripts/loadtest-baseline.sh
+
 .PHONY: build
 # build
 build:

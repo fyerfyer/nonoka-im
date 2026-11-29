@@ -428,6 +428,21 @@ docker run --rm -p 8000:8000 -p 9000:9000 -v $(pwd)/configs:/data/conf nonoka-im
 3. 前端调用 `/v1/dispatch/gateway` 获取应连接的 Gateway 地址。
 4. MsgWorker 配置 `GATEWAY_GRPC_ADDR` 指向可用的 Gateway gRPC 地址。
 
+### 水平扩展与容量规划
+
+- 一键 scale 栈：`make demo-scale`（2 Gateway + N MsgWorker + 3 节点 Mongo RS + Nginx）。
+- 部署拓扑、Kafka 分区、MongoDB 分片 key、PostgreSQL 连接预算和 PgBouncer 说明见
+  [`deploy/compose/README.md`](deploy/compose/README.md)。
+- MsgWorker 的消费并发不再受 Kafka partition 数限制：`msgworker.persist_workers`、
+  `mailbox_queue_size`、`group_fanout_buckets` 和 `conversation_workers` 控制持久化、
+  群推送与 conversation 合并的并发；按 CPU/Mongo/PG 余量调整。
+- 所有进程共享 `INTERNAL_PUSH_TOKEN`；Gateway 对内部 PushService fail closed。
+- Redis 支持 `single` / `sentinel` / `cluster`：设置 `data.redis.mode`、`addrs`、`master_name`；
+  开发用 Sentinel 模板见 `deploy/compose/redis-sentinel.yml`。
+- 生产环境请设置 `OBSERVABILITY_PPROF_TOKEN` 或 `OBSERVABILITY_PPROF_DISABLED=1`。
+- P2P/群聊压测基线、复现命令与调优前后对比见
+  [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](test/loadtest/PERFORMANCE_REPORT_2026-11.md)。
+
 ## 开发
 
 ### 生成代码
