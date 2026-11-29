@@ -9,10 +9,11 @@ data:
   database:
     driver: postgres
     source: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
-    max_open_conns: 200
-    max_idle_conns: 50
+    max_open_conns: 50
+    max_idle_conns: 10
     conn_max_lifetime: 1800s
   redis:
+    mode: single
     addr: redis:6379
     read_timeout: 0.2s
     write_timeout: 0.2s
@@ -69,6 +70,13 @@ msgworker:
   receipt_batch_timeout: 0.01s
   group_batch_size: 16
   group_batch_timeout: 0.005s
+  persist_workers: 16
+  mailbox_queue_size: 256
+  group_fanout_buckets: 16
+  group_fanout_queue: 256
+  conversation_flush_interval: 0.1s
+  conversation_queue_size: 100000
+  conversation_workers: 4
 
 # Optional Meilisearch-backed message search. Leave url empty to disable.
 search:

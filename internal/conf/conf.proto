@@ -42,9 +42,19 @@ message Data {
   }
   message Redis {
     string network = 1;
+    // addr is the single-node address (mode=single).
     string addr = 2;
     google.protobuf.Duration read_timeout = 3;
     google.protobuf.Duration write_timeout = 4;
+    // mode selects the client topology: "single", "sentinel" or "cluster".
+    string mode = 5;
+    // addrs holds sentinel or cluster seed addresses.
+    repeated string addrs = 6;
+    // master_name is the Sentinel master set name.
+    string master_name = 7;
+    string username = 8;
+    string password = 9;
+    int32 db = 10;
   }
   message MongoDB {
     string uri = 1;
@@ -174,6 +184,21 @@ message MsgworkerConfig {
   int32 group_batch_size = 4;
   // Max time to wait before flushing group message batch.
   google.protobuf.Duration group_batch_timeout = 5;
+  // Number of concurrent persistence workers. This is independent of the
+  // Kafka partition count; each topic is still processed in order.
+  int32 persist_workers = 6;
+  // Bounded queue per persistence worker.
+  int32 mailbox_queue_size = 7;
+  // Number of recipient buckets used for group push fan-out.
+  int32 group_fanout_buckets = 8;
+  // Bounded queue per group fan-out bucket.
+  int32 group_fanout_queue = 9;
+  // How often coalesced conversation summaries are flushed to PostgreSQL.
+  google.protobuf.Duration conversation_flush_interval = 10;
+  // Maximum number of topics pending in the conversation coalescer.
+  int32 conversation_queue_size = 11;
+  // Number of concurrent conversation summary writers.
+  int32 conversation_workers = 12;
 }
 
 // Observability configures optional process probes.

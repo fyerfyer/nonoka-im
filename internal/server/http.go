@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"net/http/pprof"
 	"net/url"
 	"os"
 	"strings"
@@ -216,11 +215,9 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 	if m != nil {
 		srv.Handle("/metrics", m.Handler())
 	}
-	srv.HandleFunc("/debug/pprof/", pprof.Index)
-	srv.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	srv.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	srv.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	srv.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	for pattern, handler := range pprofHandlers() {
+		srv.HandleFunc(pattern, handler)
+	}
 
 	return srv
 }

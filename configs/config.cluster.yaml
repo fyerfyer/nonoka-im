@@ -1,0 +1,145 @@
+# Cluster benchmark overrides for docker-compose.cluster.yml.
+#
+# This file is intentionally separate from config.scale.yaml: the benchmark
+# stack adds Redis Cluster and runs three msgworkers, and the search/agent
+# side of the platform is out of scope. PostgreSQL, MongoDB and Kafka hostnames
+# match the service names in compose; only nginx and the two gateways are
+# published to the host.
+server:
+  http:
+    addr: 0.0.0.0:8000
+    timeout: 30s
+  grpc:
+    addr: 0.0.0.0:9002
+    timeout: 30s
+data:
+  database:
+    driver: postgres
+    source: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
+    # 2 gateways + 3 msgworkers = 5 processes × 50 connections = 250, below
+    # the compose PostgreSQL max_connections=500.
+    max_open_conns: 50
+    max_idle_conns: 10
+    conn_max_lifetime: 1800s
+  redis:
+    # Redis Cluster: 3 masters + 3 replicas. Seed with every service name so a
+    # single node restart does not prevent the client from finding a live node.
+    # Redis announces fixed IPv4 addresses (see deploy/compose/redis-cluster).
+    mode: cluster
+    addrs:
+      - redis-1:6379
+      - redis-2:6379
+      - redis-3:6379
+      - redis-4:6379
+      - redis-5:6379
+      - redis-6:6379
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  mongodb:
+    uri: mongodb://mongo-1:27017,mongo-2:27017,mongo-3:27017/?replicaSet=rs0
+    database: nonoka_im
+    # The cluster benchmark includes durability cost in the measurement.
+    write_concern: majority
+  kafka:
+    brokers:
+      - kafka:19092
+    topic: im-messages
+    partitions: 12
+    dlq_topic: im-messages-dlq
+    consumer_group: msgworker-group
+    batch_size: 1000
+    batch_timeout: 0.01s
+    compression: lz4
+    required_acks: all
+    async: false
+    max_attempts: 3
+    write_timeout: 10s
+    read_timeout: 10s
+    worker_count: 0
+    min_bytes: 1
+    max_bytes: 10485760
+    max_wait: 0.05s
+    commit_interval: 0s
+    max_retries: 3
+    commit_batch_size: 20
+    commit_flush_interval: 1s
+dispatch:
+  gateways:
+    # Clients use nginx (:18000) for HTTP and the initial WebSocket; gateway
+    # discovery returns the direct published WebSocket ports so a client stays
+    # on the node the dispatcher selected.
+    - node_id: gateway-1
+      gateway_url: ws://127.0.0.1:8001/ws
+      gateway_grpc_addr: gateway-1:9002
+    - node_id: gateway-2
+      gateway_url: ws://127.0.0.1:8002/ws
+      gateway_grpc_addr: gateway-2:9002
+  strategy: consistent_hash
+  heartbeat_interval: 10s
+  node_ttl: 30s
+gateway:
+  heartbeat_interval: 30s
+  heartbeat_timeout: 90s
+  read_timeout: 60s
+  write_timeout: 10s
+  recall_window: 120s
+  # A 1000-user benchmark at a few messages/second/user would otherwise trip
+  # the 10 msg/s per-connection default. Keep a finite ceiling so a broken
+  # client cannot saturate a gateway, but high enough not to shape the test.
+  msg_rate_limit:
+    msg_per_sec: 1000
+    burst: 10000
+  allowed_origins: []
+  cors_origins:
+    - "*"
+auth:
+  jwt_secret: cluster-benchmark-jwt-secret-do-not-use-in-production
+  token_ttl: 3600s
+  refresh_token_ttl: 2592000s
+  # Registration/login setup for 1000 users shares one source IP through the
+  # load generator, so the secure defaults would reject the setup phase.
+  rate_limit:
+    login_ip_per_minute: 100000
+    login_user_per_minute: 100000
+    register_ip_per_minute: 100000
+msgworker:
+  session_cache_ttl: 5s
+  receipt_batch_size: 32
+  receipt_batch_timeout: 0.01s
+  # Same-topic group messages are drained from the keyed mailbox in batches
+  # and written with one Mongo InsertMany. 16 was enough to hold Kafka lag at 0
+  # for a 100-member group at 2 msg/s in the cluster lab.
+  group_batch_size: 16
+  # Reserved for a fill-wait window. The dispatcher currently batches whatever
+  # is already queued; it does not delay a message to fill a batch.
+  group_batch_timeout: 0.005s
+  # 3 msgworkers × 16 persistence workers = 48 concurrent keyed handlers.
+  # The cluster stack uses MongoDB `majority`, which waits for the journal
+  # group commit. A direct write benchmark against this replica set peaked at
+  # ~48 concurrent writers and degraded at 96: more in-flight work past that
+  # point raises latency without raising throughput. Keep per-topic order
+  # through the keyed mailbox.
+  persist_workers: 16
+  mailbox_queue_size: 256
+  # One group's push shard already runs in topic order. Splitting the same
+  # message's recipients into N buckets does not divide the message rate: every
+  # bucket has recipients, so each bucket worker still handles every message and
+  # the fan-out becomes N gRPC calls per message. The gateway's
+  # BatchPushToUsers already parallelizes inside one call, so keep one bucket.
+  group_fanout_buckets: 1
+  group_fanout_queue: 256
+  conversation_flush_interval: 0.1s
+  conversation_queue_size: 100000
+  conversation_workers: 4
+
+# No Meilisearch in this stack. Disabling search avoids an idle relay task and
+# keeps the benchmark focused on the IM write/push path.
+search:
+  enabled: false
+  backend: mongo
+  url: ""
+  index: messages
+  timeout: 5s
+  max_content_bytes: 16384
+  relay_interval: 1s
+  relay_batch_size: 1000

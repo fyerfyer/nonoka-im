@@ -22,8 +22,10 @@ type Metrics struct {
 	PublishLatency    prometheus.Histogram
 
 	// Gateway push metrics.
-	MessagesPushed prometheus.Counter
-	PushLatency    prometheus.Histogram
+	MessagesPushed        prometheus.Counter
+	PushLatency           prometheus.Histogram
+	GatewayPushDropped    prometheus.Counter
+	GatewayControlDropped prometheus.Counter
 
 	// MsgWorker consumption metrics.
 	MessagesConsumed  prometheus.Counter
@@ -38,7 +40,15 @@ type Metrics struct {
 	PushAttemptsTotal prometheus.Counter
 	PushFailedTotal   prometheus.Counter
 	PushRetryTotal    prometheus.Counter
+	PushDroppedTotal  prometheus.Counter
 	GrpcPushLatency   prometheus.Histogram
+
+	// Kafka lag and conversation coalescing.
+	KafkaLag             prometheus.Gauge
+	ConversationPending  prometheus.Gauge
+	ConversationDropped  prometheus.Counter
+	ConversationFlushed  prometheus.Counter
+	ConversationFlushLat prometheus.Histogram
 
 	// Agent outbox metrics.
 	AgentOutboxPending       prometheus.Gauge
@@ -101,6 +111,18 @@ func NewMetrics() *Metrics {
 			Help:      "Latency of pushing a message to online users.",
 			Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 16),
 		}),
+		GatewayPushDropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "push_dropped_total",
+			Help:      "Push frames dropped because a slow connection's send queue was full.",
+		}),
+		GatewayControlDropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "control_dropped_total",
+			Help:      "Control frames (ACK/auth/heartbeat/receipts) dropped because a slow connection's control queue was full.",
+		}),
 		MessagesConsumed: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
 			Subsystem: "msgworker",
@@ -149,6 +171,43 @@ func NewMetrics() *Metrics {
 			Subsystem: "msgworker",
 			Name:      "push_retry_total",
 			Help:      "Total number of push retries scheduled.",
+		}),
+		PushDroppedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_dropped_total",
+			Help:      "Push frames dropped because a slow connection or fan-out bucket was full.",
+		}),
+		KafkaLag: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_lag",
+			Help:      "Current Kafka consumer lag estimate.",
+		}),
+		ConversationPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "conversation_pending_topics",
+			Help:      "Topics waiting in the conversation-summary coalescer.",
+		}),
+		ConversationDropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "conversation_updates_dropped_total",
+			Help:      "Conversation summary updates dropped because the coalescer was full.",
+		}),
+		ConversationFlushed: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "conversation_updates_flushed_total",
+			Help:      "Conversation summary rows flushed to PostgreSQL.",
+		}),
+		ConversationFlushLat: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "conversation_flush_seconds",
+			Help:      "Latency of a coalesced conversation summary flush.",
+			Buckets:   prometheus.ExponentialBuckets(0.001, 2, 14),
 		}),
 		GrpcPushLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "nonoka",
@@ -206,6 +265,8 @@ func NewMetrics() *Metrics {
 		m.PublishLatency,
 		m.MessagesPushed,
 		m.PushLatency,
+		m.GatewayPushDropped,
+		m.GatewayControlDropped,
 		m.MessagesConsumed,
 		m.MessagesProcessed,
 		m.MessagesDuplicate,
@@ -214,7 +275,13 @@ func NewMetrics() *Metrics {
 		m.PushAttemptsTotal,
 		m.PushFailedTotal,
 		m.PushRetryTotal,
+		m.PushDroppedTotal,
 		m.GrpcPushLatency,
+		m.KafkaLag,
+		m.ConversationPending,
+		m.ConversationDropped,
+		m.ConversationFlushed,
+		m.ConversationFlushLat,
 		m.AgentOutboxPending,
 		m.AgentOutboxFailed,
 		m.AgentOutboxOldestAge,
@@ -344,6 +411,64 @@ func (m *Metrics) IncPushFailed() {
 func (m *Metrics) IncPushRetry() {
 	if m != nil && m.PushRetryTotal != nil {
 		m.PushRetryTotal.Inc()
+	}
+}
+
+// IncGatewayPushDropped counts a notification dropped by a slow WebSocket
+// connection at the gateway.
+func (m *Metrics) IncGatewayPushDropped() {
+	if m != nil && m.GatewayPushDropped != nil {
+		m.GatewayPushDropped.Inc()
+	}
+}
+
+// IncGatewayControlDropped counts a control frame dropped because a slow
+// connection's control lane was full. Control frames stay non-blocking so a
+// stalled socket cannot serialize the gateway's read paths.
+func (m *Metrics) IncGatewayControlDropped() {
+	if m != nil && m.GatewayControlDropped != nil {
+		m.GatewayControlDropped.Inc()
+	}
+}
+
+// IncPushDropped counts a push frame dropped by msgworker backpressure.
+func (m *Metrics) IncPushDropped() {
+	if m != nil && m.PushDroppedTotal != nil {
+		m.PushDroppedTotal.Inc()
+	}
+}
+
+// SetKafkaLag updates the consumer lag gauge.
+func (m *Metrics) SetKafkaLag(lag int64) {
+	if m != nil && m.KafkaLag != nil {
+		m.KafkaLag.Set(float64(lag))
+	}
+}
+
+// SetConversationPending updates the conversation coalescer queue depth.
+func (m *Metrics) SetConversationPending(n int) {
+	if m != nil && m.ConversationPending != nil {
+		m.ConversationPending.Set(float64(n))
+	}
+}
+
+// IncConversationDropped counts a dropped summary update.
+func (m *Metrics) IncConversationDropped() {
+	if m != nil && m.ConversationDropped != nil {
+		m.ConversationDropped.Inc()
+	}
+}
+
+// ObserveConversationFlush records a coalesced flush.
+func (m *Metrics) ObserveConversationFlush(rows int, seconds float64) {
+	if m == nil {
+		return
+	}
+	if m.ConversationFlushed != nil {
+		m.ConversationFlushed.Add(float64(rows))
+	}
+	if m.ConversationFlushLat != nil {
+		m.ConversationFlushLat.Observe(seconds)
 	}
 }
 

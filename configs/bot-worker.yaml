@@ -7,6 +7,11 @@
 data:
   database:
     source: "host=127.0.0.1 user=postgres password=root dbname=nonoka_im port=5432 sslmode=disable"
+    # Workers have their own pool; keep the sum of all process pools below
+    # PostgreSQL max_connections (or route through PgBouncer).
+    max_open_conns: 30
+    max_idle_conns: 5
+    conn_max_lifetime: 1800s
   mongodb:
     uri: "mongodb://127.0.0.1:27017"
     database: "nonoka_im"

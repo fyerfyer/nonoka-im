@@ -10,15 +10,16 @@ data:
     driver: postgres
     source: host=127.0.0.1 user=postgres password=root dbname=nonoka_im_test port=5433
       sslmode=disable TimeZone=Asia/Shanghai
-    max_open_conns: 200
-    max_idle_conns: 50
+    max_open_conns: 50
+    max_idle_conns: 10
     conn_max_lifetime: 1800s
   redis:
+    mode: single
     addr: 127.0.0.1:6380
     read_timeout: 0.2s
     write_timeout: 0.2s
   mongodb:
-    uri: mongodb://127.0.0.1:27018
+    uri: mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true
     database: nonoka_im_test
     write_concern: w1
   kafka:
@@ -73,6 +74,13 @@ msgworker:
   receipt_batch_timeout: 0.01s
   group_batch_size: 16
   group_batch_timeout: 0.005s
+  persist_workers: 16
+  mailbox_queue_size: 256
+  group_fanout_buckets: 16
+  group_fanout_queue: 256
+  conversation_flush_interval: 0.1s
+  conversation_queue_size: 100000
+  conversation_workers: 4
 
 # Optional Meilisearch-backed message search. Leave url empty to disable.
 search:

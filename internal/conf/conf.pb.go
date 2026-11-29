@@ -756,8 +756,23 @@ type MsgworkerConfig struct {
 	GroupBatchSize int32 `protobuf:"varint,4,opt,name=group_batch_size,json=groupBatchSize,proto3" json:"group_batch_size,omitempty"`
 	// Max time to wait before flushing group message batch.
 	GroupBatchTimeout *durationpb.Duration `protobuf:"bytes,5,opt,name=group_batch_timeout,json=groupBatchTimeout,proto3" json:"group_batch_timeout,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Number of concurrent persistence workers. This is independent of the
+	// Kafka partition count; each topic is still processed in order.
+	PersistWorkers int32 `protobuf:"varint,6,opt,name=persist_workers,json=persistWorkers,proto3" json:"persist_workers,omitempty"`
+	// Bounded queue per persistence worker.
+	MailboxQueueSize int32 `protobuf:"varint,7,opt,name=mailbox_queue_size,json=mailboxQueueSize,proto3" json:"mailbox_queue_size,omitempty"`
+	// Number of recipient buckets used for group push fan-out.
+	GroupFanoutBuckets int32 `protobuf:"varint,8,opt,name=group_fanout_buckets,json=groupFanoutBuckets,proto3" json:"group_fanout_buckets,omitempty"`
+	// Bounded queue per group fan-out bucket.
+	GroupFanoutQueue int32 `protobuf:"varint,9,opt,name=group_fanout_queue,json=groupFanoutQueue,proto3" json:"group_fanout_queue,omitempty"`
+	// How often coalesced conversation summaries are flushed to PostgreSQL.
+	ConversationFlushInterval *durationpb.Duration `protobuf:"bytes,10,opt,name=conversation_flush_interval,json=conversationFlushInterval,proto3" json:"conversation_flush_interval,omitempty"`
+	// Maximum number of topics pending in the conversation coalescer.
+	ConversationQueueSize int32 `protobuf:"varint,11,opt,name=conversation_queue_size,json=conversationQueueSize,proto3" json:"conversation_queue_size,omitempty"`
+	// Number of concurrent conversation summary writers.
+	ConversationWorkers int32 `protobuf:"varint,12,opt,name=conversation_workers,json=conversationWorkers,proto3" json:"conversation_workers,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *MsgworkerConfig) Reset() {
@@ -823,6 +838,55 @@ func (x *MsgworkerConfig) GetGroupBatchTimeout() *durationpb.Duration {
 		return x.GroupBatchTimeout
 	}
 	return nil
+}
+
+func (x *MsgworkerConfig) GetPersistWorkers() int32 {
+	if x != nil {
+		return x.PersistWorkers
+	}
+	return 0
+}
+
+func (x *MsgworkerConfig) GetMailboxQueueSize() int32 {
+	if x != nil {
+		return x.MailboxQueueSize
+	}
+	return 0
+}
+
+func (x *MsgworkerConfig) GetGroupFanoutBuckets() int32 {
+	if x != nil {
+		return x.GroupFanoutBuckets
+	}
+	return 0
+}
+
+func (x *MsgworkerConfig) GetGroupFanoutQueue() int32 {
+	if x != nil {
+		return x.GroupFanoutQueue
+	}
+	return 0
+}
+
+func (x *MsgworkerConfig) GetConversationFlushInterval() *durationpb.Duration {
+	if x != nil {
+		return x.ConversationFlushInterval
+	}
+	return nil
+}
+
+func (x *MsgworkerConfig) GetConversationQueueSize() int32 {
+	if x != nil {
+		return x.ConversationQueueSize
+	}
+	return 0
+}
+
+func (x *MsgworkerConfig) GetConversationWorkers() int32 {
+	if x != nil {
+		return x.ConversationWorkers
+	}
+	return 0
 }
 
 // Observability configures optional process probes.
@@ -1348,11 +1412,21 @@ func (x *Data_Database) GetConnMaxLifetime() *durationpb.Duration {
 }
 
 type Data_Redis struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Network       string                 `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
-	Addr          string                 `protobuf:"bytes,2,opt,name=addr,proto3" json:"addr,omitempty"`
-	ReadTimeout   *durationpb.Duration   `protobuf:"bytes,3,opt,name=read_timeout,json=readTimeout,proto3" json:"read_timeout,omitempty"`
-	WriteTimeout  *durationpb.Duration   `protobuf:"bytes,4,opt,name=write_timeout,json=writeTimeout,proto3" json:"write_timeout,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Network string                 `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	// addr is the single-node address (mode=single).
+	Addr         string               `protobuf:"bytes,2,opt,name=addr,proto3" json:"addr,omitempty"`
+	ReadTimeout  *durationpb.Duration `protobuf:"bytes,3,opt,name=read_timeout,json=readTimeout,proto3" json:"read_timeout,omitempty"`
+	WriteTimeout *durationpb.Duration `protobuf:"bytes,4,opt,name=write_timeout,json=writeTimeout,proto3" json:"write_timeout,omitempty"`
+	// mode selects the client topology: "single", "sentinel" or "cluster".
+	Mode string `protobuf:"bytes,5,opt,name=mode,proto3" json:"mode,omitempty"`
+	// addrs holds sentinel or cluster seed addresses.
+	Addrs []string `protobuf:"bytes,6,rep,name=addrs,proto3" json:"addrs,omitempty"`
+	// master_name is the Sentinel master set name.
+	MasterName    string `protobuf:"bytes,7,opt,name=master_name,json=masterName,proto3" json:"master_name,omitempty"`
+	Username      string `protobuf:"bytes,8,opt,name=username,proto3" json:"username,omitempty"`
+	Password      string `protobuf:"bytes,9,opt,name=password,proto3" json:"password,omitempty"`
+	Db            int32  `protobuf:"varint,10,opt,name=db,proto3" json:"db,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1413,6 +1487,48 @@ func (x *Data_Redis) GetWriteTimeout() *durationpb.Duration {
 		return x.WriteTimeout
 	}
 	return nil
+}
+
+func (x *Data_Redis) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *Data_Redis) GetAddrs() []string {
+	if x != nil {
+		return x.Addrs
+	}
+	return nil
+}
+
+func (x *Data_Redis) GetMasterName() string {
+	if x != nil {
+		return x.MasterName
+	}
+	return ""
+}
+
+func (x *Data_Redis) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *Data_Redis) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *Data_Redis) GetDb() int32 {
+	if x != nil {
+		return x.Db
+	}
+	return 0
 }
 
 type Data_MongoDB struct {
@@ -1719,7 +1835,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x04GRPC\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xc2\f\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xd5\r\n" +
 	"\x04Data\x125\n" +
 	"\bdatabase\x18\x01 \x01(\v2\x19.kratos.api.Data.DatabaseR\bdatabase\x12,\n" +
 	"\x05redis\x18\x02 \x01(\v2\x16.kratos.api.Data.RedisR\x05redis\x122\n" +
@@ -1730,12 +1846,20 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12$\n" +
 	"\x0emax_open_conns\x18\x03 \x01(\x05R\fmaxOpenConns\x12$\n" +
 	"\x0emax_idle_conns\x18\x04 \x01(\x05R\fmaxIdleConns\x12E\n" +
-	"\x11conn_max_lifetime\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x0fconnMaxLifetime\x1a\xb3\x01\n" +
+	"\x11conn_max_lifetime\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x0fconnMaxLifetime\x1a\xc6\x02\n" +
 	"\x05Redis\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\x12<\n" +
 	"\fread_timeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\vreadTimeout\x12>\n" +
-	"\rwrite_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\fwriteTimeout\x1a\\\n" +
+	"\rwrite_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\fwriteTimeout\x12\x12\n" +
+	"\x04mode\x18\x05 \x01(\tR\x04mode\x12\x14\n" +
+	"\x05addrs\x18\x06 \x03(\tR\x05addrs\x12\x1f\n" +
+	"\vmaster_name\x18\a \x01(\tR\n" +
+	"masterName\x12\x1a\n" +
+	"\busername\x18\b \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\t \x01(\tR\bpassword\x12\x0e\n" +
+	"\x02db\x18\n" +
+	" \x01(\x05R\x02db\x1a\\\n" +
 	"\aMongoDB\x12\x10\n" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12\x1a\n" +
 	"\bdatabase\x18\x02 \x01(\tR\bdatabase\x12#\n" +
@@ -1806,13 +1930,21 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aGateway\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
-	"gatewayUrl\"\xca\x02\n" +
+	"gatewayUrl\"\xc7\x05\n" +
 	"\x0fMsgworkerConfig\x12E\n" +
 	"\x11session_cache_ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0fsessionCacheTtl\x12,\n" +
 	"\x12receipt_batch_size\x18\x02 \x01(\x05R\x10receiptBatchSize\x12M\n" +
 	"\x15receipt_batch_timeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x13receiptBatchTimeout\x12(\n" +
 	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12I\n" +
-	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x11groupBatchTimeout\"\x85\x01\n" +
+	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x11groupBatchTimeout\x12'\n" +
+	"\x0fpersist_workers\x18\x06 \x01(\x05R\x0epersistWorkers\x12,\n" +
+	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x120\n" +
+	"\x14group_fanout_buckets\x18\b \x01(\x05R\x12groupFanoutBuckets\x12,\n" +
+	"\x12group_fanout_queue\x18\t \x01(\x05R\x10groupFanoutQueue\x12Y\n" +
+	"\x1bconversation_flush_interval\x18\n" +
+	" \x01(\v2\x19.google.protobuf.DurationR\x19conversationFlushInterval\x126\n" +
+	"\x17conversation_queue_size\x18\v \x01(\x05R\x15conversationQueueSize\x121\n" +
+	"\x14conversation_workers\x18\f \x01(\x05R\x13conversationWorkers\"\x85\x01\n" +
 	"\rObservability\x12\x1f\n" +
 	"\vhealth_addr\x18\x01 \x01(\tR\n" +
 	"healthAddr\x12!\n" +
@@ -1915,30 +2047,31 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 27: kratos.api.MsgworkerConfig.session_cache_ttl:type_name -> google.protobuf.Duration
 	20, // 28: kratos.api.MsgworkerConfig.receipt_batch_timeout:type_name -> google.protobuf.Duration
 	20, // 29: kratos.api.MsgworkerConfig.group_batch_timeout:type_name -> google.protobuf.Duration
-	20, // 30: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
-	20, // 31: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
-	20, // 32: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
-	20, // 33: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
-	20, // 34: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
-	20, // 35: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
-	20, // 36: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
-	20, // 37: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
-	20, // 38: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
-	20, // 39: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
-	20, // 40: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
-	20, // 41: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
-	20, // 42: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
-	20, // 43: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
-	20, // 44: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
-	20, // 45: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
-	20, // 46: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
-	20, // 47: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
-	20, // 48: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	49, // [49:49] is the sub-list for method output_type
-	49, // [49:49] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	20, // 30: kratos.api.MsgworkerConfig.conversation_flush_interval:type_name -> google.protobuf.Duration
+	20, // 31: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
+	20, // 32: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
+	20, // 33: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
+	20, // 34: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
+	20, // 35: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
+	20, // 36: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
+	20, // 37: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
+	20, // 38: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
+	20, // 39: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
+	20, // 40: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
+	20, // 41: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
+	20, // 42: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
+	20, // 43: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
+	20, // 44: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
+	20, // 45: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
+	20, // 46: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
+	20, // 47: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
+	20, // 48: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
+	20, // 49: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
+	50, // [50:50] is the sub-list for method output_type
+	50, // [50:50] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }
