@@ -62,6 +62,11 @@ func (c *ConversationClient) LoadHistory(ctx context.Context, limit int32) ([]*M
 	return page.Messages, nil
 }
 
+// Sync pulls messages after afterSeq to recover from a dropped/reordered push.
+func (c *ConversationClient) Sync(ctx context.Context, afterSeq uint64, maxMessages int32) ([]*Message, uint64, error) {
+	return c.messages.Sync(ctx, c.Topic, afterSeq, maxMessages)
+}
+
 func (c *ConversationClient) MarkRead(ctx context.Context) error {
 	return c.api.MarkRead(ctx, c.Topic)
 }

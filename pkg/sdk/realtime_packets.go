@@ -24,7 +24,16 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 		if !c.cfg.Realtime.DisableAutoAck {
 			c.sendAck(message.ID, message.Topic, message.TopicSeq)
 		}
+		expectedSeq, gap := c.observePushSeq(message.Topic, message.TopicSeq)
 		c.emit(RealtimeEvent{Type: RealtimeMessage, Message: message})
+		if gap {
+			// The app can recover by calling Messages.Sync(ctx, topic,
+			// expectedSeq-1, N); the SDK does not pull on its own.
+			c.emit(RealtimeEvent{
+				Type: RealtimeGap, Topic: message.Topic,
+				ExpectedSeq: expectedSeq, GotSeq: message.TopicSeq,
+			})
+		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := packet.GetSendReceipt()
 		if receipt != nil {
@@ -62,6 +71,55 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 			c.emit(RealtimeEvent{Type: RealtimeAgentRunEvent, RunEvent: runEventFromProto(event)})
 		}
 	}
+}
+
+// observePushSeq records the highest push seq seen for a topic and reports
+// whether this push skipped any seq. The first push only seeds the tracker: the
+// client cannot distinguish a fresh subscription that starts mid-topic from a
+// real gap. Duplicates and out-of-order pushes never regress the tracker and
+// never report a gap.
+func (c *RealtimeClient) observePushSeq(topic string, seq uint64) (expected uint64, gap bool) {
+	if topic == "" {
+		return 0, false
+	}
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	last, ok := c.lastTopicSeq[topic]
+	if !ok {
+		if c.lastTopicSeq == nil {
+			c.lastTopicSeq = make(map[string]uint64)
+		}
+		c.lastTopicSeq[topic] = seq
+		return 0, false
+	}
+	if seq <= last {
+		return 0, false
+	}
+	c.lastTopicSeq[topic] = seq
+	if seq > last+1 {
+		return last + 1, true
+	}
+	return 0, false
+}
+
+// MarkSynced advances the per-topic push tracker after the application has
+// applied messages from a pull (for example Messages.Sync). Pass the highest
+// seq actually applied, not the next pull cursor. The update is monotonic:
+// lower values are ignored, the map is initialized on demand, and no event is
+// emitted.
+func (c *RealtimeClient) MarkSynced(topic string, upToSeq uint64) {
+	if topic == "" {
+		return
+	}
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	if last, ok := c.lastTopicSeq[topic]; ok && upToSeq <= last {
+		return
+	}
+	if c.lastTopicSeq == nil {
+		c.lastTopicSeq = make(map[string]uint64)
+	}
+	c.lastTopicSeq[topic] = upToSeq
 }
 
 func runEventFromProto(event *v1.AgentRunEvent) *RunEvent {

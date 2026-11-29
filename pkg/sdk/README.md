@@ -187,6 +187,73 @@ for event := range client.Realtime.Events() {
 One dispatcher reads the WebSocket and fans typed events out to all
 subscriptions, preserving per-topic order.
 
+## Reconnect and gap recovery
+
+### Gateway rotation
+
+When `RealtimeConfig.GatewayURLs` (or the dispatch response) lists more than one
+gateway, each connect/reconnect attempt starts at the next URL in round-robin
+order and still falls through the remaining URLs if the preferred one fails. The
+first connect starts at index 0; after a disconnect the next attempt starts one
+further along, so a gateway that died is not retried first forever. Single-URL
+configurations are unchanged.
+
+### Gap events
+
+Push is best-effort under backpressure: a slow client or a full fan-out bucket
+may drop a notification, while the message stays durable in MongoDB. The SDK
+tracks the highest `topicSeq` it has seen per topic and emits `RealtimeGap` when
+a push skips ahead, so the app does not have to poll to notice a hole:
+
+```go
+for event := range client.Realtime.Events() {
+    switch event.Type {
+    case sdk.RealtimeMessage:
+        render(event.Message) // apply in topicSeq order
+    case sdk.RealtimeGap:
+        // ExpectedSeq is the first missing seq (last contiguous push + 1).
+        msgs, nextSeq, err := client.Messages.Sync(ctx, event.Topic, event.ExpectedSeq-1, 200)
+        if err == nil {
+            lastSeq := event.ExpectedSeq - 1
+            for _, msg := range msgs {
+                apply(msg) // in topicSeq order
+                if msg.TopicSeq > lastSeq {
+                    lastSeq = msg.TopicSeq
+                }
+            }
+            // Tell the tracker the hole is filled; the next push after lastSeq
+            // is contiguous, so the SDK does not report the same gap again.
+            // nextSeq is the next pull cursor, not the highest applied seq.
+            client.Realtime.MarkSynced(event.Topic, lastSeq)
+            storeCursor(event.Topic, nextSeq)
+        }
+    }
+}
+```
+
+`MarkSynced` only advances the tracker (a lower seq is ignored) and emits no
+events. This matters because the tracker otherwise only hears about pushes:
+without it, the next push after the pulled range would report the same hole
+again.
+
+`client.Messages.Sync(ctx, topic, afterSeq, maxMessages)` (or
+`ConversationClient.Sync`) paginates `/v1/message/pull` until the server reports
+no more pages or the limit is reached. The SDK does not pull automatically.
+
+Gap rules:
+
+- The first push observed for a topic only seeds the tracker; the SDK cannot
+  tell a fresh subscription that starts mid-topic from a real gap.
+- Duplicate and out-of-order pushes (`seq <= last`) emit no gap and do not move
+  the tracker backwards.
+- The tracker is per topic and survives reconnects. A message pushed while the
+  socket was down leaves a hole, so the first push after reconnect reports it.
+  Only closing the client discards the tracker.
+- Only pushes move the tracker automatically. After `Messages.Sync` fills a
+  hole, call `Realtime.MarkSynced(topic, lastAppliedSeq)` (monotonic, no event)
+  so a later push beyond the pulled range is not reported as the same gap
+  again. Pass the highest applied seq, not the `Sync` next-pull cursor.
+
 ## External bots
 
 `pkg/sdk` is the human/Agent client. External bots use the separate

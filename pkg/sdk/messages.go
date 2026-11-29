@@ -126,6 +126,47 @@ func (r *MessagesResource) SendMedia(ctx context.Context, topic string, typ Mess
 	return r.Send(ctx, SendRequest{Topic: topic, Type: typ, Content: content})
 }
 
+// Sync pulls messages after afterSeq until the server reports no more pages or
+// maxMessages is reached. It is the client-side recovery path after a dropped
+// push: persist NextSeq locally and resume from it on reconnect.
+func (r *MessagesResource) Sync(ctx context.Context, topic string, afterSeq uint64, maxMessages int32) ([]*Message, uint64, error) {
+	if maxMessages <= 0 {
+		maxMessages = 200
+	}
+	out := make([]*Message, 0, maxMessages)
+	cursor := afterSeq
+	for int32(len(out)) < maxMessages {
+		pageSize := maxMessages - int32(len(out))
+		if pageSize > 100 {
+			pageSize = 100
+		}
+		page, err := r.Pull(ctx, PullRequest{Topic: topic, LastSeq: cursor, Limit: pageSize})
+		if err != nil {
+			return out, cursor, err
+		}
+		if len(page.Messages) == 0 {
+			break
+		}
+		out = append(out, page.Messages...)
+		next := page.NextSeq
+		if next <= cursor {
+			for _, m := range page.Messages {
+				if m.TopicSeq > next {
+					next = m.TopicSeq
+				}
+			}
+		}
+		if next <= cursor {
+			break
+		}
+		cursor = next
+		if !page.HasMore {
+			break
+		}
+	}
+	return out, cursor, nil
+}
+
 func (r *MessagesResource) Pull(ctx context.Context, req PullRequest) (*PullResult, error) {
 	if req.Limit <= 0 {
 		req.Limit = 20

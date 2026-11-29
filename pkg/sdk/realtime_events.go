@@ -12,6 +12,7 @@ const (
 	RealtimeDeliveryReceipt RealtimeEventType = "delivery_receipt"
 	RealtimeReadReceipt     RealtimeEventType = "read_receipt"
 	RealtimeRecall          RealtimeEventType = "recall"
+	RealtimeGap             RealtimeEventType = "gap"
 	RealtimeAgentRunEvent   RealtimeEventType = "agent_run_event"
 	RealtimeError           RealtimeEventType = "error"
 )
@@ -44,8 +45,8 @@ type RecallNotice struct {
 	RecalledAt int64
 }
 
-// RealtimeEvent is the typed event emitted by the WebSocket client. Exactly
-// one payload field is set.
+// RealtimeEvent is the typed event emitted by the WebSocket client. The
+// payload fields relevant to Type are set.
 type RealtimeEvent struct {
 	Type            RealtimeEventType
 	Message         *Message
@@ -54,5 +55,10 @@ type RealtimeEvent struct {
 	ReadReceipt     *ReadReceipt
 	Recall          *RecallNotice
 	RunEvent        *RunEvent
-	Err             error
+	// Topic, ExpectedSeq and GotSeq are set on RealtimeGap. ExpectedSeq is the
+	// first missing seq after the last contiguous push (last seen + 1).
+	Topic       string
+	ExpectedSeq uint64
+	GotSeq      uint64
+	Err         error
 }

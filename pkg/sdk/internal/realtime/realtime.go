@@ -46,6 +46,14 @@ type Dispatcher interface {
 	GatewayURLs(ctx context.Context, token string) ([]string, error)
 }
 
+// dialFunc opens one WebSocket. It is a field on Client so tests can assert
+// gateway ordering without binding a port.
+type dialFunc func(ctx context.Context, gatewayURL string, header http.Header) (*websocket.Conn, *http.Response, error)
+
+func defaultDial(ctx context.Context, gatewayURL string, header http.Header) (*websocket.Conn, *http.Response, error) {
+	return websocket.DefaultDialer.DialContext(ctx, gatewayURL, header)
+}
+
 type EventType uint8
 
 const (
@@ -71,6 +79,7 @@ type Client struct {
 	cfg      Config
 	tokens   transport.TokenSource
 	dispatch Dispatcher
+	dialFn   dialFunc
 
 	connectMu sync.Mutex
 	mu        sync.Mutex
@@ -85,7 +94,11 @@ type Client struct {
 	authed    bool
 
 	reconnectAttempt int
-	timer            *time.Timer
+	// gatewayCursor is a monotonic attempt counter; the next connect starts at
+	// gatewayCursor % len(urls). It survives reconnects so a dead gateway is not
+	// always tried first.
+	gatewayCursor int
+	timer         *time.Timer
 
 	heartbeatTimer *time.Timer
 	heartbeatStop  chan struct{}
@@ -95,7 +108,7 @@ type Client struct {
 
 func New(cfg Config, tokens transport.TokenSource, dispatch Dispatcher) *Client {
 	return &Client{
-		cfg: cfg, tokens: tokens, dispatch: dispatch,
+		cfg: cfg, tokens: tokens, dispatch: dispatch, dialFn: defaultDial,
 		pending: map[uint64]chan *v1.Packet{}, subs: map[uint64]chan Event{},
 		done: make(chan struct{}),
 	}
@@ -178,7 +191,11 @@ func (c *Client) dial(ctx context.Context, gatewayURL string) (*websocket.Conn, 
 	if c.cfg.Origin != "" {
 		header.Set("Origin", c.cfg.Origin)
 	}
-	return websocket.DefaultDialer.DialContext(ctx, gatewayURL, header)
+	dial := c.dialFn
+	if dial == nil {
+		dial = defaultDial
+	}
+	return dial(ctx, gatewayURL, header)
 }
 
 func (c *Client) connect(ctx context.Context) error {
@@ -196,11 +213,17 @@ func (c *Client) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.mu.Lock()
+	cursor := c.gatewayCursor
+	c.mu.Unlock()
+	ordered := rotateGatewayURLs(urls, cursor)
+	defer func() {
+		c.mu.Lock()
+		c.gatewayCursor = advanceGatewayCursor(cursor, len(ordered))
+		c.mu.Unlock()
+	}()
 	var lastErr error
-	for _, gatewayURL := range urls {
-		if gatewayURL == "" {
-			continue
-		}
+	for _, gatewayURL := range ordered {
 		conn, _, dialErr := c.dial(ctx, gatewayURL)
 		if dialErr != nil {
 			lastErr = dialErr
@@ -618,6 +641,42 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// rotateGatewayURLs drops empty entries and rotates the list so consecutive
+// connect attempts start on a different gateway. The caller still walks the
+// whole returned list, so a failed preferred gateway keeps the old fallback
+// behavior. The first attempt (cursor 0) starts at index 0, as before.
+func rotateGatewayURLs(urls []string, cursor int) []string {
+	usable := make([]string, 0, len(urls))
+	for _, gatewayURL := range urls {
+		if gatewayURL != "" {
+			usable = append(usable, gatewayURL)
+		}
+	}
+	if len(usable) == 0 {
+		return nil
+	}
+	start := cursor % len(usable)
+	if start == 0 {
+		return usable
+	}
+	ordered := make([]string, 0, len(usable))
+	ordered = append(ordered, usable[start:]...)
+	ordered = append(ordered, usable[:start]...)
+	return ordered
+}
+
+// advanceGatewayCursor moves the round-robin start by exactly one gateway per
+// connect attempt. Advancing from this attempt's start (rather than from the
+// gateway that happened to succeed after fallback) keeps a known-dead gateway
+// from being retried first on the next reconnect: with [dead, alive], the next
+// attempt starts at alive instead of wrapping back to dead.
+func advanceGatewayCursor(cursor, total int) int {
+	if total <= 0 {
+		return 0
+	}
+	return cursor + 1
 }
 
 // jitterDelay applies full jitter so a gateway restart does not make every

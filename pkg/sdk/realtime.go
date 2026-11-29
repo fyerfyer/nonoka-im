@@ -25,6 +25,12 @@ type RealtimeClient struct {
 	// subscription per message.
 	receipts map[string]chan *SendReceipt
 	closed   bool
+
+	// seqMu guards lastTopicSeq, the highest push seq observed per topic.
+	// It is intentionally not reset on reconnect: a push missed while offline
+	// must surface as a gap on the first push after the socket comes back.
+	seqMu        sync.Mutex
+	lastTopicSeq map[string]uint64
 }
 
 // newRealtimeClient constructs the public event layer over the internal
@@ -43,7 +49,9 @@ func newRealtimeClient(cfg Config, httpTransport *apiTransport) *RealtimeClient 
 	}, cfg.TokenSource, &dispatchAdapter{http: httpTransport})
 	client := &RealtimeClient{
 		cfg: cfg, conn: conn,
-		subs: map[uint64]chan RealtimeEvent{}, receipts: map[string]chan *SendReceipt{},
+		subs:         map[uint64]chan RealtimeEvent{},
+		receipts:     map[string]chan *SendReceipt{},
+		lastTopicSeq: map[string]uint64{},
 	}
 	events, stop := conn.Subscribe()
 	client.stop = stop
@@ -95,6 +103,8 @@ func (c *RealtimeClient) pump(events <-chan rt.Event) {
 			c.emit(RealtimeEvent{Type: RealtimeAuthed})
 		case rt.EventDisconnected:
 			c.failSendReceipts()
+			// Keep lastTopicSeq: messages missed while offline become a gap on
+			// the first push after reconnect.
 			c.emit(RealtimeEvent{Type: RealtimeDisconnected, Err: event.Err})
 		case rt.EventReconnecting:
 			c.emit(RealtimeEvent{Type: RealtimeReconnecting})
