@@ -29,6 +29,11 @@ interface ChatStore {
   memberNames: Map<string, Map<number, string>>;
   // Topics where the current user was @mentioned (badge until read).
   mentionedTopics: Set<string>;
+  // Highest topic_seq with no missing messages per topic. Realtime pushes can
+  // be dropped under backpressure, so this contiguous cursor (not the
+  // server's lastSeq high-water mark) drives gap recovery.
+  renderedSeqs: Map<string, number>;
+  getRenderedSeq: (topic: string) => number;
   setConversations: (list: Conversation[]) => void;
   upsertConversation: (conv: Partial<Conversation> & { topic: string }) => void;
   setActiveTopic: (topic: string | null) => void;
@@ -66,6 +71,7 @@ interface ChatStore {
   recallMessage: (topic: string, topicSeq: number, msgId?: number) => void;
   setMessagesLoading: (topic: string, flag: boolean) => void;
   prependMessages: (topic: string, msgs: ChatMessage[], hasMore: boolean) => void;
+  mergeMessages: (topic: string, msgs: ChatMessage[]) => void;
   markTopicRead: (topic: string, upToSeq: number) => void;
   updateConnectionState: (state: ConnectionState) => void;
   setGroup: (group: Group) => void;
@@ -128,6 +134,71 @@ function insertBySeq(messages: ChatMessage[], msg: ChatMessage): ChatMessage[] {
   return [...messages.slice(0, at), msg, ...messages.slice(at)];
 }
 
+function messageSeq(msg: ChatMessage): number | undefined {
+  return msg.topicSeq !== undefined ? Number(msg.topicSeq) : undefined;
+}
+
+// renderedSeqFromMessages derives a recovery cursor for a conversation that
+// has no tracked cursor yet. When the loaded window contains a hole, the
+// contiguous prefix ends just below it, so syncing from there closes the gap.
+// Missing history below the oldest loaded message is expected (paging) and is
+// not treated as a hole.
+function renderedSeqFromMessages(conv: Conversation): number {
+  let top = 0;
+  for (const msg of conv.messages) {
+    const seq = messageSeq(msg);
+    if (seq !== undefined && seq > top) top = seq;
+  }
+  if (top === 0) return conv.lastSeq;
+  let cursor = top;
+  for (let i = conv.messages.length - 1; i >= 0; i--) {
+    const seq = messageSeq(conv.messages[i]);
+    if (seq === undefined || seq >= cursor) continue;
+    if (seq === cursor - 1) {
+      cursor = seq;
+      continue;
+    }
+    if (seq < cursor - 1) return seq;
+  }
+  return top;
+}
+
+// advanceSeq walks the cursor forward over messages already held, so a late
+// out-of-order push that fills a hole also advances past its successors.
+function advanceSeq(messages: ChatMessage[], from: number): number {
+  const seqs = new Set<number>();
+  for (const msg of messages) {
+    const seq = messageSeq(msg);
+    if (seq !== undefined) seqs.add(seq);
+  }
+  let cursor = from;
+  while (seqs.has(cursor + 1)) cursor++;
+  return cursor;
+}
+
+const STATUS_ORDER: Record<ChatMessage["status"], number> = {
+  sending: 0,
+  failed: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  recalled: 4,
+};
+
+// mergeStatus never downgrades a message (a pull re-fetching an already-read
+// message must not turn it back into "delivered").
+function mergeStatus(
+  current: ChatMessage["status"],
+  incoming: ChatMessage["status"]
+): ChatMessage["status"] {
+  if (
+    (STATUS_ORDER[incoming] ?? 0) >= (STATUS_ORDER[current] ?? 0)
+  ) {
+    return incoming;
+  }
+  return current;
+}
+
 const initialState = {
   conversations: new Map<string, Conversation>(),
   activeTopic: null as string | null,
@@ -135,6 +206,7 @@ const initialState = {
   groups: new Map<string, Group>(),
   memberNames: new Map<string, Map<number, string>>(),
   mentionedTopics: new Set<string>(),
+  renderedSeqs: new Map<string, number>(),
 };
 
 export const useChatStore = create<ChatStore>((set, get) => ({
@@ -165,8 +237,19 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const map = new Map(state.conversations);
       const existing = ensureConversation(map, conv.topic);
       // New object reference so zustand subscribers (Object.is) re-render.
-      map.set(conv.topic, { ...existing, ...conv });
-      return { conversations: map };
+      const merged = { ...existing, ...conv };
+      map.set(conv.topic, merged);
+      // A full message page (initial load) is a trustworthy recovery anchor.
+      const pageSeq =
+        conv.messages && conv.messages.length > 0
+          ? renderedSeqFromMessages(merged)
+          : 0;
+      let renderedSeqs = state.renderedSeqs;
+      if (pageSeq > (renderedSeqs.get(conv.topic) ?? 0)) {
+        renderedSeqs = new Map(state.renderedSeqs);
+        renderedSeqs.set(conv.topic, pageSeq);
+      }
+      return { conversations: map, renderedSeqs };
     }),
   setActiveTopic: (topic) => set({ activeTopic: topic }),
   appendMessage: (topic, msg) =>
@@ -199,6 +282,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         messages = insertBySeq(conv.messages, msg);
       }
       const msgSeq = msg.topicSeq !== undefined ? Number(msg.topicSeq) : undefined;
+      let renderedSeq =
+        state.renderedSeqs.get(topic) ?? renderedSeqFromMessages(conv);
+      if (msgSeq !== undefined) {
+        renderedSeq = renderedSeq === 0 ? msgSeq : advanceSeq(messages, renderedSeq);
+      }
+      const renderedSeqs = new Map(state.renderedSeqs);
+      renderedSeqs.set(topic, renderedSeq);
       map.set(topic, {
         ...conv,
         messages,
@@ -207,7 +297,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         lastSeq:
           msgSeq !== undefined && msgSeq > conv.lastSeq ? msgSeq : conv.lastSeq,
       });
-      return { conversations: map };
+      return { conversations: map, renderedSeqs };
     }),
   updateMessageStatus: (topic, clientMsgId, patch) =>
     set((state) => {
@@ -219,6 +309,21 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         const newMessages = [...conv.messages];
         newMessages[idx] = { ...newMessages[idx], ...patch };
         map.set(topic, { ...conv, messages: newMessages });
+        // A sendReceipt assigns the optimistic echo its topic_seq; advance the
+        // recovery cursor so the following push is not mistaken for a gap.
+        let renderedSeqs = state.renderedSeqs;
+        if (newMessages[idx].topicSeq !== undefined) {
+          const base =
+            state.renderedSeqs.get(topic) ?? renderedSeqFromMessages(conv);
+          renderedSeqs = new Map(state.renderedSeqs);
+          renderedSeqs.set(
+            topic,
+            base === 0
+              ? Number(newMessages[idx].topicSeq)
+              : advanceSeq(newMessages, base)
+          );
+        }
+        return { conversations: map, renderedSeqs };
       }
       return { conversations: map };
     }),
@@ -457,6 +562,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const conv = get().conversations.get(topic);
     return !!conv?.messages.some((m) => m.clientMsgId === clientMessageId);
   },
+  getRenderedSeq: (topic) => {
+    const state = get();
+    const tracked = state.renderedSeqs.get(topic);
+    if (tracked !== undefined) return tracked;
+    const conv = state.conversations.get(topic);
+    if (!conv) return 0;
+    return renderedSeqFromMessages(conv);
+  },
   recallMessage: (topic, topicSeq, msgId) => set((state) => {
     const map = new Map(state.conversations); const conv = map.get(topic); if (!conv) return state;
     const messages = conv.messages.map((m) => m.topicSeq !== undefined && (Number(m.topicSeq) === topicSeq || (!!msgId && Number(m.msgId) === msgId)) ? { ...m, content: "This message was recalled", status: "recalled" as const, recalled: true } : m);
@@ -508,6 +621,90 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             : conv.lastSeq,
       });
       return { conversations: map };
+    }),
+  mergeMessages: (topic, msgs) =>
+    set((state) => {
+      if (msgs.length === 0) return state;
+      const map = new Map(state.conversations);
+      const conv = ensureConversation(map, topic);
+      const messages = [...conv.messages];
+      const bySeq = new Map<number, number>();
+      const byMsgId = new Map<number, number>();
+      const byClientId = new Map<string, number>();
+      const indexMessage = (msg: ChatMessage, idx: number) => {
+        const seq = messageSeq(msg);
+        if (seq !== undefined) bySeq.set(seq, idx);
+        if (msg.msgId !== undefined) byMsgId.set(Number(msg.msgId), idx);
+        if (msg.clientMsgId) byClientId.set(msg.clientMsgId, idx);
+      };
+      messages.forEach(indexMessage);
+
+      for (const incoming of msgs) {
+        const seq = messageSeq(incoming);
+        let idx = seq !== undefined ? bySeq.get(seq) : undefined;
+        if (idx === undefined && incoming.msgId !== undefined) {
+          idx = byMsgId.get(Number(incoming.msgId));
+        }
+        if (idx === undefined) {
+          idx = byClientId.get(incoming.clientMsgId);
+        }
+        if (idx !== undefined) {
+          const existing = messages[idx];
+          const merged: ChatMessage = { ...existing, ...incoming };
+          // Keep the locally known client id so a late sendReceipt can still
+          // match an optimistic echo; the pull fallback id is derivable.
+          merged.clientMsgId = existing.clientMsgId || incoming.clientMsgId;
+          merged.status = mergeStatus(existing.status, incoming.status);
+          // The pull payload cannot carry client-only fields.
+          if (existing.citations) merged.citations = existing.citations;
+          // A durable message replaces its local streaming placeholder, as
+          // appendMessage does for realtime pushes.
+          if ((existing.streaming || existing.botStreamId) && incoming.msgId) {
+            merged.streaming = false;
+            merged.streamStatus = "completed";
+          }
+          messages[idx] = merged;
+          indexMessage(merged, idx);
+        } else {
+          const nextIdx = messages.length;
+          messages.push(incoming);
+          indexMessage(incoming, nextIdx);
+        }
+      }
+
+      messages.sort((a, b) => {
+        const sa = a.topicSeq !== undefined ? Number(a.topicSeq) : Infinity;
+        const sb = b.topicSeq !== undefined ? Number(b.topicSeq) : Infinity;
+        if (sa === sb) return 0;
+        return sa < sb ? -1 : 1;
+      });
+
+      let lastSeq = conv.lastSeq;
+      let latest: ChatMessage | undefined;
+      for (const msg of messages) {
+        const seq = messageSeq(msg);
+        if (seq === undefined) continue;
+        if (seq > lastSeq) lastSeq = seq;
+        if (!latest || seq >= Number(latest.topicSeq)) latest = msg;
+      }
+      const renderedSeqs = new Map(state.renderedSeqs);
+      renderedSeqs.set(
+        topic,
+        advanceSeq(
+          messages,
+          state.renderedSeqs.get(topic) ?? renderedSeqFromMessages(conv)
+        )
+      );
+      map.set(topic, {
+        ...conv,
+        messages,
+        lastSeq,
+        lastMsgPreview: latest
+          ? previewForMessage(latest)
+          : conv.lastMsgPreview,
+        lastMsgAt: latest ? latest.timestamp : conv.lastMsgAt,
+      });
+      return { conversations: map, renderedSeqs };
     }),
   markTopicRead: (topic, upToSeq) =>
     set((state) => {

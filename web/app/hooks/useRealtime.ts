@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { realtimeClient, RealtimeEventType } from "@/lib/realtime";
+import { scheduleTopicSync } from "@/lib/messageSync";
 import { refreshConversations } from "@/hooks/useConversations";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
@@ -36,7 +37,13 @@ export function useRealtime() {
       });
 
     const handlers: Record<RealtimeEventType, (e: Event) => void> = {
-      connected: () => useChatStore.getState().updateConnectionState("connected"),
+      connected: () => {
+        useChatStore.getState().updateConnectionState("connected");
+        // Reconnected (or first connected): recover messages that were
+        // pushed while offline for the conversation currently on screen.
+        const topic = useChatStore.getState().activeTopic;
+        if (topic) scheduleTopicSync(topic, { immediate: true });
+      },
       authed: () => useChatStore.getState().updateConnectionState("authed"),
       disconnected: () =>
         useChatStore.getState().updateConnectionState("disconnected"),
@@ -44,6 +51,24 @@ export function useRealtime() {
         useChatStore.getState().updateConnectionState("reconnecting"),
       message: (e) => {
         const detail = (e as CustomEvent).detail;
+        const chat = useChatStore.getState();
+        const renderedSeq = chat.getRenderedSeq(detail.topic);
+        // Duplicate push: already rendered (or its sendReceipt raced ahead).
+        // A late push below the cursor that is still missing falls through so
+        // it can fill the hole.
+        const conv = chat.conversations.get(detail.topic);
+        const alreadyRendered = conv?.messages.some(
+          (m) =>
+            (m.topicSeq !== undefined &&
+              Number(m.topicSeq) === detail.topicSeq) ||
+            (detail.msgId > 0 && Number(m.msgId) === detail.msgId)
+        );
+        if (alreadyRendered) return;
+        // A push beyond cursor+1 means at least one earlier push was dropped.
+        // Recover asynchronously; the store dedupes whatever races the pull.
+        if (renderedSeq > 0 && detail.topicSeq > renderedSeq + 1) {
+          scheduleTopicSync(detail.topic);
+        }
         handleIncomingMessage(detail, userRef.current);
       },
       sendReceipt: (e) => {

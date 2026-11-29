@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messageApi, conversationApi, groupApi, fileApi } from "@/lib/api";
+import { toChatMessage } from "@/lib/message";
 import { realtimeClient } from "@/lib/realtime";
 import { generateClientMsgId } from "@/lib/uuid";
 import { extractMentionIds } from "@/lib/mentions";
@@ -40,22 +41,9 @@ export function useConversation(topic: string | null) {
     try {
       // endSeq=0 anchors on the latest page of history.
       const reply = await messageApi.pullMessages(topic, 0, 20, 0);
-      const msgs: ChatMessage[] = reply.messages.map((m) => ({
-        clientMsgId: m.clientMsgId || `${m.topicSeq}-${m.msgId}`,
-        msgId: Number(m.msgId),
-        topic: m.topic,
-        senderId: Number(m.senderId),
-        content: decodeMessageContent(m.content, m.msgType),
-        msgType: Number(m.msgType),
-        timestamp: Number(m.timestamp),
-        topicSeq: Number(m.topicSeq),
-        recalled: m.recalled || undefined,
-        status: m.recalled
-          ? "recalled"
-          : Number(m.senderId) === Number(user.userId)
-          ? "sent"
-          : "delivered",
-      }));
+      const msgs: ChatMessage[] = reply.messages.map((m) =>
+        toChatMessage(m, Number(user.userId))
+      );
       useChatStore.getState().upsertConversation({
         topic,
         messages: msgs,
@@ -92,22 +80,9 @@ export function useConversation(topic: string | null) {
     setLoadingMore(true);
     try {
       const reply = await messageApi.pullMessages(topic, 0, 20, endSeq);
-      const msgs: ChatMessage[] = reply.messages.map((m) => ({
-        clientMsgId: m.clientMsgId || `${m.topicSeq}-${m.msgId}`,
-        msgId: Number(m.msgId),
-        topic: m.topic,
-        senderId: Number(m.senderId),
-        content: decodeMessageContent(m.content, m.msgType),
-        msgType: Number(m.msgType),
-        timestamp: Number(m.timestamp),
-        topicSeq: Number(m.topicSeq),
-        recalled: m.recalled || undefined,
-        status: m.recalled
-          ? "recalled"
-          : Number(m.senderId) === Number(user?.userId)
-          ? "sent"
-          : "delivered",
-      }));
+      const msgs: ChatMessage[] = reply.messages.map((m) =>
+        toChatMessage(m, Number(user?.userId ?? 0))
+      );
       useChatStore.getState().prependMessages(topic, msgs, reply.hasMore);
     } catch (err) {
       toast.error(
@@ -132,22 +107,9 @@ export function useConversation(topic: string | null) {
         const oldest = Number(current.messages[0]?.topicSeq || 0);
         if (!oldest || oldest <= targetSeq) return;
         const reply = await messageApi.pullMessages(topic, 0, 20, oldest);
-        const msgs: ChatMessage[] = reply.messages.map((m) => ({
-          clientMsgId: m.clientMsgId || `${m.topicSeq}-${m.msgId}`,
-          msgId: Number(m.msgId),
-          topic: m.topic,
-          senderId: Number(m.senderId),
-          content: decodeMessageContent(m.content, m.msgType),
-          msgType: Number(m.msgType),
-          timestamp: Number(m.timestamp),
-          topicSeq: Number(m.topicSeq),
-          recalled: m.recalled || undefined,
-          status: m.recalled
-            ? "recalled"
-            : Number(m.senderId) === Number(user?.userId)
-            ? "sent"
-            : "delivered",
-        }));
+        const msgs: ChatMessage[] = reply.messages.map((m) =>
+          toChatMessage(m, Number(user?.userId ?? 0))
+        );
         useChatStore.getState().prependMessages(topic, msgs, reply.hasMore);
         if (msgs.length === 0) return;
       }
@@ -347,38 +309,6 @@ export function useConversation(topic: string | null) {
     markRead,
     recallMessage: (msg: ChatMessage) => { if (topic && msg.topicSeq) realtimeClient.recallMessage(topic, msg.topicSeq, msg.msgId); },
   };
-}
-
-// decodeMessageContent decodes the HTTP pull payload. Protobuf `bytes`
-// fields are JSON-encoded as base64, so TEXT content is always base64 —
-// decode it unconditionally (a UTF-8 heuristic would wrongly leave CJK
-// text like "你好" as raw base64). Non-TEXT payloads are reserved for
-// media rendering (JSON) later; decode them to text for now.
-function decodeMessageContent(
-  content: string | Uint8Array | unknown,
-  msgType: number
-): string {
-  if (content instanceof Uint8Array) {
-    return new TextDecoder().decode(content);
-  }
-  if (typeof content !== "string") {
-    return String(content ?? "");
-  }
-  try {
-    const binary = atob(content);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    const decoded = new TextDecoder().decode(bytes);
-    if (msgType !== MSG_TYPE_TEXT) {
-      try {
-        return JSON.stringify(JSON.parse(decoded));
-      } catch {
-        return decoded;
-      }
-    }
-    return decoded;
-  } catch {
-    return content;
-  }
 }
 
 // isFreshP2PAccessDenied reports whether err is a topic-authorization
