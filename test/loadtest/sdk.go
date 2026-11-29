@@ -71,40 +71,26 @@ func runSDKLoad(wsURLs []string) {
 		*baseURL, wsURLs, *users, *duration, *msgRate, *msgSize)
 
 	ctx := context.Background()
-	auth, err := sdk.New(sdk.Config{BaseURL: *baseURL})
-	if err != nil {
-		fmt.Printf("create auth client: %v\n", err)
-		os.Exit(1)
-	}
-	defer auth.Close()
+	creds, authFailures := loadCredentials()
 
 	ring := make([]*sdkUser, *users)
-	var authFailures, connectFailures int64
-	var setupWg sync.WaitGroup
-	setupSem := make(chan struct{}, 5)
-	for i := 0; i < *users; i++ {
-		setupWg.Add(1)
-		go func(idx int) {
-			defer setupWg.Done()
-			setupSem <- struct{}{}
-			defer func() { <-setupSem }()
+	var connectFailures int64
+	connectSem := make(chan struct{}, *setupConc)
+	var connectWg sync.WaitGroup
+	for i := 0; i < *users && i < len(creds); i++ {
+		rec := creds[i]
+		if rec.token == "" {
+			continue
+		}
+		connectWg.Add(1)
+		go func(idx int, rec tokenRecord) {
+			defer connectWg.Done()
+			connectSem <- struct{}{}
+			defer func() { <-connectSem }()
 
-			username := fmt.Sprintf("loaduser-%d-%d", idx, time.Now().UnixNano())
-			password := "loadtest-password"
-			if err := sdkRegisterWithRetry(ctx, auth, username, password); err != nil {
-				fmt.Printf("sdk user %d register failed: %v\n", idx, err)
-				atomic.AddInt64(&authFailures, 1)
-				return
-			}
-			pair, err := sdkLoginWithRetry(ctx, auth, username, password)
-			if err != nil {
-				fmt.Printf("sdk user %d login failed: %v\n", idx, err)
-				atomic.AddInt64(&authFailures, 1)
-				return
-			}
 			client, err := sdk.New(sdk.Config{
 				BaseURL:     *baseURL,
-				TokenSource: sdk.StaticToken(pair.Token),
+				TokenSource: sdk.StaticToken(rec.token),
 				Realtime: sdk.RealtimeConfig{
 					GatewayURLs:    wsURLs,
 					DeviceID:       "loadtest-sdk",
@@ -134,12 +120,12 @@ func runSDKLoad(wsURLs []string) {
 				capacity = 16
 			}
 			ring[idx] = &sdkUser{
-				id: pair.UserID, client: client, events: events, cancel: cancel,
+				id: rec.userID, client: client, events: events, cancel: cancel,
 				sendSem: make(chan struct{}, capacity),
 			}
-		}(i)
+		}(i, rec)
 	}
-	setupWg.Wait()
+	connectWg.Wait()
 
 	active := 0
 	for _, user := range ring {
@@ -225,6 +211,13 @@ func runSDKLoad(wsURLs []string) {
 	testWg.Wait()
 	sendWG.Wait()
 	testCancel()
+
+	measured := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
+	if *cooldown > 0 {
+		fmt.Printf("Cooling down for %s (clients stay connected so in-flight ACKs/pushes/receipts can arrive)...\n", *cooldown)
+		time.Sleep(*cooldown)
+	}
+
 	time.Sleep(5 * time.Second)
 
 	for _, user := range ring {
@@ -237,16 +230,26 @@ func runSDKLoad(wsURLs []string) {
 	eventCancel()
 
 	ack, push, receipt := collector.snapshot()
+	final := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
 	report := summary{
 		Users: active, DurationSec: duration.Seconds(), MsgRatePerUser: *msgRate, MsgSize: *msgSize,
-		TotalSent: atomic.LoadInt64(&totalSent), TotalAcked: atomic.LoadInt64(&totalAcked),
-		TotalPushed: atomic.LoadInt64(&totalPushed), TotalReceipts: atomic.LoadInt64(&totalReceipts),
+		TotalSent: final.Sent, TotalAcked: final.Acked,
+		TotalPushed: final.Pushed, TotalReceipts: final.Receipts,
 		Reconnects:   atomic.LoadInt64(&reconnects),
-		SendFailures: atomic.LoadInt64(&sendFailures), AuthFailures: atomic.LoadInt64(&authFailures),
+		SendFailures: final.SendFailures, AuthFailures: authFailures,
 		ConnectFailures: atomic.LoadInt64(&connectFailures),
 		AckLatency:      computeLatencies(ack), PushLatency: computeLatencies(push), ReceiptLatency: computeLatencies(receipt),
 	}
+	if *cooldown > 0 {
+		report.CooldownSec = (*cooldown).Seconds()
+		report.CooldownDrain = &cooldownReport{
+			DurationSec: (*cooldown).Seconds(),
+			Measured:    measured,
+			After:       final,
+		}
+	}
 	printReport(report)
+	printCooldownDrain(report)
 	if *outFile != "" {
 		data, _ := json.MarshalIndent(report, "", "  ")
 		_ = os.WriteFile(*outFile, data, 0644)
@@ -268,8 +271,8 @@ func (u *sdkUser) eventLoop(ctx context.Context, collector *latencyCollector, st
 				if event.Message == nil {
 					continue
 				}
-				atomic.AddInt64(totalPushed, 1)
 				if start, ok := starts.Load(event.Message.ClientMessageID); ok {
+					atomic.AddInt64(totalPushed, 1)
 					collector.addPush(time.Since(start.(time.Time)).Seconds())
 				}
 			case sdk.RealtimeSendReceipt:
@@ -446,36 +449,4 @@ func reconnectStorm(ctx context.Context, ring []*sdkUser, reconnects, failures *
 		}
 		cursor = (cursor + *reconnectUsers) % len(ring)
 	}
-}
-
-func sdkRegisterWithRetry(ctx context.Context, client *sdk.Client, username, password string) error {
-	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
-		_, err := client.Auth.Register(ctx, username, password)
-		if err == nil || sdk.IsConflict(err) {
-			return nil
-		}
-		lastErr = err
-		if !sdk.Retryable(err) && !sdk.IsRateLimited(err) {
-			return err
-		}
-		time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
-	}
-	return lastErr
-}
-
-func sdkLoginWithRetry(ctx context.Context, client *sdk.Client, username, password string) (*sdk.TokenPair, error) {
-	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
-		pair, err := client.Auth.Login(ctx, username, password, "loadtest")
-		if err == nil {
-			return pair, nil
-		}
-		lastErr = err
-		if !sdk.Retryable(err) && !sdk.IsRateLimited(err) {
-			return nil, err
-		}
-		time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
-	}
-	return nil, lastErr
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +40,10 @@ var (
 	warmup         = flag.Duration("warmup", 2*time.Second, "Warmup duration before measuring")
 	outFile        = flag.String("out", "", "Optional JSON report output file")
 	tokensFile     = flag.String("tokens-file", "", "Optional CSV file with userID,token pairs; skips register/login")
+	tokensOut      = flag.String("tokens-out", "", "Optional CSV file to write generated userID,token pairs after registration/login")
+	setupOnly      = flag.Bool("setup-only", false, "Register/login users, write userID,token pairs to -tokens-out, then exit without connecting")
+	setupConc      = flag.Int("setup-concurrency", 5, "Concurrent register/login and connect requests during setup")
+	cooldown       = flag.Duration("cooldown", 0, "Keep clients connected after the measured window to drain in-flight ACKs/pushes/receipts (0 disables)")
 	reconnectEvery = flag.Duration("reconnect-every", 0, "SDK mode: force a reconnect storm at this interval (0 disables)")
 	sdkPipeline    = flag.Bool("sdk-pipeline", false, "SDK mode: allow multiple in-flight sends per user")
 	sdkInflight    = flag.Int("sdk-inflight", 0, "SDK mode: max in-flight sends per user (0 = auto from msg-rate)")
@@ -45,6 +51,11 @@ var (
 )
 
 var loadStarts = &sync.Map{}
+
+type tokenRecord struct {
+	userID int64
+	token  string
+}
 
 type client struct {
 	userID  int64
@@ -65,22 +76,40 @@ type client struct {
 	doneCh chan struct{}
 }
 
+// counterSnapshot is a thread-safe read of the atomic counters at a point in
+// time. It is used to compare the measured window with the post-test drain.
+type counterSnapshot struct {
+	Sent         int64 `json:"sent"`
+	Acked        int64 `json:"acked"`
+	Pushed       int64 `json:"pushed"`
+	Receipts     int64 `json:"receipts"`
+	SendFailures int64 `json:"send_failures"`
+}
+
+type cooldownReport struct {
+	DurationSec float64         `json:"duration_sec"`
+	Measured    counterSnapshot `json:"measured_at_test_end"`
+	After       counterSnapshot `json:"after_cooldown"`
+}
+
 type summary struct {
-	Users           int       `json:"users"`
-	DurationSec     float64   `json:"duration_sec"`
-	MsgRatePerUser  float64   `json:"msg_rate_per_user"`
-	MsgSize         int       `json:"msg_size"`
-	TotalSent       int64     `json:"total_sent"`
-	TotalAcked      int64     `json:"total_acked"`
-	TotalPushed     int64     `json:"total_pushed"`
-	TotalReceipts   int64     `json:"total_receipts"`
-	Reconnects      int64     `json:"reconnects"`
-	SendFailures    int64     `json:"send_failures"`
-	AuthFailures    int64     `json:"auth_failures"`
-	ConnectFailures int64     `json:"connect_failures"`
-	AckLatency      latencies `json:"ack_latency_ms"`
-	PushLatency     latencies `json:"push_latency_ms"`
-	ReceiptLatency  latencies `json:"receipt_latency_ms"`
+	Users           int             `json:"users"`
+	DurationSec     float64         `json:"duration_sec"`
+	MsgRatePerUser  float64         `json:"msg_rate_per_user"`
+	MsgSize         int             `json:"msg_size"`
+	TotalSent       int64           `json:"total_sent"`
+	TotalAcked      int64           `json:"total_acked"`
+	TotalPushed     int64           `json:"total_pushed"`
+	TotalReceipts   int64           `json:"total_receipts"`
+	Reconnects      int64           `json:"reconnects"`
+	SendFailures    int64           `json:"send_failures"`
+	AuthFailures    int64           `json:"auth_failures"`
+	ConnectFailures int64           `json:"connect_failures"`
+	AckLatency      latencies       `json:"ack_latency_ms"`
+	PushLatency     latencies       `json:"push_latency_ms"`
+	ReceiptLatency  latencies       `json:"receipt_latency_ms"`
+	CooldownSec     float64         `json:"cooldown_sec,omitempty"`
+	CooldownDrain   *cooldownReport `json:"cooldown_drain,omitempty"`
 }
 
 type latencies struct {
@@ -99,20 +128,24 @@ func main() {
 	fmt.Printf("Mode: %s, ChatMode: %s, BaseURL: %s, WS: %s, Users: %d, Duration: %s, MsgRate: %.2f/s, MsgSize: %d\n",
 		*mode, *chatMode, *baseURL, *wsURL, *users, *duration, *msgRate, *msgSize)
 
+	if *users < 1 {
+		fmt.Println("need at least 1 user")
+		os.Exit(1)
+	}
+	if *setupConc < 1 {
+		fmt.Println("-setup-concurrency must be >= 1")
+		os.Exit(2)
+	}
+
+	if *setupOnly {
+		runSetupOnly()
+		return
+	}
+
 	if *users < 2 {
 		fmt.Println("need at least 2 users")
 		os.Exit(1)
 	}
-
-	var (
-		totalSent       int64
-		totalAcked      int64
-		totalPushed     int64
-		totalReceipts   int64
-		sendFailures    int64
-		authFailures    int64
-		connectFailures int64
-	)
 
 	wsURLs := parseGatewayURLs(*wsURL, *gateways)
 	if len(wsURLs) == 0 {
@@ -126,72 +159,234 @@ func main() {
 	switch *mode {
 	case "sdk":
 		runSDKLoad(wsURLs)
-		return
 	case "raw":
+		runRawLoad(wsURLs)
 	default:
 		fmt.Printf("unknown -mode %q (want raw or sdk)\n", *mode)
 		os.Exit(2)
 	}
+}
 
-	clients := make([]*client, *users)
-	httpClient := &http.Client{Timeout: *timeout}
+// runSetupOnly registers/logs in users and exits. It deliberately never opens
+// a WebSocket: bcrypt and login cost stays outside the measured window, and a
+// later run can reuse the generated tokens with -tokens-file.
+func runSetupOnly() {
+	if *tokensOut == "" {
+		fmt.Println("-setup-only requires -tokens-out <file>")
+		os.Exit(2)
+	}
+	fmt.Printf("Setup-only: registering/logging in %d users via %s (concurrency %d)\n",
+		*users, *baseURL, *setupConc)
+	creds, authFailures := setupUsers(*users)
+	ready := countReadyTokens(creds)
+	if err := writeTokensFile(*tokensOut, creds); err != nil {
+		fmt.Printf("write tokens file: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Setup complete: %d/%d users ready (%d auth failures); tokens written to %s\n",
+		ready, *users, authFailures, *tokensOut)
+	if ready < *users {
+		os.Exit(1)
+	}
+}
 
-	fmt.Printf("WebSocket gateways: %v\n", wsURLs)
+// loadCredentials returns userID/token pairs either from -tokens-file or by
+// registering/logging in fresh users. Generated tokens are also written to
+// -tokens-out when requested so the expensive setup can be reused.
+func loadCredentials() ([]tokenRecord, int64) {
 	if *tokensFile != "" {
-		data, err := os.ReadFile(*tokensFile)
+		creds, err := readTokensFile(*tokensFile)
 		if err != nil {
 			fmt.Printf("read tokens file: %v\n", err)
 			os.Exit(1)
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		for i := 0; i < *users && i < len(lines); i++ {
-			parts := strings.SplitN(lines[i], ",", 2)
-			if len(parts) != 2 {
-				continue
+		if len(creds) == 0 {
+			fmt.Printf("tokens file %s contains no userID,token pairs\n", *tokensFile)
+			os.Exit(1)
+		}
+		if len(creds) < *users {
+			fmt.Printf("warning: tokens file %s has %d usable tokens, %d users requested; extra users will be inactive\n",
+				*tokensFile, len(creds), *users)
+		}
+		fmt.Printf("Loaded %d tokens from %s\n", len(creds), *tokensFile)
+		if *tokensOut != "" {
+			if err := writeTokensFile(*tokensOut, creds); err != nil {
+				fmt.Printf("write tokens file: %v\n", err)
+				os.Exit(1)
 			}
-			uid, _ := strconv.ParseInt(parts[0], 10, 64)
-			c := &client{userID: uid, token: parts[1]}
+		}
+		return creds, 0
+	}
+
+	fmt.Println("Registering and logging in users...")
+	creds, authFailures := setupUsers(*users)
+	if *tokensOut != "" {
+		if err := writeTokensFile(*tokensOut, creds); err != nil {
+			fmt.Printf("write tokens file: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	return creds, authFailures
+}
+
+func setupUsers(n int) ([]tokenRecord, int64) {
+	creds := make([]tokenRecord, n)
+	httpClient := &http.Client{Timeout: *timeout}
+	sem := make(chan struct{}, *setupConc)
+	var authFailures, finished int64
+	runID := time.Now().UnixNano()
+	var wg sync.WaitGroup
+
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			username := fmt.Sprintf("loaduser-%d-%d", idx, runID)
+			password := "loadtest-password"
+			c := &client{}
+			if err := c.registerAndLogin(httpClient, username, password); err != nil {
+				fmt.Printf("user %d register/login failed: %v\n", idx, err)
+				atomic.AddInt64(&authFailures, 1)
+			} else {
+				// Each goroutine writes a unique index; no further
+				// synchronization is required.
+				creds[idx] = tokenRecord{userID: c.userID, token: c.token}
+			}
+			if done := atomic.AddInt64(&finished, 1); n >= 100 && done%100 == 0 {
+				fmt.Printf("  setup progress: %d/%d\n", done, n)
+			}
+		}(i)
+	}
+	wg.Wait()
+	return creds, atomic.LoadInt64(&authFailures)
+}
+
+func countReadyTokens(creds []tokenRecord) int {
+	ready := 0
+	for _, rec := range creds {
+		if rec.token != "" {
+			ready++
+		}
+	}
+	return ready
+}
+
+// readTokensFile accepts userID,token lines, skipping blank lines and lines
+// starting with '#'.
+func readTokensFile(path string) ([]tokenRecord, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var creds []tokenRecord
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, ",", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		uid, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+		token := strings.TrimSpace(parts[1])
+		if err != nil || uid <= 0 || token == "" {
+			continue
+		}
+		creds = append(creds, tokenRecord{userID: uid, token: token})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return creds, nil
+}
+
+// writeTokensFile writes an atomically-replaced, owner-only token file. Users
+// whose setup failed (empty token) are skipped.
+func writeTokensFile(path string, creds []tokenRecord) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".loadtest-tokens-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+
+	w := bufio.NewWriter(tmp)
+	written := 0
+	for _, rec := range creds {
+		if rec.token == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%d,%s\n", rec.userID, rec.token); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		written++
+	}
+	if err := w.Flush(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if written == 0 {
+		return fmt.Errorf("no usable tokens to write")
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote %d tokens to %s\n", written, path)
+	return nil
+}
+
+func runRawLoad(wsURLs []string) {
+	creds, authFailures := loadCredentials()
+	fmt.Printf("WebSocket gateways: %v\n", wsURLs)
+
+	clients := make([]*client, *users)
+	var connectFailures int64
+	connectSem := make(chan struct{}, *setupConc)
+	var connectWg sync.WaitGroup
+	for i := 0; i < *users && i < len(creds); i++ {
+		rec := creds[i]
+		if rec.token == "" {
+			continue
+		}
+		connectWg.Add(1)
+		go func(idx int, rec tokenRecord) {
+			defer connectWg.Done()
+			connectSem <- struct{}{}
+			defer func() { <-connectSem }()
+
+			c := &client{userID: rec.userID, token: rec.token}
 			c.packetCh = make(chan []byte, 4096)
 			c.doneCh = make(chan struct{})
-			if err := c.connectAndAuth(wsURLs[i%len(wsURLs)]); err != nil {
-				fmt.Printf("user %d connect/auth failed: %v\n", i, err)
+			if err := c.connectAndAuth(wsURLs[idx%len(wsURLs)]); err != nil {
+				fmt.Printf("user %d connect/auth failed: %v\n", idx, err)
 				atomic.AddInt64(&connectFailures, 1)
-				continue
+				return
 			}
-			clients[i] = c
-		}
-	} else {
-		fmt.Println("Registering and logging in users...")
-		// Keep bcrypt/Postgres setup gentle enough for the 1s HTTP timeout.
-		setupSem := make(chan struct{}, 5)
-		var setupWg sync.WaitGroup
-		for i := 0; i < *users; i++ {
-			setupWg.Add(1)
-			go func(idx int) {
-				defer setupWg.Done()
-				setupSem <- struct{}{}
-				defer func() { <-setupSem }()
-
-				username := fmt.Sprintf("loaduser-%d-%d", idx, time.Now().UnixNano())
-				password := "loadtest-password"
-				c := &client{}
-				if err := c.registerAndLogin(httpClient, username, password); err != nil {
-					fmt.Printf("user %d register/login failed: %v\n", idx, err)
-					atomic.AddInt64(&authFailures, 1)
-					return
-				}
-				c.packetCh = make(chan []byte, 4096)
-				c.doneCh = make(chan struct{})
-				if err := c.connectAndAuth(wsURLs[idx%len(wsURLs)]); err != nil {
-					fmt.Printf("user %d connect/auth failed: %v\n", idx, err)
-					atomic.AddInt64(&connectFailures, 1)
-					return
-				}
-				clients[idx] = c
-			}(i)
-		}
-		setupWg.Wait()
+			clients[idx] = c
+		}(i, rec)
 	}
+	connectWg.Wait()
 
 	active := 0
 	for _, c := range clients {
@@ -228,6 +423,8 @@ func main() {
 	// Start readers and processors for all clients.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	var totalSent, totalAcked, totalPushed, totalReceipts, sendFailures int64
 
 	var processWg sync.WaitGroup
 	for _, c := range clients {
@@ -287,6 +484,12 @@ func main() {
 	testWg.Wait()
 	testCancel()
 
+	measured := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
+	if *cooldown > 0 {
+		fmt.Printf("Cooling down for %s (clients stay connected so in-flight ACKs/pushes/receipts can arrive)...\n", *cooldown)
+		time.Sleep(*cooldown)
+	}
+
 	// Allow in-flight packets to arrive.
 	time.Sleep(5 * time.Second)
 
@@ -311,30 +514,50 @@ func main() {
 		push = append(push, c.pushLatencies...)
 		receipt = append(receipt, c.receiptLatencies...)
 	}
+	final := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
 
 	report := summary{
 		Users:           active,
 		DurationSec:     duration.Seconds(),
 		MsgRatePerUser:  *msgRate,
 		MsgSize:         *msgSize,
-		TotalSent:       atomic.LoadInt64(&totalSent),
-		TotalAcked:      atomic.LoadInt64(&totalAcked),
-		TotalPushed:     atomic.LoadInt64(&totalPushed),
-		TotalReceipts:   atomic.LoadInt64(&totalReceipts),
-		SendFailures:    atomic.LoadInt64(&sendFailures),
-		AuthFailures:    atomic.LoadInt64(&authFailures),
-		ConnectFailures: atomic.LoadInt64(&connectFailures),
+		TotalSent:       final.Sent,
+		TotalAcked:      final.Acked,
+		TotalPushed:     final.Pushed,
+		TotalReceipts:   final.Receipts,
+		SendFailures:    final.SendFailures,
+		AuthFailures:    authFailures,
+		ConnectFailures: connectFailures,
 		AckLatency:      computeLatencies(ack),
 		PushLatency:     computeLatencies(push),
 		ReceiptLatency:  computeLatencies(receipt),
 	}
+	if *cooldown > 0 {
+		report.CooldownSec = (*cooldown).Seconds()
+		report.CooldownDrain = &cooldownReport{
+			DurationSec: (*cooldown).Seconds(),
+			Measured:    measured,
+			After:       final,
+		}
+	}
 
 	printReport(report)
+	printCooldownDrain(report)
 
 	if *outFile != "" {
 		data, _ := json.MarshalIndent(report, "", "  ")
 		_ = os.WriteFile(*outFile, data, 0644)
 		fmt.Printf("Report written to %s\n", *outFile)
+	}
+}
+
+func takeCounters(sent, acked, pushed, receipts, sendFailures *int64) counterSnapshot {
+	return counterSnapshot{
+		Sent:         atomic.LoadInt64(sent),
+		Acked:        atomic.LoadInt64(acked),
+		Pushed:       atomic.LoadInt64(pushed),
+		Receipts:     atomic.LoadInt64(receipts),
+		SendFailures: atomic.LoadInt64(sendFailures),
 	}
 }
 
@@ -575,8 +798,8 @@ func (c *client) handlePacket(data []byte, totalAcked, totalPushed, totalReceipt
 		if push := pkt.GetNotify(); push != nil {
 			if start, ok := loadStarts.Load(push.GetClientMsgId()); ok {
 				c.recordPush(time.Since(start.(time.Time)).Seconds())
+				atomic.AddInt64(totalPushed, 1)
 			}
-			atomic.AddInt64(totalPushed, 1)
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := pkt.GetSendReceipt()
@@ -685,6 +908,9 @@ func printReport(r summary) {
 	fmt.Println("\n========== Load Test Report ==========")
 	fmt.Printf("Active users:        %d\n", r.Users)
 	fmt.Printf("Duration:            %.1fs\n", r.DurationSec)
+	if r.CooldownSec > 0 {
+		fmt.Printf("Cooldown:            %.1fs (counters below read after drain)\n", r.CooldownSec)
+	}
 	fmt.Printf("Messages sent:       %d\n", r.TotalSent)
 	fmt.Printf("Messages ACKed:      %d (%.2f%%)\n", r.TotalAcked, percent(r.TotalAcked, r.TotalSent))
 	fmt.Printf("Messages pushed:     %d\n", r.TotalPushed)
@@ -701,6 +927,25 @@ func printReport(r summary) {
 		r.PushLatency.Count, r.PushLatency.Min, r.PushLatency.Mean, r.PushLatency.P50, r.PushLatency.P95, r.PushLatency.P99, r.PushLatency.Max)
 	fmt.Printf("  Receipt:  count=%d  min=%.3f  mean=%.3f  p50=%.3f  p95=%.3f  p99=%.3f  max=%.3f\n",
 		r.ReceiptLatency.Count, r.ReceiptLatency.Min, r.ReceiptLatency.Mean, r.ReceiptLatency.P50, r.ReceiptLatency.P95, r.ReceiptLatency.P99, r.ReceiptLatency.Max)
+}
+
+// printCooldownDrain prints what arrived after the measured window ended. A
+// large delta usually means the client or pipeline was still draining when
+// the timer stopped; it is not extra load, just late delivery.
+func printCooldownDrain(r summary) {
+	d := r.CooldownDrain
+	if d == nil {
+		return
+	}
+	fmt.Printf("\n========== Post-Cooldown Drain (%.1fs) ==========\n", d.DurationSec)
+	fmt.Printf("%-14s %14s %14s %14s\n", "Counter", "test end", "after drain", "delta")
+	fmt.Printf("%-14s %14d %14d %+14d\n", "ACKed", d.Measured.Acked, d.After.Acked, d.After.Acked-d.Measured.Acked)
+	fmt.Printf("%-14s %14d %14d %+14d\n", "Pushed", d.Measured.Pushed, d.After.Pushed, d.After.Pushed-d.Measured.Pushed)
+	fmt.Printf("%-14s %14d %14d %+14d\n", "Receipts", d.Measured.Receipts, d.After.Receipts, d.After.Receipts-d.Measured.Receipts)
+	fmt.Printf("%-14s %13.2f%% %13.2f%%\n", "ACK ratio",
+		percent(d.Measured.Acked, d.Measured.Sent), percent(d.After.Acked, d.After.Sent))
+	fmt.Printf("%-14s %13.2f%% %13.2f%%\n", "Receipt ratio",
+		percent(d.Measured.Receipts, d.Measured.Sent), percent(d.After.Receipts, d.After.Sent))
 }
 
 func percent(part, total int64) float64 {

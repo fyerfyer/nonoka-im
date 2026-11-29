@@ -1,0 +1,59 @@
+{
+  "users": 100,
+  "duration_sec": 20,
+  "msg_rate_per_user": 1,
+  "msg_size": 128,
+  "total_sent": 1900,
+  "total_acked": 1900,
+  "total_pushed": 190000,
+  "total_receipts": 1900,
+  "reconnects": 0,
+  "send_failures": 0,
+  "auth_failures": 0,
+  "connect_failures": 0,
+  "ack_latency_ms": {
+    "count": 1900,
+    "min_ms": 9.719,
+    "max_ms": 283.405,
+    "mean_ms": 113.519,
+    "p50_ms": 95.806,
+    "p95_ms": 175.399,
+    "p99_ms": 192.446
+  },
+  "push_latency_ms": {
+    "count": 190000,
+    "min_ms": 1585.759,
+    "max_ms": 6176.23,
+    "mean_ms": 4115.959,
+    "p50_ms": 3866.178,
+    "p95_ms": 5770.695,
+    "p99_ms": 5973.985
+  },
+  "receipt_latency_ms": {
+    "count": 1900,
+    "min_ms": 1607.955,
+    "max_ms": 6167.352,
+    "mean_ms": 4125.827,
+    "p50_ms": 3868.599,
+    "p95_ms": 5772.208,
+    "p99_ms": 5975.533
+  },
+  "cooldown_sec": 5,
+  "cooldown_drain": {
+    "duration_sec": 5,
+    "measured_at_test_end": {
+      "sent": 1900,
+      "acked": 1900,
+      "pushed": 139086,
+      "receipts": 1390,
+      "send_failures": 0
+    },
+    "after_cooldown": {
+      "sent": 1900,
+      "acked": 1900,
+      "pushed": 190000,
+      "receipts": 1900,
+      "send_failures": 0
+    }
+  }
+}
