@@ -118,6 +118,20 @@ The gate checks scheduled fan-out, gateway push delta, publish ACK ratio,
 zero drops/DLQ and Kafka lag. CPU profiles and cgroup `cpu.stat` snapshots are
 written under the report directory when `PROFILE=1`.
 
+## Measured result (2026-12-01)
+
+On the 12 vCPU host, lean scale stack, 1000-member group, 2 gateways and 3
+msgworkers:
+
+| Scenario | Gateway push/s | Push P99 | ACK P99 | Drops | Lag |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ack-50k | 58,450 | 691 ms | 664 ms | 0 | 0 |
+| ack-100k | 116,897 | 1,059 ms | 860 ms | 0 | 0 |
+
+The previous stack failed both gates with Push P99 of 35–43 s. The remaining
+cgroup throttle at 100k was nginx (1 CPU); gateway and msgworker were unthrottled.
+Raw report: `test/loadtest/reports/perf-gates-20261201-002136/`.
+
 ## What this does not solve
 
 - P2P MongoDB majority write capacity is a separate storage problem.

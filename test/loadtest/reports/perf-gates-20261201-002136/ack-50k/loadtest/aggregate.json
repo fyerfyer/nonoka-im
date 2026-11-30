@@ -1,0 +1,58 @@
+{
+  "scenario": "group-1000u-rate0.05-shards8-002243",
+  "shards": 8,
+  "total_users": 1000,
+  "assigned_users": 1000,
+  "active_users": 1000,
+  "duration_sec": 30,
+  "msg_rate_per_user": 0.05,
+  "smooth": true,
+  "expected_sends": 1500,
+  "total_sent": 1500,
+  "total_acked": 1500,
+  "total_receipts": 1500,
+  "total_pushed": 187500,
+  "send_failures": 0,
+  "connect_failures": 0,
+  "auth_failures": 0,
+  "skipped_ticks": 0,
+  "sent_deficit": 0,
+  "sent_deficit_pct": 0,
+  "ack_ratio_pct": 100,
+  "receipt_ratio_pct": 100,
+  "effective_send_rate": 50,
+  "ack_latency_ms": {
+    "count": 1500,
+    "mean_ms": 201.546,
+    "max_ms": 757.452,
+    "p95_max_across_shards_ms": 430.35,
+    "p99_max_across_shards_ms": 663.747
+  },
+  "push_latency_ms": {
+    "count": 187500,
+    "mean_ms": 300.912,
+    "max_ms": 990.94,
+    "p95_max_across_shards_ms": 540.907,
+    "p99_max_across_shards_ms": 691.291
+  },
+  "receipt_latency_ms": {
+    "count": 1500,
+    "mean_ms": 353.255,
+    "max_ms": 868.491,
+    "p95_max_across_shards_ms": 640.243,
+    "p99_max_across_shards_ms": 820.363
+  },
+  "scheduler_lag_ms": {
+    "count": 1500,
+    "mean_ms": 0.92,
+    "max_ms": 30.921,
+    "p95_max_across_shards_ms": 3.64,
+    "p99_max_across_shards_ms": 11.155
+  },
+  "push_counting_scope": "originated_client_msg_ids",
+  "notes": [
+    "Latency means are weighted by sample count across shards.",
+    "p95/p99 are the maximum shard p95/p99 (conservative upper bounds).",
+    "Push counters only cover each process own client_msg_ids; use gateway /metrics for total fan-out throughput."
+  ]
+}

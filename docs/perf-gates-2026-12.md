@@ -322,6 +322,47 @@ are the upper bounds of 2%-wide latency buckets, so they are conservative by at
 most 2%; `latency_ms.bucket_relative_error` records this. The process exits
 non-zero on write errors, an interrupted run, or a failed cleanup.
 
+## Measured results (2026-12-01): batch protocol + ordered lanes
+
+The 2026-11-30 runs above were taken before the protocol/fan-out rewrite and
+were limited by per-message WebSocket frames, a single delivery lane and a
+CPU-starved Kafka broker. The rebuild below uses:
+
+- Same host, 12 vCPU.
+- `make demo-perf` topology (2 gateways, 3 msgworkers, nginx, 3-node MongoDB
+  `rs0` with majority, PostgreSQL, Redis, Kafka 12 partitions, `acks=all`), plus
+  the scale config (`search.backend=mongo` enabled).
+- 2 CPU gateways, 2 CPU msgworkers, 4 CPU Kafka, 1.5 CPU MongoDB, 1 CPU nginx.
+- `CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`, 32-message group batches, 4 ordered
+  delivery lanes for a 1000-member group, conversation summaries flushed as one
+  array UPSERT per second.
+- 30 s measured window, 5 s warmup, 10 s cooldown, eight load-generator shards,
+  cached tokens and one reused 1000-member group.
+
+| Scenario | Sent | Publish ACK | Gateway push/s | Push P99 | ACK P99 | Receipt P99 | Drops/DLQ | Lag |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `ack-50k` | 1500/1500 | 100% | 58,450 | 691 ms | 664 ms | 820 ms | 0 / 0 | 0 |
+| `ack-100k` | 3000/3000 | 100% | 116,897 | 1059 ms | 860 ms | 1185 ms | 0 / 0 | 0 |
+
+Both scenarios passed every gate (scheduled fan-out, publish ACK, active users,
+gateway push delta, msgworker processed, zero drops/DLQ, lag 0). The client-side
+`total_pushed` is intentionally partial in group mode (each shard counts only
+its own `client_msg_id`s); gateway metrics are the fan-out source of truth.
+
+Cgroup `cpu.stat` after the run:
+
+- Kafka: 141 throttled periods / 13.4 s total (previous run: ~3951 / 376 s).
+- Both gateways and the hot msgworker: 0 throttled periods.
+- nginx (1 CPU): 809 throttled periods / 112.8 s. This is the next headroom
+  item; the gate still passed with Push P99 ~1.06 s.
+
+Raw reports: `test/loadtest/reports/perf-gates-20261201-002136/`.
+
+A run with gateways limited to 1.5 CPU (Go `GOMAXPROCS=1`) still reported
+116.9k push/s but Push P99 was ~22.5 s, while nginx was at 100% of a 0.5 CPU
+quota. That run showed the gate's throughput metric alone is not sufficient:
+resource headroom must be checked with P99 and cgroup throttle data.
+
 ### Mongo result template
 
 | Config | Writers | Write concern | Messages/s | Documents/s | P50 ms | P95 ms | P99 ms | Errors | Report |
