@@ -144,6 +144,27 @@ func TestNodeLeaseRefreshKeepsGenerating(t *testing.T) {
 	}
 }
 
+// TestReleaseStopsGenerationBeforeKeyIsDeleted verifies a graceful release
+// invalidates the local generator and no later NextID succeeds.
+func TestReleaseStopsGenerationBeforeKeyIsDeleted(t *testing.T) {
+	_, client := newLeaseTestClient(t)
+	ctx := context.Background()
+	lease, err := AcquireNodeIDWithConfig(ctx, client, "released", testLeaseLogger(), NodeLeaseConfig{
+		TTL: time.Second, SafetyMargin: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	ids := NewIDs(lease.ID, lease)
+	if _, err := ids.NextID(); err != nil {
+		t.Fatalf("NextID before release: %v", err)
+	}
+	lease.Release(ctx)
+	if _, err := ids.NextID(); !errors.Is(err, ErrNodeLeaseUnavailable) {
+		t.Fatalf("NextID after release error = %v, want ErrNodeLeaseUnavailable", err)
+	}
+}
+
 // TestIDsWithoutLeaseAlwaysGenerate keeps the fixed-node single-process mode
 // working for tests and embedders.
 func TestIDsWithoutLeaseAlwaysGenerate(t *testing.T) {

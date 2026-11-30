@@ -94,6 +94,10 @@ type NodeLease struct {
 	// released marks an intentional Release so KeepAlive exits quietly instead
 	// of reporting a lost lease during graceful shutdown.
 	released atomic.Bool
+	// genMu fences the check-then-generate sequence against Lease/Release. It
+	// guarantees that once Release returns and deletes the Redis key, no
+	// in-flight NextID can still produce an ID with this node number.
+	genMu sync.Mutex
 }
 
 const refreshNodeLeaseScript = `
@@ -236,6 +240,8 @@ func (l *NodeLease) expired() bool {
 }
 
 func (l *NodeLease) markLost(reason string) {
+	l.genMu.Lock()
+	defer l.genMu.Unlock()
 	if l.released.Load() {
 		l.validUntil.Store(0)
 		return
@@ -251,6 +257,11 @@ func (l *NodeLease) Release(ctx context.Context) {
 	if l == nil || l.redis == nil || l.key == "" {
 		return
 	}
+	// Fence generation before deleting the key. Otherwise a NextID that passed
+	// its validity check could generate after another process acquired the
+	// freed node ID.
+	l.genMu.Lock()
+	defer l.genMu.Unlock()
 	l.released.Store(true)
 	l.validUntil.Store(0)
 	_, _ = l.redis.Eval(ctx, `

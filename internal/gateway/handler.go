@@ -305,9 +305,11 @@ func (h *Handler) OnConnectionClose(c *Connection) {
 		// Remove from local connection manager
 		h.manager.Remove(c)
 
-		// Remove from distributed session index
+		// Remove from distributed session index. Shutdown cancels the handler
+		// base context before connections finish closing, so detach cleanup
+		// from that cancellation; otherwise stale session keys survive to TTL.
 		if h.sessionManager != nil {
-			ctx, cancel := context.WithTimeout(h.baseContext(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(h.baseContext()), 2*time.Second)
 			defer cancel()
 			if err := h.sessionManager.DelSession(ctx, c.UserID(), c.DeviceID(), c.ConnID()); err != nil {
 				h.log.Warnf("del session failed: user_id=%d, err=%v", c.UserID(), err)

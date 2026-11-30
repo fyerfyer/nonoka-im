@@ -222,15 +222,17 @@ func (s *IDs) NextID() (int64, error) {
 	if s == nil || s.node == nil {
 		return 0, errors.New("snowflake id generator is not initialized")
 	}
-	if s.lease != nil && !s.lease.Valid() {
+	if s.lease == nil {
+		return s.node.Generate().Int64(), nil
+	}
+	// Hold the lease generation fence across the validity check and Generate.
+	// Release/markLost take the same lock before invalidating the lease or
+	// deleting the Redis key, so an ID is never produced after the key became
+	// available to another process.
+	s.lease.genMu.Lock()
+	defer s.lease.genMu.Unlock()
+	if !s.lease.Valid() {
 		return 0, fmt.Errorf("%w: node %d", ErrNodeLeaseUnavailable, s.lease.ID)
 	}
-	id := s.node.Generate().Int64()
-	// Re-check after generation: a concurrent CAS miss may have been observed
-	// while the timestamp was being produced. Discarding this ID is safe;
-	// using it after another process reclaimed the node is not.
-	if s.lease != nil && !s.lease.Valid() {
-		return 0, fmt.Errorf("%w: node %d", ErrNodeLeaseUnavailable, s.lease.ID)
-	}
-	return id, nil
+	return s.node.Generate().Int64(), nil
 }
