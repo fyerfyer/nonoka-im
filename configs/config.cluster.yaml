@@ -132,8 +132,8 @@ msgworker:
   # bucket has recipients, so each bucket worker still handles every message and
   # the fan-out becomes N gRPC calls per message. The gateway's
   # BatchPushToUsers already parallelizes inside one call, so keep one bucket.
-  group_fanout_buckets: 1
-  group_fanout_queue: 256
+  group_fanout_lanes: 4
+  group_fanout_min_users: 250
   conversation_flush_interval: 0.1s
   conversation_queue_size: 100000
   conversation_workers: 4

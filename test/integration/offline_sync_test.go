@@ -818,13 +818,13 @@ func TestMsgWorker_GroupMention_PushToOnlineUser(t *testing.T) {
 	if pushedPacket == nil {
 		t.Fatal("expected push message for @mention to online user, got nil")
 	}
-	if pushedPacket.Cmd != v1.Command_CMD_NOTIFY {
-		t.Fatalf("expected CMD_NOTIFY, got %v", pushedPacket.Cmd)
+	if pushedPacket.Cmd != v1.Command_CMD_NOTIFY_BATCH {
+		t.Fatalf("expected CMD_NOTIFY_BATCH, got %v", pushedPacket.Cmd)
 	}
 
-	pushMsg := pushedPacket.GetNotify()
+	pushMsg := pushedPacket.GetNotifyBatch().GetMessages()[0]
 	if pushMsg == nil {
-		t.Fatalf("expected Notify payload, got nil")
+		t.Fatalf("expected notify batch payload, got nil")
 	}
 	if pushMsg.SenderId != senderID {
 		t.Fatalf("expected sender_id=%d, got %d", senderID, pushMsg.SenderId)

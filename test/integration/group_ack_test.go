@@ -51,12 +51,9 @@ func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
 	}
 
 	// Every member (including the sender) receives the notify.
-	_ = wsReadPacket(t, wsA, 3*time.Second)
-	pushB := wsReadPacket(t, wsB, 3*time.Second).GetNotify()
-	pushC := wsReadPacket(t, wsC, 3*time.Second).GetNotify()
-	if pushB == nil || pushC == nil {
-		t.Fatal("recipients did not receive the group notify")
-	}
+	_ = wsReadNotifyBatch(t, wsA, 3*time.Second)
+	pushB := wsReadFirstNotify(t, wsB, 3*time.Second)
+	pushC := wsReadFirstNotify(t, wsC, 3*time.Second)
 
 	wsSendPacket(t, wsB, &v1.Packet{
 		Cmd: v1.Command_CMD_ACK, Seq: 2,

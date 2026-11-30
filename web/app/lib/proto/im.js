@@ -14405,13 +14405,14 @@ export const api = $root.api = (() => {
              * @property {number} CMD_PUBLISH=3 CMD_PUBLISH value
              * @property {number} CMD_ACK=4 CMD_ACK value
              * @property {number} CMD_PULL=5 CMD_PULL value
-             * @property {number} CMD_NOTIFY=6 CMD_NOTIFY value
              * @property {number} CMD_READ_RECEIPT=7 CMD_READ_RECEIPT value
              * @property {number} CMD_DELIVERY_RECEIPT=8 CMD_DELIVERY_RECEIPT value
              * @property {number} CMD_SEND_RECEIPT=9 CMD_SEND_RECEIPT value
              * @property {number} CMD_RECALL=10 CMD_RECALL value
              * @property {number} CMD_AGENT_RUN_EVENT=11 CMD_AGENT_RUN_EVENT value
              * @property {number} CMD_BOT_STREAM_EVENT=12 CMD_BOT_STREAM_EVENT value
+             * @property {number} CMD_NOTIFY_BATCH=13 CMD_NOTIFY_BATCH value
+             * @property {number} CMD_ACK_BATCH=14 CMD_ACK_BATCH value
              */
             v1.Command = (function() {
                 const valuesById = {}, values = $Object.create(valuesById);
@@ -14421,13 +14422,14 @@ export const api = $root.api = (() => {
                 values[valuesById[3] = "CMD_PUBLISH"] = 3;
                 values[valuesById[4] = "CMD_ACK"] = 4;
                 values[valuesById[5] = "CMD_PULL"] = 5;
-                values[valuesById[6] = "CMD_NOTIFY"] = 6;
                 values[valuesById[7] = "CMD_READ_RECEIPT"] = 7;
                 values[valuesById[8] = "CMD_DELIVERY_RECEIPT"] = 8;
                 values[valuesById[9] = "CMD_SEND_RECEIPT"] = 9;
                 values[valuesById[10] = "CMD_RECALL"] = 10;
                 values[valuesById[11] = "CMD_AGENT_RUN_EVENT"] = 11;
                 values[valuesById[12] = "CMD_BOT_STREAM_EVENT"] = 12;
+                values[valuesById[13] = "CMD_NOTIFY_BATCH"] = 13;
+                values[valuesById[14] = "CMD_ACK_BATCH"] = 14;
                 return values;
             })();
 
@@ -16757,7 +16759,8 @@ export const api = $root.api = (() => {
                  * @property {api.im.v1.PullRequest.$Properties|null} [pullReq] Packet pullReq
                  * @property {api.im.v1.PullReply.$Properties|null} [pullReply] Packet pullReply
                  * @property {api.im.v1.AckRequest.$Properties|null} [ackReq] Packet ackReq
-                 * @property {api.im.v1.MessagePush.$Properties|null} [notify] Packet notify
+                 * @property {api.im.v1.AckBatchRequest.$Properties|null} [ackBatchReq] Packet ackBatchReq
+                 * @property {api.im.v1.NotifyBatch.$Properties|null} [notifyBatch] Packet notifyBatch
                  * @property {api.im.v1.ReadReceipt.$Properties|null} [readReceipt] Packet readReceipt
                  * @property {api.im.v1.DeliveryReceipt.$Properties|null} [deliveryReceipt] Packet deliveryReceipt
                  * @property {api.im.v1.SendReceipt.$Properties|null} [sendReceipt] Packet sendReceipt
@@ -16766,7 +16769,7 @@ export const api = $root.api = (() => {
                  * @property {api.im.v1.AgentRunEvent.$Properties|null} [agentRunEvent] Packet agentRunEvent
                  * @property {api.im.v1.BotStreamEvent.$Properties|null} [botStreamEvent] Packet botStreamEvent
                  * @property {api.im.v1.ErrorResponse.$Properties|null} [error] Packet error
-                 * @property {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"notify"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"} [payload] Packet payload
+                 * @property {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"} [payload] Packet payload
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
@@ -16790,7 +16793,8 @@ export const api = $root.api = (() => {
                  *   pullReq?: api.im.v1.PullRequest.$Shape|null;
                  *   pullReply?: api.im.v1.PullReply.$Shape|null;
                  *   ackReq?: api.im.v1.AckRequest.$Shape|null;
-                 *   notify?: api.im.v1.MessagePush.$Shape|null;
+                 *   ackBatchReq?: api.im.v1.AckBatchRequest.$Shape|null;
+                 *   notifyBatch?: api.im.v1.NotifyBatch.$Shape|null;
                  *   readReceipt?: api.im.v1.ReadReceipt.$Shape|null;
                  *   deliveryReceipt?: api.im.v1.DeliveryReceipt.$Shape|null;
                  *   sendReceipt?: api.im.v1.SendReceipt.$Shape|null;
@@ -16801,7 +16805,7 @@ export const api = $root.api = (() => {
                  *   error?: api.im.v1.ErrorResponse.$Shape|null;
                  *   $unknowns?: Array.<Uint8Array>;
                  * } & (
-                 *   ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "notify"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify: api.im.v1.MessagePush.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "agentRunEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent: api.im.v1.AgentRunEvent.$Shape; botStreamEvent?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; notify?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error: api.im.v1.ErrorResponse.$Shape })
+                 *   ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackBatchReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq: api.im.v1.AckBatchRequest.$Shape; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "notifyBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch: api.im.v1.NotifyBatch.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "agentRunEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent: api.im.v1.AgentRunEvent.$Shape; botStreamEvent?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error: api.im.v1.ErrorResponse.$Shape })
                  * )} api.im.v1.Packet.$Shape
                  */
 
@@ -16893,12 +16897,20 @@ export const api = $root.api = (() => {
                 Packet.prototype.ackReq = null;
 
                 /**
-                 * Packet notify.
-                 * @member {api.im.v1.MessagePush.$Properties|null|undefined} notify
+                 * Packet ackBatchReq.
+                 * @member {api.im.v1.AckBatchRequest.$Properties|null|undefined} ackBatchReq
                  * @memberof api.im.v1.Packet
                  * @instance
                  */
-                Packet.prototype.notify = null;
+                Packet.prototype.ackBatchReq = null;
+
+                /**
+                 * Packet notifyBatch.
+                 * @member {api.im.v1.NotifyBatch.$Properties|null|undefined} notifyBatch
+                 * @memberof api.im.v1.Packet
+                 * @instance
+                 */
+                Packet.prototype.notifyBatch = null;
 
                 /**
                  * Packet readReceipt.
@@ -16969,12 +16981,12 @@ export const api = $root.api = (() => {
 
                 /**
                  * Packet payload.
-                 * @member {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"notify"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"|undefined} payload
+                 * @member {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"|undefined} payload
                  * @memberof api.im.v1.Packet
                  * @instance
                  */
                 $Object.defineProperty(Packet.prototype, "payload", {
-                    get: $util.oneOfGetter($oneOfFields = ["authReq", "authResp", "sendReq", "sendReply", "pullReq", "pullReply", "ackReq", "notify", "readReceipt", "deliveryReceipt", "sendReceipt", "recallReq", "recallNotice", "agentRunEvent", "botStreamEvent", "error"]),
+                    get: $util.oneOfGetter($oneOfFields = ["authReq", "authResp", "sendReq", "sendReply", "pullReq", "pullReply", "ackReq", "ackBatchReq", "notifyBatch", "readReceipt", "deliveryReceipt", "sendReceipt", "recallReq", "recallNotice", "agentRunEvent", "botStreamEvent", "error"]),
                     set: $util.oneOfSetter($oneOfFields)
                 });
 
@@ -17028,8 +17040,10 @@ export const api = $root.api = (() => {
                         $root.api.im.v1.PullReply.encode(message.pullReply, writer.uint32(/* id 31, wireType 2 =*/250).fork(), _depth + 1).ldelim();
                     if (message.ackReq != null && $Object.hasOwnProperty.call(message, "ackReq"))
                         $root.api.im.v1.AckRequest.encode(message.ackReq, writer.uint32(/* id 40, wireType 2 =*/322).fork(), _depth + 1).ldelim();
-                    if (message.notify != null && $Object.hasOwnProperty.call(message, "notify"))
-                        $root.api.im.v1.MessagePush.encode(message.notify, writer.uint32(/* id 50, wireType 2 =*/402).fork(), _depth + 1).ldelim();
+                    if (message.ackBatchReq != null && $Object.hasOwnProperty.call(message, "ackBatchReq"))
+                        $root.api.im.v1.AckBatchRequest.encode(message.ackBatchReq, writer.uint32(/* id 41, wireType 2 =*/330).fork(), _depth + 1).ldelim();
+                    if (message.notifyBatch != null && $Object.hasOwnProperty.call(message, "notifyBatch"))
+                        $root.api.im.v1.NotifyBatch.encode(message.notifyBatch, writer.uint32(/* id 51, wireType 2 =*/410).fork(), _depth + 1).ldelim();
                     if (message.readReceipt != null && $Object.hasOwnProperty.call(message, "readReceipt"))
                         $root.api.im.v1.ReadReceipt.encode(message.readReceipt, writer.uint32(/* id 60, wireType 2 =*/482).fork(), _depth + 1).ldelim();
                     if (message.deliveryReceipt != null && $Object.hasOwnProperty.call(message, "deliveryReceipt"))
@@ -17160,11 +17174,18 @@ export const api = $root.api = (() => {
                                 message.payload = "ackReq";
                                 continue;
                             }
-                        case 50: {
+                        case 41: {
                                 if (wireType !== 2)
                                     break;
-                                message.notify = $root.api.im.v1.MessagePush.decode(reader, reader.uint32(), $undefined, _depth + 1, message.notify);
-                                message.payload = "notify";
+                                message.ackBatchReq = $root.api.im.v1.AckBatchRequest.decode(reader, reader.uint32(), $undefined, _depth + 1, message.ackBatchReq);
+                                message.payload = "ackBatchReq";
+                                continue;
+                            }
+                        case 51: {
+                                if (wireType !== 2)
+                                    break;
+                                message.notifyBatch = $root.api.im.v1.NotifyBatch.decode(reader, reader.uint32(), $undefined, _depth + 1, message.notifyBatch);
+                                message.payload = "notifyBatch";
                                 continue;
                             }
                         case 60: {
@@ -17277,13 +17298,14 @@ export const api = $root.api = (() => {
                         case 3:
                         case 4:
                         case 5:
-                        case 6:
                         case 7:
                         case 8:
                         case 9:
                         case 10:
                         case 11:
                         case 12:
+                        case 13:
+                        case 14:
                             break;
                         }
                     if (message.seq != null && $Object.hasOwnProperty.call(message, "seq"))
@@ -17357,14 +17379,24 @@ export const api = $root.api = (() => {
                                 return "ackReq." + error;
                         }
                     }
-                    if (message.notify != null && $Object.hasOwnProperty.call(message, "notify")) {
+                    if (message.ackBatchReq != null && $Object.hasOwnProperty.call(message, "ackBatchReq")) {
                         if (properties.payload === 1)
                             return "payload: multiple values";
                         properties.payload = 1;
                         {
-                            let error = $root.api.im.v1.MessagePush.verify(message.notify, _depth + 1);
+                            let error = $root.api.im.v1.AckBatchRequest.verify(message.ackBatchReq, _depth + 1);
                             if (error)
-                                return "notify." + error;
+                                return "ackBatchReq." + error;
+                        }
+                    }
+                    if (message.notifyBatch != null && $Object.hasOwnProperty.call(message, "notifyBatch")) {
+                        if (properties.payload === 1)
+                            return "payload: multiple values";
+                        properties.payload = 1;
+                        {
+                            let error = $root.api.im.v1.NotifyBatch.verify(message.notifyBatch, _depth + 1);
+                            if (error)
+                                return "notifyBatch." + error;
                         }
                     }
                     if (message.readReceipt != null && $Object.hasOwnProperty.call(message, "readReceipt")) {
@@ -17500,10 +17532,6 @@ export const api = $root.api = (() => {
                         case 5:
                             message.cmd = 5;
                             break;
-                        case "CMD_NOTIFY":
-                        case 6:
-                            message.cmd = 6;
-                            break;
                         case "CMD_READ_RECEIPT":
                         case 7:
                             message.cmd = 7;
@@ -17527,6 +17555,14 @@ export const api = $root.api = (() => {
                         case "CMD_BOT_STREAM_EVENT":
                         case 12:
                             message.cmd = 12;
+                            break;
+                        case "CMD_NOTIFY_BATCH":
+                        case 13:
+                            message.cmd = 13;
+                            break;
+                        case "CMD_ACK_BATCH":
+                        case 14:
+                            message.cmd = 14;
                             break;
                         }
                     if (object.seq != null)
@@ -17574,10 +17610,15 @@ export const api = $root.api = (() => {
                             throw $TypeError(".api.im.v1.Packet.ackReq: object expected");
                         message.ackReq = $root.api.im.v1.AckRequest.fromObject(object.ackReq, _depth + 1);
                     }
-                    if (object.notify != null) {
-                        if (!$util.isObject(object.notify))
-                            throw $TypeError(".api.im.v1.Packet.notify: object expected");
-                        message.notify = $root.api.im.v1.MessagePush.fromObject(object.notify, _depth + 1);
+                    if (object.ackBatchReq != null) {
+                        if (!$util.isObject(object.ackBatchReq))
+                            throw $TypeError(".api.im.v1.Packet.ackBatchReq: object expected");
+                        message.ackBatchReq = $root.api.im.v1.AckBatchRequest.fromObject(object.ackBatchReq, _depth + 1);
+                    }
+                    if (object.notifyBatch != null) {
+                        if (!$util.isObject(object.notifyBatch))
+                            throw $TypeError(".api.im.v1.Packet.notifyBatch: object expected");
+                        message.notifyBatch = $root.api.im.v1.NotifyBatch.fromObject(object.notifyBatch, _depth + 1);
                     }
                     if (object.readReceipt != null) {
                         if (!$util.isObject(object.readReceipt))
@@ -17691,10 +17732,15 @@ export const api = $root.api = (() => {
                         if (options.oneofs)
                             object.payload = "ackReq";
                     }
-                    if (message.notify != null && $Object.hasOwnProperty.call(message, "notify")) {
-                        object.notify = $root.api.im.v1.MessagePush.toObject(message.notify, options, _depth + 1);
+                    if (message.ackBatchReq != null && $Object.hasOwnProperty.call(message, "ackBatchReq")) {
+                        object.ackBatchReq = $root.api.im.v1.AckBatchRequest.toObject(message.ackBatchReq, options, _depth + 1);
                         if (options.oneofs)
-                            object.payload = "notify";
+                            object.payload = "ackBatchReq";
+                    }
+                    if (message.notifyBatch != null && $Object.hasOwnProperty.call(message, "notifyBatch")) {
+                        object.notifyBatch = $root.api.im.v1.NotifyBatch.toObject(message.notifyBatch, options, _depth + 1);
+                        if (options.oneofs)
+                            object.payload = "notifyBatch";
                     }
                     if (message.readReceipt != null && $Object.hasOwnProperty.call(message, "readReceipt")) {
                         object.readReceipt = $root.api.im.v1.ReadReceipt.toObject(message.readReceipt, options, _depth + 1);
@@ -18741,6 +18787,590 @@ export const api = $root.api = (() => {
                 };
 
                 return AckRequest;
+            })();
+
+            v1.AckBatchRequest = (function() {
+
+                /**
+                 * Properties of an AckBatchRequest.
+                 * @typedef {Object} api.im.v1.AckBatchRequest.$Properties
+                 * @property {Array.<api.im.v1.AckRequest.$Properties>|null} [acks] AckBatchRequest acks
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of an AckBatchRequest.
+                 * @memberof api.im.v1
+                 * @interface IAckBatchRequest
+                 * @augments api.im.v1.AckBatchRequest.$Properties
+                 * @deprecated Use api.im.v1.AckBatchRequest.$Properties instead.
+                 */
+
+                /**
+                 * Shape of an AckBatchRequest.
+                 * @typedef {api.im.v1.AckBatchRequest.$Properties} api.im.v1.AckBatchRequest.$Shape
+                 */
+
+                /**
+                 * Constructs a new AckBatchRequest.
+                 * @memberof api.im.v1
+                 * @classdesc Represents an AckBatchRequest.
+                 * @constructor
+                 * @param {api.im.v1.AckBatchRequest.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const AckBatchRequest = function (properties) {
+                    this.acks = [];
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * AckBatchRequest acks.
+                 * @member {Array.<api.im.v1.AckRequest.$Properties>} acks
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @instance
+                 */
+                AckBatchRequest.prototype.acks = $util.emptyArray;
+
+                /**
+                 * Creates a new AckBatchRequest instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {api.im.v1.AckBatchRequest.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.AckBatchRequest} AckBatchRequest instance
+                 * @type {{
+                 *   (properties: api.im.v1.AckBatchRequest.$Shape): api.im.v1.AckBatchRequest & api.im.v1.AckBatchRequest.$Shape;
+                 *   (properties?: api.im.v1.AckBatchRequest.$Properties): api.im.v1.AckBatchRequest;
+                 * }}
+                 */
+                AckBatchRequest.create = function(properties) {
+                    return new AckBatchRequest(properties);
+                };
+
+                /**
+                 * Encodes the specified AckBatchRequest message. Does not implicitly {@link api.im.v1.AckBatchRequest.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {api.im.v1.AckBatchRequest.$Properties} message AckBatchRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                AckBatchRequest.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.acks != null && message.acks.length)
+                        for (let i = 0; i < message.acks.length; ++i)
+                            $root.api.im.v1.AckRequest.encode(message.acks[i], writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified AckBatchRequest message, length delimited. Does not implicitly {@link api.im.v1.AckBatchRequest.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {api.im.v1.AckBatchRequest.$Properties} message AckBatchRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                AckBatchRequest.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes an AckBatchRequest message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.AckBatchRequest & api.im.v1.AckBatchRequest.$Shape} AckBatchRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                AckBatchRequest.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.AckBatchRequest();
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 2)
+                                    break;
+                                if (!(message.acks && message.acks.length))
+                                    message.acks = [];
+                                message.acks.push($root.api.im.v1.AckRequest.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes an AckBatchRequest message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.AckBatchRequest & api.im.v1.AckBatchRequest.$Shape} AckBatchRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                AckBatchRequest.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies an AckBatchRequest message.
+                 * @function verify
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                AckBatchRequest.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.acks != null && $Object.hasOwnProperty.call(message, "acks")) {
+                        if (!$Array.isArray(message.acks))
+                            return "acks: array expected";
+                        for (let i = 0; i < message.acks.length; ++i) {
+                            let error = $root.api.im.v1.AckRequest.verify(message.acks[i], _depth + 1);
+                            if (error)
+                                return "acks." + error;
+                        }
+                    }
+                    return null;
+                };
+
+                /**
+                 * Creates an AckBatchRequest message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.AckBatchRequest} AckBatchRequest
+                 */
+                AckBatchRequest.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.AckBatchRequest)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.AckBatchRequest: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.AckBatchRequest();
+                    if (object.acks) {
+                        if (!$Array.isArray(object.acks))
+                            throw $TypeError(".api.im.v1.AckBatchRequest.acks: array expected");
+                        message.acks = $Array(object.acks.length);
+                        for (let i = 0; i < object.acks.length; ++i) {
+                            if (!$util.isObject(object.acks[i]))
+                                throw $TypeError(".api.im.v1.AckBatchRequest.acks: object expected");
+                            message.acks[i] = $root.api.im.v1.AckRequest.fromObject(object.acks[i], _depth + 1);
+                        }
+                    }
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from an AckBatchRequest message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {api.im.v1.AckBatchRequest} message AckBatchRequest
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                AckBatchRequest.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.arrays || options.defaults)
+                        object.acks = [];
+                    if (message.acks && message.acks.length) {
+                        object.acks = $Array(message.acks.length);
+                        for (let j = 0; j < message.acks.length; ++j)
+                            object.acks[j] = $root.api.im.v1.AckRequest.toObject(message.acks[j], options, _depth + 1);
+                    }
+                    return object;
+                };
+
+                /**
+                 * Converts this AckBatchRequest to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                AckBatchRequest.prototype.toJSON = function() {
+                    return AckBatchRequest.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for AckBatchRequest
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.AckBatchRequest
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                AckBatchRequest.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.AckBatchRequest";
+                };
+
+                return AckBatchRequest;
+            })();
+
+            v1.NotifyBatch = (function() {
+
+                /**
+                 * Properties of a NotifyBatch.
+                 * @typedef {Object} api.im.v1.NotifyBatch.$Properties
+                 * @property {string|null} [topic] NotifyBatch topic
+                 * @property {Array.<api.im.v1.MessagePush.$Properties>|null} [messages] NotifyBatch messages
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of a NotifyBatch.
+                 * @memberof api.im.v1
+                 * @interface INotifyBatch
+                 * @augments api.im.v1.NotifyBatch.$Properties
+                 * @deprecated Use api.im.v1.NotifyBatch.$Properties instead.
+                 */
+
+                /**
+                 * Shape of a NotifyBatch.
+                 * @typedef {api.im.v1.NotifyBatch.$Properties} api.im.v1.NotifyBatch.$Shape
+                 */
+
+                /**
+                 * Constructs a new NotifyBatch.
+                 * @memberof api.im.v1
+                 * @classdesc Represents a NotifyBatch.
+                 * @constructor
+                 * @param {api.im.v1.NotifyBatch.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const NotifyBatch = function (properties) {
+                    this.messages = [];
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * NotifyBatch topic.
+                 * @member {string} topic
+                 * @memberof api.im.v1.NotifyBatch
+                 * @instance
+                 */
+                NotifyBatch.prototype.topic = "";
+
+                /**
+                 * NotifyBatch messages.
+                 * @member {Array.<api.im.v1.MessagePush.$Properties>} messages
+                 * @memberof api.im.v1.NotifyBatch
+                 * @instance
+                 */
+                NotifyBatch.prototype.messages = $util.emptyArray;
+
+                /**
+                 * Creates a new NotifyBatch instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {api.im.v1.NotifyBatch.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.NotifyBatch} NotifyBatch instance
+                 * @type {{
+                 *   (properties: api.im.v1.NotifyBatch.$Shape): api.im.v1.NotifyBatch & api.im.v1.NotifyBatch.$Shape;
+                 *   (properties?: api.im.v1.NotifyBatch.$Properties): api.im.v1.NotifyBatch;
+                 * }}
+                 */
+                NotifyBatch.create = function(properties) {
+                    return new NotifyBatch(properties);
+                };
+
+                /**
+                 * Encodes the specified NotifyBatch message. Does not implicitly {@link api.im.v1.NotifyBatch.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {api.im.v1.NotifyBatch.$Properties} message NotifyBatch message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                NotifyBatch.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        writer.uint32(/* id 1, wireType 2 =*/10).string(message.topic);
+                    if (message.messages != null && message.messages.length)
+                        for (let i = 0; i < message.messages.length; ++i)
+                            $root.api.im.v1.MessagePush.encode(message.messages[i], writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified NotifyBatch message, length delimited. Does not implicitly {@link api.im.v1.NotifyBatch.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {api.im.v1.NotifyBatch.$Properties} message NotifyBatch message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                NotifyBatch.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes a NotifyBatch message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.NotifyBatch & api.im.v1.NotifyBatch.$Shape} NotifyBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                NotifyBatch.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.NotifyBatch(), value;
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 2)
+                                    break;
+                                if ((value = reader.stringVerify()).length)
+                                    message.topic = value;
+                                else
+                                    delete message.topic;
+                                continue;
+                            }
+                        case 2: {
+                                if (wireType !== 2)
+                                    break;
+                                if (!(message.messages && message.messages.length))
+                                    message.messages = [];
+                                message.messages.push($root.api.im.v1.MessagePush.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes a NotifyBatch message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.NotifyBatch & api.im.v1.NotifyBatch.$Shape} NotifyBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                NotifyBatch.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies a NotifyBatch message.
+                 * @function verify
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                NotifyBatch.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        if (!$util.isString(message.topic))
+                            return "topic: string expected";
+                    if (message.messages != null && $Object.hasOwnProperty.call(message, "messages")) {
+                        if (!$Array.isArray(message.messages))
+                            return "messages: array expected";
+                        for (let i = 0; i < message.messages.length; ++i) {
+                            let error = $root.api.im.v1.MessagePush.verify(message.messages[i], _depth + 1);
+                            if (error)
+                                return "messages." + error;
+                        }
+                    }
+                    return null;
+                };
+
+                /**
+                 * Creates a NotifyBatch message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.NotifyBatch} NotifyBatch
+                 */
+                NotifyBatch.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.NotifyBatch)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.NotifyBatch: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.NotifyBatch();
+                    if (object.topic != null)
+                        if (typeof object.topic !== "string" || object.topic.length)
+                            message.topic = $String(object.topic);
+                    if (object.messages) {
+                        if (!$Array.isArray(object.messages))
+                            throw $TypeError(".api.im.v1.NotifyBatch.messages: array expected");
+                        message.messages = $Array(object.messages.length);
+                        for (let i = 0; i < object.messages.length; ++i) {
+                            if (!$util.isObject(object.messages[i]))
+                                throw $TypeError(".api.im.v1.NotifyBatch.messages: object expected");
+                            message.messages[i] = $root.api.im.v1.MessagePush.fromObject(object.messages[i], _depth + 1);
+                        }
+                    }
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from a NotifyBatch message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {api.im.v1.NotifyBatch} message NotifyBatch
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                NotifyBatch.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.arrays || options.defaults)
+                        object.messages = [];
+                    if (options.defaults)
+                        object.topic = "";
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        object.topic = message.topic;
+                    if (message.messages && message.messages.length) {
+                        object.messages = $Array(message.messages.length);
+                        for (let j = 0; j < message.messages.length; ++j)
+                            object.messages[j] = $root.api.im.v1.MessagePush.toObject(message.messages[j], options, _depth + 1);
+                    }
+                    return object;
+                };
+
+                /**
+                 * Converts this NotifyBatch to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.NotifyBatch
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                NotifyBatch.prototype.toJSON = function() {
+                    return NotifyBatch.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for NotifyBatch
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.NotifyBatch
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                NotifyBatch.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.NotifyBatch";
+                };
+
+                return NotifyBatch;
             })();
 
             v1.ErrorResponse = (function() {

@@ -70,13 +70,14 @@ func TestManager_BroadcastToUser_PreMarshal(t *testing.T) {
 	m.Add(c2)
 
 	packet := &v1.Packet{
-		Cmd: v1.Command_CMD_NOTIFY,
-		Payload: &v1.Packet_Notify{
-			Notify: &v1.MessagePush{
+		Cmd: v1.Command_CMD_NOTIFY_BATCH,
+		Payload: &v1.Packet_NotifyBatch{NotifyBatch: &v1.NotifyBatch{
+			Topic: "p2p_1_2",
+			Messages: []*v1.MessagePush{{
 				MsgId:   1,
 				Content: []byte("hello"),
-			},
-		},
+			}},
+		}},
 	}
 
 	sent := m.BroadcastToUser(userID, packet)
@@ -112,8 +113,11 @@ func TestManager_BroadcastToUser_ControlCommandRoutesControlLane(t *testing.T) {
 	}
 
 	notify := &v1.Packet{
-		Cmd:     v1.Command_CMD_NOTIFY,
-		Payload: &v1.Packet_Notify{Notify: &v1.MessagePush{MsgId: 1}},
+		Cmd: v1.Command_CMD_NOTIFY_BATCH,
+		Payload: &v1.Packet_NotifyBatch{NotifyBatch: &v1.NotifyBatch{
+			Topic:    "p2p_7_8",
+			Messages: []*v1.MessagePush{{MsgId: 1}},
+		}},
 	}
 	if sent := m.BroadcastToUser(userID, notify); sent != 1 {
 		t.Fatalf("expected 1 notification delivery, got %d", sent)

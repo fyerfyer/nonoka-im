@@ -11,15 +11,18 @@ enum Command {
   CMD_HEARTBEAT = 1;
   CMD_AUTH = 2;
   CMD_PUBLISH = 3;     // client -> server: send message
-  CMD_ACK = 4;         // bi-directional: message ack
+  CMD_ACK = 4;         // client -> server: single message ack (manual/legacy path)
   CMD_PULL = 5;        // client -> server: pull offline messages
-  CMD_NOTIFY = 6;      // server -> client: push notification
+  // 6 was CMD_NOTIFY (one server frame per message). It is replaced by
+  // CMD_NOTIFY_BATCH so one frame carries a whole ordered topic batch.
   CMD_READ_RECEIPT = 7;     // bi-directional: read receipt
   CMD_DELIVERY_RECEIPT = 8; // server -> client: delivery receipt
   CMD_SEND_RECEIPT = 9;     // server -> client: send receipt (msg_id/topic_seq confirmation)
   CMD_RECALL = 10;          // bi-directional: recall a message
   CMD_AGENT_RUN_EVENT = 11; // server -> client: transient agent run stream event
   CMD_BOT_STREAM_EVENT = 12; // server -> client: transient external-bot reply stream event
+  CMD_NOTIFY_BATCH = 13;    // server -> client: ordered batch of message pushes
+  CMD_ACK_BATCH = 14;       // client -> server: batch of message acks
 }
 
 // AgentRunEventType is the closed set of transient run stream events.
@@ -127,8 +130,11 @@ message Packet {
     // CMD_ACK
     AckRequest ack_req = 40;
 
-    // CMD_NOTIFY
-    MessagePush notify = 50;
+    // CMD_ACK_BATCH
+    AckBatchRequest ack_batch_req = 41;
+
+    // CMD_NOTIFY_BATCH
+    NotifyBatch notify_batch = 51;
 
     // CMD_READ_RECEIPT
     ReadReceipt read_receipt = 60;
@@ -166,6 +172,21 @@ message AckRequest {
   int64  msg_id    = 1; // confirmed message ID
   string topic     = 2; // topic the message belongs to
   uint64 topic_seq = 3; // sequence number being acknowledged
+}
+
+// AckBatchRequest acknowledges every message in one CMD_NOTIFY_BATCH frame.
+// The gateway processes the batch without spawning one task per message.
+message AckBatchRequest {
+  repeated AckRequest acks = 1;
+}
+
+// NotifyBatch carries an ordered slice of messages for one topic. The gateway
+// sends one frame per recipient per message batch instead of one frame per
+// message, which removes the per-message frame/syscall amplification for hot
+// groups. Messages are in topic_seq order.
+message NotifyBatch {
+  string topic = 1;
+  repeated MessagePush messages = 2;
 }
 
 // ErrorResponse is the unified error format returned by the server.

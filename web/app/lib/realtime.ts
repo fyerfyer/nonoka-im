@@ -305,6 +305,17 @@ export class RealtimeClient extends EventTarget {
     );
   }
 
+  sendAckBatch(acks: Array<{ msgId: number; topic: string; topicSeq: number }>) {
+    if (acks.length === 0) return;
+    this.send(
+      Packet.create({
+        cmd: Command.CMD_ACK_BATCH,
+        seq: this.nextSeq(),
+        ackBatchReq: { acks },
+      })
+    );
+  }
+
   private sendAuth(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.authResolver = resolve;
@@ -383,30 +394,38 @@ export class RealtimeClient extends EventTarget {
         return;
       }
 
-      // Server pushes
-      if (Number(pkt.cmd) === Command.CMD_NOTIFY && pkt.notify) {
-        const n = pkt.notify;
-        const content =
-          n.content instanceof Uint8Array
-            ? new TextDecoder().decode(n.content)
-            : typeof n.content === "string"
-            ? n.content
-            : "";
-        this.dispatch("message", {
-          msgId: Number(n.msgId),
-          topic: n.topic,
-          senderId: Number(n.senderId),
-          msgType: n.msgType,
-          content,
-          timestamp: Number(n.timestamp),
-          topicSeq: Number(n.topicSeq),
-          clientMsgId: n.clientMsgId,
-          mentionedUserIds: Array.isArray(n.mentionedUserIds)
-            ? n.mentionedUserIds.map(Number)
-            : undefined,
-        } as RealtimeMessage);
-        // Auto ack delivery
-        this.sendAck(Number(n.msgId), n.topic || "", Number(n.topicSeq));
+      // Server pushes: one ordered batch per topic. Dispatch each message and
+      // acknowledge the whole batch with one frame instead of N ACK frames.
+      if (Number(pkt.cmd) === Command.CMD_NOTIFY_BATCH && pkt.notifyBatch) {
+        const batch = pkt.notifyBatch;
+        const acks: Array<{ msgId: number; topic: string; topicSeq: number }> = [];
+        for (const n of batch.messages || []) {
+          const content =
+            n.content instanceof Uint8Array
+              ? new TextDecoder().decode(n.content)
+              : typeof n.content === "string"
+              ? n.content
+              : "";
+          this.dispatch("message", {
+            msgId: Number(n.msgId),
+            topic: n.topic,
+            senderId: Number(n.senderId),
+            msgType: n.msgType,
+            content,
+            timestamp: Number(n.timestamp),
+            topicSeq: Number(n.topicSeq),
+            clientMsgId: n.clientMsgId,
+            mentionedUserIds: Array.isArray(n.mentionedUserIds)
+              ? n.mentionedUserIds.map(Number)
+              : undefined,
+          } as RealtimeMessage);
+          acks.push({
+            msgId: Number(n.msgId),
+            topic: n.topic || "",
+            topicSeq: Number(n.topicSeq),
+          });
+        }
+        this.sendAckBatch(acks);
         return;
       }
 

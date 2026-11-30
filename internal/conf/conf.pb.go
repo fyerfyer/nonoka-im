@@ -765,10 +765,13 @@ type MsgworkerConfig struct {
 	PersistWorkers int32 `protobuf:"varint,6,opt,name=persist_workers,json=persistWorkers,proto3" json:"persist_workers,omitempty"`
 	// Bounded queue per persistence worker.
 	MailboxQueueSize int32 `protobuf:"varint,7,opt,name=mailbox_queue_size,json=mailboxQueueSize,proto3" json:"mailbox_queue_size,omitempty"`
-	// Number of recipient buckets used for group push fan-out.
-	GroupFanoutBuckets int32 `protobuf:"varint,8,opt,name=group_fanout_buckets,json=groupFanoutBuckets,proto3" json:"group_fanout_buckets,omitempty"`
-	// Bounded queue per group fan-out bucket.
-	GroupFanoutQueue int32 `protobuf:"varint,9,opt,name=group_fanout_queue,json=groupFanoutQueue,proto3" json:"group_fanout_queue,omitempty"`
+	// Maximum number of ordered delivery lanes for one group push batch.
+	// Recipients are split by user ID; a user always maps to one lane, so
+	// per-user topic_seq order is preserved.
+	GroupFanoutLanes int32 `protobuf:"varint,8,opt,name=group_fanout_lanes,json=groupFanoutLanes,proto3" json:"group_fanout_lanes,omitempty"`
+	// Minimum recipients per lane. 1000 recipients with 250 minimum yields
+	// four lanes (capped by group_fanout_lanes).
+	GroupFanoutMinUsers int32 `protobuf:"varint,13,opt,name=group_fanout_min_users,json=groupFanoutMinUsers,proto3" json:"group_fanout_min_users,omitempty"`
 	// How often coalesced conversation summaries are flushed to PostgreSQL.
 	ConversationFlushInterval *durationpb.Duration `protobuf:"bytes,10,opt,name=conversation_flush_interval,json=conversationFlushInterval,proto3" json:"conversation_flush_interval,omitempty"`
 	// Maximum number of topics pending in the conversation coalescer.
@@ -859,16 +862,16 @@ func (x *MsgworkerConfig) GetMailboxQueueSize() int32 {
 	return 0
 }
 
-func (x *MsgworkerConfig) GetGroupFanoutBuckets() int32 {
+func (x *MsgworkerConfig) GetGroupFanoutLanes() int32 {
 	if x != nil {
-		return x.GroupFanoutBuckets
+		return x.GroupFanoutLanes
 	}
 	return 0
 }
 
-func (x *MsgworkerConfig) GetGroupFanoutQueue() int32 {
+func (x *MsgworkerConfig) GetGroupFanoutMinUsers() int32 {
 	if x != nil {
-		return x.GroupFanoutQueue
+		return x.GroupFanoutMinUsers
 	}
 	return 0
 }
@@ -1994,7 +1997,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aGateway\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
-	"gatewayUrl\"\xcb\x05\n" +
+	"gatewayUrl\"\xce\x05\n" +
 	"\x0fMsgworkerConfig\x12E\n" +
 	"\x11session_cache_ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0fsessionCacheTtl\x12,\n" +
 	"\x12receipt_batch_size\x18\x02 \x01(\x05R\x10receiptBatchSize\x12M\n" +
@@ -2002,9 +2005,9 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12M\n" +
 	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationB\x02\x18\x01R\x11groupBatchTimeout\x12'\n" +
 	"\x0fpersist_workers\x18\x06 \x01(\x05R\x0epersistWorkers\x12,\n" +
-	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x120\n" +
-	"\x14group_fanout_buckets\x18\b \x01(\x05R\x12groupFanoutBuckets\x12,\n" +
-	"\x12group_fanout_queue\x18\t \x01(\x05R\x10groupFanoutQueue\x12Y\n" +
+	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x12,\n" +
+	"\x12group_fanout_lanes\x18\b \x01(\x05R\x10groupFanoutLanes\x123\n" +
+	"\x16group_fanout_min_users\x18\r \x01(\x05R\x13groupFanoutMinUsers\x12Y\n" +
 	"\x1bconversation_flush_interval\x18\n" +
 	" \x01(\v2\x19.google.protobuf.DurationR\x19conversationFlushInterval\x126\n" +
 	"\x17conversation_queue_size\x18\v \x01(\x05R\x15conversationQueueSize\x121\n" +

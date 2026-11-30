@@ -203,10 +203,13 @@ message MsgworkerConfig {
   int32 persist_workers = 6;
   // Bounded queue per persistence worker.
   int32 mailbox_queue_size = 7;
-  // Number of recipient buckets used for group push fan-out.
-  int32 group_fanout_buckets = 8;
-  // Bounded queue per group fan-out bucket.
-  int32 group_fanout_queue = 9;
+  // Maximum number of ordered delivery lanes for one group push batch.
+  // Recipients are split by user ID; a user always maps to one lane, so
+  // per-user topic_seq order is preserved.
+  int32 group_fanout_lanes = 8;
+  // Minimum recipients per lane. 1000 recipients with 250 minimum yields
+  // four lanes (capped by group_fanout_lanes).
+  int32 group_fanout_min_users = 13;
   // How often coalesced conversation summaries are flushed to PostgreSQL.
   google.protobuf.Duration conversation_flush_interval = 10;
   // Maximum number of topics pending in the conversation coalescer.

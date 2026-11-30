@@ -238,6 +238,17 @@ func (c *RealtimeClient) sendAck(messageID int64, topic string, seq uint64) {
 	})
 }
 
+// sendAckBatch acknowledges a whole CMD_NOTIFY_BATCH with one frame.
+func (c *RealtimeClient) sendAckBatch(acks []*v1.AckRequest) {
+	if len(acks) == 0 {
+		return
+	}
+	_ = c.conn.Send(&v1.Packet{
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: c.conn.NextSeq(),
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: acks}},
+	})
+}
+
 // SendReadReceipt marks a conversation read through the live connection.
 func (c *RealtimeClient) SendReadReceipt(topic string, upToSeq uint64) error {
 	return c.conn.Send(&v1.Packet{

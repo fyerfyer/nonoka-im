@@ -49,6 +49,10 @@ type Metrics struct {
 	PushBatchTotal     prometheus.Counter
 	PushBatchSize      prometheus.Histogram
 	PushBatchFallbacks prometheus.Counter
+	PushLaneTotal      prometheus.Counter
+	PushLaneUsers      prometheus.Histogram
+	PushLaneLatency    prometheus.Histogram
+	PushLaneFailures   prometheus.Counter
 
 	// Kafka lag and conversation coalescing.
 	KafkaLag             prometheus.Gauge
@@ -295,6 +299,32 @@ func NewMetrics() *Metrics {
 			Name:      "push_batch_fallbacks_total",
 			Help:      "Batch-push attempts that fell back to per-message delivery.",
 		}),
+		PushLaneTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_lane_total",
+			Help:      "Ordered group delivery lanes executed.",
+		}),
+		PushLaneUsers: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_lane_users",
+			Help:      "Recipients carried by one ordered group delivery lane.",
+			Buckets:   []float64{1, 8, 32, 64, 128, 256, 512, 1024, 4096},
+		}),
+		PushLaneLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_lane_seconds",
+			Help:      "Latency of one ordered group delivery lane RPC.",
+			Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 16),
+		}),
+		PushLaneFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_lane_failures_total",
+			Help:      "Ordered group delivery lanes that failed.",
+		}),
 		AgentOutboxPending: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "pending",
 			Help: "Agent trigger outbox rows waiting to be published.",
@@ -367,6 +397,10 @@ func NewMetrics() *Metrics {
 		m.PushBatchTotal,
 		m.PushBatchSize,
 		m.PushBatchFallbacks,
+		m.PushLaneTotal,
+		m.PushLaneUsers,
+		m.PushLaneLatency,
+		m.PushLaneFailures,
 		m.KafkaLag,
 		m.KafkaTransientRetry,
 		m.KafkaDLQTotal,
@@ -513,6 +547,29 @@ func (m *Metrics) ObservePushBatchSize(v float64) {
 func (m *Metrics) IncPushBatchFallback() {
 	if m != nil && m.PushBatchFallbacks != nil {
 		m.PushBatchFallbacks.Inc()
+	}
+}
+
+// ObserveGroupPushLane records one ordered group delivery lane.
+func (m *Metrics) ObserveGroupPushLane(users int, seconds float64) {
+	if m == nil {
+		return
+	}
+	if m.PushLaneTotal != nil {
+		m.PushLaneTotal.Inc()
+	}
+	if m.PushLaneUsers != nil {
+		m.PushLaneUsers.Observe(float64(users))
+	}
+	if m.PushLaneLatency != nil {
+		m.PushLaneLatency.Observe(seconds)
+	}
+}
+
+// IncGroupPushLaneFailure counts a failed ordered group delivery lane.
+func (m *Metrics) IncGroupPushLaneFailure() {
+	if m != nil && m.PushLaneFailures != nil {
+		m.PushLaneFailures.Inc()
 	}
 }
 

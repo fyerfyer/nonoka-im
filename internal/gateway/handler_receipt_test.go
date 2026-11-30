@@ -30,6 +30,18 @@ func TestClaimDeliveryReceiptDeduplicatesByTopicAndSeq(t *testing.T) {
 	}
 }
 
+func TestClaimDeliveryReceiptsBatchDeduplicates(t *testing.T) {
+	h := &Handler{receiptDedup: make(map[string]time.Time)}
+
+	claimed := h.claimDeliveryReceipts("grp_1", []uint64{1, 2, 2, 3})
+	if len(claimed) != 3 {
+		t.Fatalf("first batch claimed %v, want [1 2 3]", claimed)
+	}
+	if got := h.claimDeliveryReceipts("grp_1", []uint64{2, 3, 4}); len(got) != 1 || got[0] != 4 {
+		t.Fatalf("second batch claimed %v, want [4]", got)
+	}
+}
+
 func TestClaimDeliveryReceiptBoundedMap(t *testing.T) {
 	h := &Handler{receiptDedup: make(map[string]time.Time)}
 	for i := uint64(1); i <= 12001; i++ {

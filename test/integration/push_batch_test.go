@@ -117,17 +117,36 @@ func TestBatchPushMessages_MsgWorkerGroupBatch(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 }
 
+func wsReadNotifyBatch(t *testing.T, ws *websocket.Conn, timeout time.Duration) *v1.NotifyBatch {
+	t.Helper()
+	packet := wsReadPacket(t, ws, timeout)
+	if packet.GetCmd() != v1.Command_CMD_NOTIFY_BATCH {
+		t.Fatalf("command = %v, want CMD_NOTIFY_BATCH", packet.GetCmd())
+	}
+	batch := packet.GetNotifyBatch()
+	if batch == nil || len(batch.GetMessages()) == 0 {
+		t.Fatal("notify batch is empty")
+	}
+	return batch
+}
+
+// wsReadFirstNotify returns the first message of the next notify batch. Use it
+// when a test only cares about one message but the gateway coalesced a topic
+// batch into one frame.
+func wsReadFirstNotify(t *testing.T, ws *websocket.Conn, timeout time.Duration) *v1.MessagePush {
+	t.Helper()
+	return wsReadNotifyBatch(t, ws, timeout).GetMessages()[0]
+}
+
 func assertOrderedBatchContent(t *testing.T, ws *websocket.Conn, want ...string) {
 	t.Helper()
+	batch := wsReadNotifyBatch(t, ws, 3*time.Second)
+	msgs := batch.GetMessages()
+	if len(msgs) != len(want) {
+		t.Fatalf("batch has %d messages, want %d", len(msgs), len(want))
+	}
 	for i, wantContent := range want {
-		packet := wsReadPacket(t, ws, 3*time.Second)
-		if packet.GetCmd() != v1.Command_CMD_NOTIFY {
-			t.Fatalf("packet %d command = %v, want CMD_NOTIFY", i, packet.GetCmd())
-		}
-		push := packet.GetNotify()
-		if push == nil {
-			t.Fatalf("packet %d has no notify payload", i)
-		}
+		push := msgs[i]
 		if push.GetTopicSeq() != uint64(i+1) {
 			t.Fatalf("packet %d topic_seq = %d, want %d", i, push.GetTopicSeq(), i+1)
 		}
@@ -139,15 +158,13 @@ func assertOrderedBatchContent(t *testing.T, ws *websocket.Conn, want ...string)
 
 func assertOrderedBatch(t *testing.T, ws *websocket.Conn, want ...int64) {
 	t.Helper()
+	batch := wsReadNotifyBatch(t, ws, 2*time.Second)
+	msgs := batch.GetMessages()
+	if len(msgs) != len(want) {
+		t.Fatalf("batch has %d messages, want %d", len(msgs), len(want))
+	}
 	for i, wantID := range want {
-		packet := wsReadPacket(t, ws, 2*time.Second)
-		if packet.GetCmd() != v1.Command_CMD_NOTIFY {
-			t.Fatalf("packet %d command = %v, want CMD_NOTIFY", i, packet.GetCmd())
-		}
-		push := packet.GetNotify()
-		if push == nil {
-			t.Fatalf("packet %d has no notify payload", i)
-		}
+		push := msgs[i]
 		if push.GetMsgId() != wantID {
 			t.Fatalf("packet %d msg_id = %d, want %d", i, push.GetMsgId(), wantID)
 		}

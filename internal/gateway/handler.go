@@ -273,6 +273,8 @@ func (h *Handler) HandlePacket(c *Connection, packet *v1.Packet) {
 		h.handlePull(ctx, c, packet)
 	case v1.Command_CMD_ACK:
 		h.handleAck(ctx, c, packet)
+	case v1.Command_CMD_ACK_BATCH:
+		h.handleAckBatch(ctx, c, packet)
 	case v1.Command_CMD_READ_RECEIPT:
 		h.handleReadReceipt(ctx, c, packet)
 	case v1.Command_CMD_RECALL:

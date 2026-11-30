@@ -16,6 +16,11 @@ import (
 // enforces the same ceiling; splitting here keeps retry/DLQ payloads bounded.
 const maxBatchPushMessagesPerRPC = 64
 
+// maxBatchPushBytes approximates the marshaled batch payload. The gateway
+// rejects requests above the same ceiling, so the app must split by bytes as
+// well as by message count for large messages.
+const maxBatchPushBytes = 1 << 20
+
 // PushService owns online delivery, receipts, bot filtering and retry
 // scheduling. It is deliberately independent of the gateway transport.
 type PushService struct {
@@ -30,17 +35,8 @@ type PushService struct {
 	receiptBatchTimeout time.Duration
 	batcher             *receiptBatcher
 
-	groupBuckets int
-	groupQueue   int
-	bucketChs    []chan groupDelivery
-	bucketStopCh chan struct{}
-	bucketOnce   sync.Once
-	bucketWg     sync.WaitGroup
-}
-
-type groupDelivery struct {
-	msg        *domain.PushMessage
-	recipients []int64
+	groupLanes    int
+	groupMinUsers int
 }
 
 func (s *PushService) log() *log.Helper {
@@ -61,21 +57,16 @@ func (s *PushService) ConfigureReceipts(batchSize int, timeout time.Duration) {
 	}
 }
 
-// ConfigureGroupFanout sets the number of recipient buckets used to parallelize
-// one group message's fan-out. A topic's messages are enqueued to the buckets in
-// order, and a user always maps to one bucket, so per-user delivery order is
-// preserved. Must be called before Start.
-//
-// Bucketing does not divide the message rate: every bucket contains some of a
-// message's recipients, so N buckets means N gRPC calls per message on the same
-// hot topic. The gateway's BatchPushToUsers already parallelizes inside one
-// call. Keep this at 1 unless a measured large-group fan-out says otherwise.
-func (s *PushService) ConfigureGroupFanout(buckets, queue int) {
-	if buckets > 0 {
-		s.groupBuckets = buckets
+// ConfigureGroupFanout sets the maximum number of ordered delivery lanes for
+// one group message batch and the minimum recipients per lane. Recipients are
+// split by user ID, so a user always maps to one lane and per-user topic_seq
+// order is preserved. Must be called before Start.
+func (s *PushService) ConfigureGroupFanout(maxLanes, minUsersPerLane int) {
+	if maxLanes > 0 {
+		s.groupLanes = maxLanes
 	}
-	if queue > 0 {
-		s.groupQueue = queue
+	if minUsersPerLane > 0 {
+		s.groupMinUsers = minUsersPerLane
 	}
 }
 
@@ -94,53 +85,12 @@ func (s *PushService) Start(ctx context.Context) {
 		s.batcher = newReceiptBatcher(s, size, timeout, s.log().Logger())
 		s.batcher.Start(ctx)
 	}
-	s.startGroupBuckets(ctx)
 }
 
 func (s *PushService) Stop() {
-	if s.bucketStopCh != nil {
-		s.bucketOnce.Do(func() { close(s.bucketStopCh) })
-		s.bucketWg.Wait()
-	}
 	if s.batcher != nil {
 		s.batcher.Stop()
 		s.batcher = nil
-	}
-}
-
-func (s *PushService) startGroupBuckets(ctx context.Context) {
-	if s.groupBuckets <= 0 {
-		// One bucket is the safe default for a hot group: the gateway already
-		// parallelizes recipients inside one call, while N buckets multiply
-		// gRPC/routing calls per message. Configs can raise this for a measured
-		// multi-bucket workload.
-		s.groupBuckets = 1
-	}
-	if s.groupQueue <= 0 {
-		s.groupQueue = 256
-	}
-	if len(s.bucketChs) == s.groupBuckets {
-		return
-	}
-	s.bucketStopCh = make(chan struct{})
-	s.bucketChs = make([]chan groupDelivery, s.groupBuckets)
-	for i := range s.bucketChs {
-		ch := make(chan groupDelivery, s.groupQueue)
-		s.bucketChs[i] = ch
-		s.bucketWg.Add(1)
-		go func() {
-			defer s.bucketWg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-s.bucketStopCh:
-					return
-				case task := <-ch:
-					s.runBucketTask(task)
-				}
-			}
-		}()
 	}
 }
 
@@ -248,8 +198,8 @@ func (s *PushService) deliverGroupResult(ctx context.Context, result HandleResul
 }
 
 // deliverGroupRun pushes a run of group messages that share one recipient
-// snapshot. It filters bots once, chunks oversized runs, and falls back to
-// per-message delivery for old pushers.
+// snapshot. It filters bots once, chunks oversized runs by message count and
+// bytes, then fans each chunk out through ordered recipient lanes.
 func (s *PushService) deliverGroupRun(ctx context.Context, results []HandleResult) {
 	if len(results) == 0 {
 		return
@@ -264,9 +214,8 @@ func (s *PushService) deliverGroupRun(ctx context.Context, results []HandleResul
 	recipients = uniqueUserIDs(recipients)
 	recipients = s.humanRecipients(ctx, recipients)
 	if len(recipients) > 0 && s.Pusher != nil {
-		for start := 0; start < len(results); start += maxBatchPushMessagesPerRPC {
-			end := min(start+maxBatchPushMessagesPerRPC, len(results))
-			s.pushGroupRun(ctx, results[start:end], recipients)
+		for _, chunk := range chunkGroupResults(results) {
+			s.pushGroupRun(ctx, chunk, recipients)
 		}
 	}
 	for i := range results {
@@ -274,18 +223,38 @@ func (s *PushService) deliverGroupRun(ctx context.Context, results []HandleResul
 	}
 }
 
-func (s *PushService) pushGroupRun(ctx context.Context, results []HandleResult, recipients []int64) {
+// chunkGroupResults splits by both the gateway message limit and a conservative
+// byte budget. A notify batch is marshaled once per gateway call, so a large
+// content payload must not create a request the gateway rejects.
+func chunkGroupResults(results []HandleResult) [][]HandleResult {
 	if len(results) == 0 {
-		return
+		return nil
 	}
-	if len(results) == 1 {
-		// Preserve the legacy bucket split for single-message delivery. The
-		// batch path intentionally uses one ordered call per recipient set so
-		// bucketing cannot multiply RPCs for a hot group.
-		s.enqueueGroup(ctx, buildPushMessage(&results[0].Message), recipients)
-		return
+	chunks := make([][]HandleResult, 0, (len(results)+maxBatchPushMessagesPerRPC-1)/maxBatchPushMessagesPerRPC)
+	for start := 0; start < len(results); {
+		end := start
+		bytes := 0
+		for end < len(results) && end-start < maxBatchPushMessagesPerRPC {
+			size := len(results[end].Message.Content) + 256
+			if end > start && bytes+size > maxBatchPushBytes {
+				break
+			}
+			bytes += size
+			end++
+		}
+		chunks = append(chunks, results[start:end])
+		start = end
 	}
+	return chunks
+}
 
+// pushGroupRun sends one chunk through N ordered lanes. A user always maps to
+// one lane, and chunks are processed sequentially by the caller, so each user
+// observes topic_seq order. Lanes only parallelize disjoint recipient sets.
+func (s *PushService) pushGroupRun(ctx context.Context, results []HandleResult, recipients []int64) {
+	if len(results) == 0 || len(recipients) == 0 {
+		return
+	}
 	msgs := make([]*domain.PushMessage, len(results))
 	for i := range results {
 		msgs[i] = buildPushMessage(&results[i].Message)
@@ -300,17 +269,82 @@ func (s *PushService) pushGroupRun(ctx context.Context, results []HandleResult, 
 		return
 	}
 
-	_, failed, err := batchPusher.BatchPushMessages(ctx, results[0].Message.Topic, msgs, recipients)
+	lanes := s.groupLaneCount(len(recipients))
+	if lanes <= 1 {
+		s.pushLane(ctx, batchPusher, results[0].Message.Topic, msgs, recipients)
+		return
+	}
+
+	var wg sync.WaitGroup
+	for lane, ids := range splitRecipients(recipients, lanes) {
+		if len(ids) == 0 {
+			continue
+		}
+		wg.Add(1)
+		go func(lane int, ids []int64) {
+			defer wg.Done()
+			s.pushLane(ctx, batchPusher, results[0].Message.Topic, msgs, ids)
+		}(lane, ids)
+	}
+	wg.Wait()
+}
+
+func (s *PushService) groupLaneCount(recipients int) int {
+	maxLanes := s.groupLanes
+	if maxLanes <= 0 {
+		maxLanes = 1
+	}
+	minUsers := s.groupMinUsers
+	if minUsers <= 0 {
+		minUsers = 250
+	}
+	lanes := (recipients + minUsers - 1) / minUsers
+	if lanes < 1 {
+		lanes = 1
+	}
+	if lanes > maxLanes {
+		lanes = maxLanes
+	}
+	if lanes > recipients {
+		lanes = recipients
+	}
+	return lanes
+}
+
+func splitRecipients(recipients []int64, lanes int) [][]int64 {
+	if lanes <= 1 {
+		return [][]int64{recipients}
+	}
+	out := make([][]int64, lanes)
+	for _, uid := range recipients {
+		idx := int(uint64(uid) % uint64(lanes))
+		out[idx] = append(out[idx], uid)
+	}
+	return out
+}
+
+func (s *PushService) pushLane(ctx context.Context, batchPusher BatchMessagePusher, topic string, msgs []*domain.PushMessage, recipients []int64) {
+	if len(recipients) == 0 {
+		return
+	}
+	start := time.Now()
+	_, failed, err := batchPusher.BatchPushMessages(ctx, topic, msgs, recipients)
 	if errors.Is(err, ErrBatchPushUnsupported) {
 		if s.Metrics != nil {
 			s.Metrics.IncPushBatchFallback()
 		}
-		s.fallbackGroupRun(ctx, results, recipients)
+		s.fallbackGroupRun(ctx, resultsFromPushMessages(msgs), recipients)
 		return
 	}
+	if s.Metrics != nil {
+		s.Metrics.ObserveGroupPushLane(len(recipients), time.Since(start).Seconds())
+	}
 	if err != nil {
-		s.log().Warnf("batch push group messages failed: topic=%s messages=%d recipients=%d err=%v",
-			results[0].Message.Topic, len(results), len(recipients), err)
+		if s.Metrics != nil {
+			s.Metrics.IncGroupPushLaneFailure()
+		}
+		s.log().Warnf("batch push group lane failed: topic=%s messages=%d recipients=%d err=%v",
+			topic, len(msgs), len(recipients), err)
 		for i := range msgs {
 			s.handleFailedPushes(ctx, recipients, msgs[i])
 		}
@@ -323,7 +357,26 @@ func (s *PushService) pushGroupRun(ctx context.Context, results []HandleResult, 
 	}
 }
 
-// fallbackGroupRun is the rolling-upgrade path for a pusher that does not
+// resultsFromPushMessages adapts a lane fallback back to HandleResult. Only the
+// message payload and recipient set are needed by fallbackGroupRun.
+func resultsFromPushMessages(msgs []*domain.PushMessage) []HandleResult {
+	out := make([]HandleResult, len(msgs))
+	for i, msg := range msgs {
+		out[i] = HandleResult{
+			Message: domain.Message{
+				ID: msg.MsgID, Topic: msg.Topic, SenderID: msg.SenderID,
+				Type: domain.MessageType(msg.MsgType), Content: msg.Content,
+				Timestamp: msg.Timestamp, TopicSeq: msg.TopicSeq,
+				ClientMsgID: msg.ClientMsgID, MentionedUserIDs: msg.MentionedUserIDs,
+				Recalled: msg.Recalled,
+			},
+			IsGroup: true,
+		}
+	}
+	return out
+}
+
+// fallbackGroupRun is the compatibility path for a pusher that does not
 // implement BatchPushMessages. Messages are sent sequentially, preserving the
 // per-user order guaranteed by the caller's push shard.
 func (s *PushService) fallbackGroupRun(ctx context.Context, results []HandleResult, recipients []int64) {
@@ -335,7 +388,6 @@ func (s *PushService) fallbackGroupRun(ctx context.Context, results []HandleResu
 // deliverGroupLegacy is the pre-RecipientIDs path: resolve membership and
 // mentions before pushing. New code should use deliverGroupResult.
 func (s *PushService) deliverGroupLegacy(ctx context.Context, msg *domain.Message) {
-	push := buildPushMessage(msg)
 	// Mentioned users and ordinary group members receive the same message; the
 	// mention metadata is carried on the payload. Union them once instead of
 	// making two RPCs per message.
@@ -353,7 +405,7 @@ func (s *PushService) deliverGroupLegacy(ctx context.Context, msg *domain.Messag
 	recipients = uniqueUserIDs(recipients)
 	recipients = s.humanRecipients(ctx, recipients)
 	if len(recipients) > 0 && s.Pusher != nil {
-		s.enqueueGroup(ctx, push, recipients)
+		s.pushGroupRun(ctx, []HandleResult{{Message: *msg, RecipientIDs: recipients, IsGroup: true}}, recipients)
 	}
 	s.pushSendReceipt(msg)
 }
@@ -376,58 +428,6 @@ func sameRecipients(a, b []int64) bool {
 		}
 	}
 	return true
-}
-
-// enqueueGroup splits one group fan-out across recipient buckets. The per-topic
-// push shard calls this in sequence, so a given user's messages enter the same
-// bucket in topic_seq order. A full bucket drops the push (the message is
-// durable and pull/gap-sync recovers it) rather than blocking every other topic
-// on the shard.
-func (s *PushService) runBucketTask(task groupDelivery) {
-	defer func() {
-		if r := recover(); r != nil {
-			s.log().Errorf("group fan-out panic recovered: topic=%s users=%d err=%v", task.msg.Topic, len(task.recipients), r)
-		}
-	}()
-	pushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	s.pushRecipients(pushCtx, task.msg, task.recipients)
-}
-
-func (s *PushService) enqueueGroup(ctx context.Context, msg *domain.PushMessage, recipients []int64) {
-	if s.groupBuckets <= 1 || len(s.bucketChs) != s.groupBuckets {
-		s.pushRecipients(ctx, msg, recipients)
-		return
-	}
-	bucketed := make([][]int64, s.groupBuckets)
-	for _, uid := range recipients {
-		idx := int(uint64(uid) % uint64(s.groupBuckets))
-		bucketed[idx] = append(bucketed[idx], uid)
-	}
-	for i, ids := range bucketed {
-		if len(ids) == 0 {
-			continue
-		}
-		task := groupDelivery{msg: msg, recipients: ids}
-		select {
-		case s.bucketChs[i] <- task:
-			continue
-		default:
-		}
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case s.bucketChs[i] <- task:
-			timer.Stop()
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-			if s.Metrics != nil {
-				s.Metrics.IncPushDropped()
-			}
-			s.log().Warnf("group fan-out bucket full; dropping push: topic=%s bucket=%d users=%d", msg.Topic, i, len(ids))
-		}
-	}
 }
 
 // pushRecipients delivers one message to a subset of recipients.

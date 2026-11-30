@@ -814,15 +814,28 @@ func (c *client) handlePacket(data []byte, totalAcked, totalPushed, totalReceipt
 				atomic.AddInt64(totalAcked, 1)
 			}
 		}
-	case v1.Command_CMD_NOTIFY:
-		if push := pkt.GetNotify(); push != nil {
+	case v1.Command_CMD_NOTIFY_BATCH:
+		batch := pkt.GetNotifyBatch()
+		if batch == nil {
+			return
+		}
+		acks := make([]*v1.AckRequest, 0, len(batch.GetMessages()))
+		for _, push := range batch.GetMessages() {
+			if push == nil {
+				continue
+			}
 			if start, ok := loadStarts.Load(push.GetClientMsgId()); ok {
 				c.recordPush(time.Since(start.(time.Time)).Seconds())
 				atomic.AddInt64(totalPushed, 1)
 			}
 			if *autoAck {
-				c.sendAck(push)
+				acks = append(acks, &v1.AckRequest{
+					MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
+				})
 			}
+		}
+		if len(acks) > 0 {
+			c.sendAckBatch(acks)
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := pkt.GetSendReceipt()
@@ -861,6 +874,22 @@ func (c *client) sendAck(push *v1.MessagePush) {
 		Seq: c.nextSeq(),
 		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
 			MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
+		}},
+	}
+	if err := c.writePacket(pkt); err != nil {
+		return
+	}
+}
+
+func (c *client) sendAckBatch(acks []*v1.AckRequest) {
+	if len(acks) == 0 {
+		return
+	}
+	pkt := &v1.Packet{
+		Cmd: v1.Command_CMD_ACK_BATCH,
+		Seq: c.nextSeq(),
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{
+			Acks: acks,
 		}},
 	}
 	if err := c.writePacket(pkt); err != nil {

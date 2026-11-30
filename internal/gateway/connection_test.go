@@ -134,7 +134,7 @@ func TestSendRoutesCommandsByLane(t *testing.T) {
 	}
 
 	for _, cmd := range []v1.Command{
-		v1.Command_CMD_NOTIFY,
+		v1.Command_CMD_NOTIFY_BATCH,
 		v1.Command_CMD_AGENT_RUN_EVENT,
 		v1.Command_CMD_BOT_STREAM_EVENT,
 		v1.Command_CMD_PULL,
@@ -148,6 +148,26 @@ func TestSendRoutesCommandsByLane(t *testing.T) {
 	}
 	if got := len(c.controlCh); got != 2 {
 		t.Fatalf("notification commands leaked into control lane: %d frames", got)
+	}
+}
+
+func TestDataLaneByteLimit(t *testing.T) {
+	c := newControlTestConnection("bytes")
+	defer c.Close()
+
+	frame := make([]byte, maxQueuedDataBytes/4)
+	for i := 0; i < 4; i++ {
+		if err := c.SendRawBytesUnsafe(frame); err != nil {
+			t.Fatalf("enqueue frame %d: %v", i, err)
+		}
+	}
+	if err := c.SendRawBytesUnsafe(frame); err != ErrSendChannelFull {
+		t.Fatalf("oversized queue error = %v, want ErrSendChannelFull", err)
+	}
+	drained := <-c.sendCh
+	c.queuedDataBytes.Add(-int64(len(drained)))
+	if err := c.SendRawBytesUnsafe(frame); err != nil {
+		t.Fatalf("enqueue after drain: %v", err)
 	}
 }
 
@@ -171,7 +191,7 @@ func TestIsControlCommand(t *testing.T) {
 		v1.Command_CMD_UNKNOWN,
 		v1.Command_CMD_ACK,
 		v1.Command_CMD_PULL,
-		v1.Command_CMD_NOTIFY,
+		v1.Command_CMD_NOTIFY_BATCH,
 		v1.Command_CMD_AGENT_RUN_EVENT,
 		v1.Command_CMD_BOT_STREAM_EVENT,
 	}
