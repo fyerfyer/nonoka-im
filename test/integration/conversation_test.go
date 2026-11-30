@@ -245,6 +245,25 @@ func TestMarkConversationReadBeforeCoalescerInsert(t *testing.T) {
 		t.Fatalf("summary=%+v want last_read_seq=5 unread=0", rows)
 	}
 
+	// The placeholder must not pretend the topic already has a message: a
+	// delayed coalescer flush still needs to install the preview and last_seq.
+	unreadRepo, ok := repo.(interface {
+		UpsertConversationsWithUnread(context.Context, []int64, *domain.Message, uint64, map[int64]int32) error
+	})
+	if !ok {
+		t.Fatal("conversation repo does not expose the unread-delta path")
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8401, 8402}, first, 5, map[int64]int32{8402: 1}); err != nil {
+		t.Fatalf("delayed coalescer flush: %v", err)
+	}
+	rows, err = repo.ListConversations(ctx, 8402, 10, 0)
+	if err != nil {
+		t.Fatalf("list after delayed flush: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastSeq != 5 || rows[0].LastReadSeq != 5 || rows[0].UnreadCount != 0 || rows[0].LastMsgPreview != "first" {
+		t.Fatalf("summary after delayed flush=%+v want seq=5 read=5 unread=0 preview=first", rows)
+	}
+
 	// A subsequent system read has no conversation summary and must not create
 	// a bogus row.
 	if err := query.MarkRead(ctx, 8402, "sys_8402", 1); err != nil {

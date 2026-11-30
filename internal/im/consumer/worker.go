@@ -49,6 +49,12 @@ type Worker struct {
 	inflight     sync.WaitGroup
 	started      atomic.Bool
 	stopping     atomic.Bool
+
+	// runCancel stops background loops (outbox relay, retry queue, search
+	// relay) that are not owned by the Kafka consumer. bgWG lets Stop wait for
+	// them instead of relying on process exit.
+	runCancel context.CancelFunc
+	bgWG      sync.WaitGroup
 }
 
 type deliveryTask struct {
@@ -112,9 +118,14 @@ func NewWorker(consumer *kafka.Consumer, messages *app.MessageService, push *app
 // Start implements transport.Server. It starts background loops and blocks on
 // the Kafka consumer until the context is canceled.
 func (w *Worker) Start(ctx context.Context) error {
+	w.handlerMu.Lock()
 	if w.stopping.Load() {
+		w.handlerMu.Unlock()
 		return nil
 	}
+	runCtx, cancel := context.WithCancel(ctx)
+	w.runCancel = cancel
+	w.handlerMu.Unlock()
 	w.started.Store(true)
 	w.Log.Info("msgworker started")
 
@@ -122,22 +133,34 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.resetPushShards()
 	}
 	if w.Push != nil {
-		w.Push.Start(ctx)
+		w.Push.Start(runCtx)
 	}
 	if w.Outbox != nil {
-		go w.Outbox.Run(ctx, 250*time.Millisecond)
+		w.bgWG.Add(1)
+		go func() {
+			defer w.bgWG.Done()
+			w.Outbox.Run(runCtx, 250*time.Millisecond)
+		}()
 	}
 	for _, run := range w.Background {
-		go run(ctx)
+		w.bgWG.Add(1)
+		go func(fn func(context.Context)) {
+			defer w.bgWG.Done()
+			fn(runCtx)
+		}(run)
 	}
 	for i := range w.pushShards {
 		w.pushWg.Add(1)
-		go w.pushLoop(ctx, w.pushShards[i])
+		go w.pushLoop(runCtx, w.pushShards[i])
 	}
 	if w.Consumer == nil {
+		// Tests and embedders may drive the push pipeline directly. Start must
+		// return so they can continue; Stop cancels the background loops.
 		return nil
 	}
-	return w.Consumer.Start(ctx)
+	err := w.Consumer.Start(runCtx)
+	cancel()
+	return err
 }
 
 // Stop implements transport.Server. It drains in-flight work.
@@ -167,13 +190,33 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
-		w.Log.Warn("msgworker stop grace elapsed while handlers are still running")
+	case <-time.After(10 * time.Second):
+		w.Log.Warn("msgworker stop grace elapsed while handlers are still running; uncommitted messages will be redelivered")
 	}
 	w.pushStopOnce.Do(func() { close(w.pushStopCh) })
 	w.pushWg.Wait()
 	if w.Push != nil {
 		w.Push.Stop()
+	}
+	// The outbox relay, retry queue and search relay use the worker context,
+	// not the Kafka consumer's. Cancel and wait for them before returning.
+	w.handlerMu.Lock()
+	cancel := w.runCancel
+	w.handlerMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	bgDone := make(chan struct{})
+	go func() {
+		w.bgWG.Wait()
+		close(bgDone)
+	}()
+	select {
+	case <-bgDone:
+	case <-ctx.Done():
+		w.Log.Warn("msgworker background loops did not stop before the shutdown deadline")
+	case <-time.After(5 * time.Second):
+		w.Log.Warn("msgworker background loops did not stop within the grace period")
 	}
 	return nil
 }

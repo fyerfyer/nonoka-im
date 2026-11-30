@@ -7,7 +7,6 @@ import (
 	"time"
 
 	v1 "nonoka-im/api/im/v1"
-	mongostore "nonoka-im/internal/im/storage/mongo"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"
@@ -91,7 +90,9 @@ func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
 		t.Fatalf("sender received %d delivery receipts, want 1", receipts+1)
 	}
 
-	count, err := ts.mongoDB.Collection(mongostore.CollectionDeliveryStatus).CountDocuments(context.Background(), bson.M{"topic": topic})
+	// The collection is no longer written by any path. Count by literal name so
+	// the test also proves no legacy constant/code path remains.
+	count, err := ts.mongoDB.Collection("delivery_status").CountDocuments(context.Background(), bson.M{"topic": topic})
 	if err != nil {
 		t.Fatalf("count delivery_status: %v", err)
 	}

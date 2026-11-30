@@ -135,14 +135,6 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create mention_inbox dedup index: %w", err)
 	}
 
-	// Index for delivery_status: user_id + topic + topic_seq (for fast ACK lookups)
-	if err := s.createIndex(ctx, CollectionDeliveryStatus, "delivery_status_unique", mongo.IndexModel{
-		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "topic", Value: 1}, {Key: "topic_seq", Value: 1}},
-		Options: options.Index().SetUnique(true),
-	}); err != nil {
-		return fmt.Errorf("create delivery_status index: %w", err)
-	}
-
 	if err := s.createIndex(ctx, CollectionAgentOutbox, "agent_outbox_event_unique", mongo.IndexModel{
 		Keys:    bson.D{{Key: "event_id", Value: 1}},
 		Options: options.Index().SetUnique(true),

@@ -111,6 +111,12 @@ func (c *ConversationClient) MarkRead(ctx context.Context) error {
 	return c.api.MarkRead(ctx, c.Topic)
 }
 
+// MarkReadUpTo advances the server read cursor through upToSeq. Use it when
+// the app knows the highest message it actually displayed.
+func (c *ConversationClient) MarkReadUpTo(ctx context.Context, upToSeq uint64) error {
+	return c.api.MarkReadUpTo(ctx, c.Topic, upToSeq)
+}
+
 // Get returns the lightweight client for a topic.
 func (r *ConversationsResource) Get(topic string) *ConversationClient {
 	r.mu.Lock()

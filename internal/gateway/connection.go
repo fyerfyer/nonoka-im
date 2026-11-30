@@ -17,10 +17,11 @@ const (
 	// returns ErrSendChannelFull and durable messages remain pullable.
 	defaultSendBufferSize = 1024
 	// defaultControlBufferSize bounds the low-latency lane used by ACKs,
-	// auth/heartbeat replies and receipts. It is intentionally much smaller
-	// than the notification lane: control frames are small and rare, and a
-	// full control lane means the writer is stalled on the socket.
-	defaultControlBufferSize = 64
+	// auth/heartbeat replies and receipts. It is smaller than the notification
+	// lane, but must absorb a client burst of rapid publishes while the client
+	// is still writing (and therefore not reading ACKs). With 64 slots a
+	// 100-message burst intermittently dropped ACKs.
+	defaultControlBufferSize = 256
 	// maxWebSocketFrameBytes caps a single inbound frame before protobuf
 	// parsing. Application content is limited to 64 KiB, so 1 MiB leaves room
 	// for envelopes without allowing a memory DoS.

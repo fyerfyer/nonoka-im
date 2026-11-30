@@ -25,7 +25,6 @@ const (
 	CollectionInboxes        = "inboxes"             // user inboxes (write扩散 for P2P)
 	CollectionTopicSeqs      = "topic_seqs"          // topic max seq backup
 	CollectionMentionInboxes = "mention_inboxes"     // group @mention inbox (for large groups)
-	CollectionDeliveryStatus = "delivery_status"     // message delivery tracking per user
 	CollectionAgentOutbox    = "agent_event_outbox"  // transactional Agent trigger events
 	CollectionSearchOutbox   = "search_index_outbox" // durable Meilisearch index tasks
 	// CollectionAgentOutboxTopics stores one head/tail pointer per outbox
@@ -116,16 +115,6 @@ type mentionMessageRow struct {
 	Read        bool      `bson:"read"`
 	DeliveredAt time.Time `bson:"delivered_at,omitempty"`
 	CreatedAt   time.Time `bson:"created_at"`
-}
-
-// deliveryStatusRow tracks whether a message has been delivered to a specific user.
-// Used for both write扩散 and read扩散 messages.
-type deliveryStatusRow struct {
-	UserID      int64     `bson:"user_id"`
-	MsgID       int64     `bson:"msg_id"`
-	Topic       string    `bson:"topic"`
-	TopicSeq    uint64    `bson:"topic_seq"`
-	DeliveredAt time.Time `bson:"delivered_at"`
 }
 
 // outboxRow is written in the same MongoDB transaction as the IM
