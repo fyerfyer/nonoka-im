@@ -230,6 +230,60 @@ func (x *SendMessageReply) GetTopicSeq() uint64 {
 	return 0
 }
 
+// GetMessageByClientIDRequest is scoped to one topic and the caller's own
+// idempotency key. Group messages are only resolvable by their sender.
+type GetMessageByClientIDRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	ClientMsgId   string                 `protobuf:"bytes,2,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMessageByClientIDRequest) Reset() {
+	*x = GetMessageByClientIDRequest{}
+	mi := &file_im_v1_message_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMessageByClientIDRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMessageByClientIDRequest) ProtoMessage() {}
+
+func (x *GetMessageByClientIDRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_message_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMessageByClientIDRequest.ProtoReflect.Descriptor instead.
+func (*GetMessageByClientIDRequest) Descriptor() ([]byte, []int) {
+	return file_im_v1_message_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetMessageByClientIDRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *GetMessageByClientIDRequest) GetClientMsgId() string {
+	if x != nil {
+		return x.ClientMsgId
+	}
+	return ""
+}
+
 // Push
 type MessagePush struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -249,7 +303,7 @@ type MessagePush struct {
 
 func (x *MessagePush) Reset() {
 	*x = MessagePush{}
-	mi := &file_im_v1_message_proto_msgTypes[2]
+	mi := &file_im_v1_message_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -261,7 +315,7 @@ func (x *MessagePush) String() string {
 func (*MessagePush) ProtoMessage() {}
 
 func (x *MessagePush) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[2]
+	mi := &file_im_v1_message_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -274,7 +328,7 @@ func (x *MessagePush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessagePush.ProtoReflect.Descriptor instead.
 func (*MessagePush) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{2}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *MessagePush) GetMsgId() int64 {
@@ -364,7 +418,7 @@ type UpstreamMessage struct {
 
 func (x *UpstreamMessage) Reset() {
 	*x = UpstreamMessage{}
-	mi := &file_im_v1_message_proto_msgTypes[3]
+	mi := &file_im_v1_message_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -376,7 +430,7 @@ func (x *UpstreamMessage) String() string {
 func (*UpstreamMessage) ProtoMessage() {}
 
 func (x *UpstreamMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[3]
+	mi := &file_im_v1_message_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -389,7 +443,7 @@ func (x *UpstreamMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpstreamMessage.ProtoReflect.Descriptor instead.
 func (*UpstreamMessage) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{3}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *UpstreamMessage) GetSenderId() int64 {
@@ -462,7 +516,7 @@ type PullRequest struct {
 
 func (x *PullRequest) Reset() {
 	*x = PullRequest{}
-	mi := &file_im_v1_message_proto_msgTypes[4]
+	mi := &file_im_v1_message_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +528,7 @@ func (x *PullRequest) String() string {
 func (*PullRequest) ProtoMessage() {}
 
 func (x *PullRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[4]
+	mi := &file_im_v1_message_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +541,7 @@ func (x *PullRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullRequest.ProtoReflect.Descriptor instead.
 func (*PullRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{4}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PullRequest) GetTopic() string {
@@ -536,7 +590,7 @@ type SearchMessagesRequest struct {
 
 func (x *SearchMessagesRequest) Reset() {
 	*x = SearchMessagesRequest{}
-	mi := &file_im_v1_message_proto_msgTypes[5]
+	mi := &file_im_v1_message_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -548,7 +602,7 @@ func (x *SearchMessagesRequest) String() string {
 func (*SearchMessagesRequest) ProtoMessage() {}
 
 func (x *SearchMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[5]
+	mi := &file_im_v1_message_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -561,7 +615,7 @@ func (x *SearchMessagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMessagesRequest.ProtoReflect.Descriptor instead.
 func (*SearchMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{5}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SearchMessagesRequest) GetTopic() string {
@@ -637,7 +691,7 @@ type SearchMessage struct {
 
 func (x *SearchMessage) Reset() {
 	*x = SearchMessage{}
-	mi := &file_im_v1_message_proto_msgTypes[6]
+	mi := &file_im_v1_message_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -649,7 +703,7 @@ func (x *SearchMessage) String() string {
 func (*SearchMessage) ProtoMessage() {}
 
 func (x *SearchMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[6]
+	mi := &file_im_v1_message_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -662,7 +716,7 @@ func (x *SearchMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMessage.ProtoReflect.Descriptor instead.
 func (*SearchMessage) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{6}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SearchMessage) GetMsgId() int64 {
@@ -731,7 +785,7 @@ type SearchMessagesReply struct {
 
 func (x *SearchMessagesReply) Reset() {
 	*x = SearchMessagesReply{}
-	mi := &file_im_v1_message_proto_msgTypes[7]
+	mi := &file_im_v1_message_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -743,7 +797,7 @@ func (x *SearchMessagesReply) String() string {
 func (*SearchMessagesReply) ProtoMessage() {}
 
 func (x *SearchMessagesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[7]
+	mi := &file_im_v1_message_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -756,7 +810,7 @@ func (x *SearchMessagesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMessagesReply.ProtoReflect.Descriptor instead.
 func (*SearchMessagesReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{7}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SearchMessagesReply) GetMessages() []*SearchMessage {
@@ -791,7 +845,7 @@ type PullMessage struct {
 
 func (x *PullMessage) Reset() {
 	*x = PullMessage{}
-	mi := &file_im_v1_message_proto_msgTypes[8]
+	mi := &file_im_v1_message_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -803,7 +857,7 @@ func (x *PullMessage) String() string {
 func (*PullMessage) ProtoMessage() {}
 
 func (x *PullMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[8]
+	mi := &file_im_v1_message_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -816,7 +870,7 @@ func (x *PullMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullMessage.ProtoReflect.Descriptor instead.
 func (*PullMessage) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{8}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PullMessage) GetMsgId() int64 {
@@ -896,7 +950,7 @@ type PullReply struct {
 
 func (x *PullReply) Reset() {
 	*x = PullReply{}
-	mi := &file_im_v1_message_proto_msgTypes[9]
+	mi := &file_im_v1_message_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -908,7 +962,7 @@ func (x *PullReply) String() string {
 func (*PullReply) ProtoMessage() {}
 
 func (x *PullReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_message_proto_msgTypes[9]
+	mi := &file_im_v1_message_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -921,7 +975,7 @@ func (x *PullReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullReply.ProtoReflect.Descriptor instead.
 func (*PullReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_message_proto_rawDescGZIP(), []int{9}
+	return file_im_v1_message_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PullReply) GetMessages() []*PullMessage {
@@ -960,7 +1014,10 @@ const file_im_v1_message_proto_rawDesc = "" +
 	"\rclient_msg_id\x18\x01 \x01(\tR\vclientMsgId\x12\x15\n" +
 	"\x06msg_id\x18\x02 \x01(\x03R\x05msgId\x12\x1c\n" +
 	"\ttimestamp\x18\x03 \x01(\x03R\ttimestamp\x12\x1b\n" +
-	"\ttopic_seq\x18\x04 \x01(\x04R\btopicSeq\"\xb5\x02\n" +
+	"\ttopic_seq\x18\x04 \x01(\x04R\btopicSeq\"W\n" +
+	"\x1bGetMessageByClientIDRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\"\n" +
+	"\rclient_msg_id\x18\x02 \x01(\tR\vclientMsgId\"\xb5\x02\n" +
 	"\vMessagePush\x12\x15\n" +
 	"\x06msg_id\x18\x01 \x01(\x03R\x05msgId\x12\x14\n" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\x12\x1b\n" +
@@ -1027,10 +1084,11 @@ const file_im_v1_message_proto_rawDesc = "" +
 	"\x0eMSG_TYPE_IMAGE\x10\x02\x12\x11\n" +
 	"\rMSG_TYPE_FILE\x10\x03\x12\x12\n" +
 	"\x0eMSG_TYPE_VOICE\x10\x04\x12\x17\n" +
-	"\x13MSG_TYPE_AGENT_CARD\x10\x052\xc0\x02\n" +
+	"\x13MSG_TYPE_AGENT_CARD\x10\x052\xbf\x03\n" +
 	"\x0eMessageService\x12f\n" +
 	"\vSendMessage\x12\x1d.api.im.v1.SendMessageRequest\x1a\x1b.api.im.v1.SendMessageReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/message/send\x12V\n" +
-	"\fPullMessages\x12\x16.api.im.v1.PullRequest\x1a\x14.api.im.v1.PullReply\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/message/pull\x12n\n" +
+	"\fPullMessages\x12\x16.api.im.v1.PullRequest\x1a\x14.api.im.v1.PullReply\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/message/pull\x12}\n" +
+	"\x14GetMessageByClientID\x12&.api.im.v1.GetMessageByClientIDRequest\x1a\x1b.api.im.v1.SendMessageReply\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/message/by-client-id\x12n\n" +
 	"\x0eSearchMessages\x12 .api.im.v1.SearchMessagesRequest\x1a\x1e.api.im.v1.SearchMessagesReply\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/message/searchB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
@@ -1046,32 +1104,35 @@ func file_im_v1_message_proto_rawDescGZIP() []byte {
 }
 
 var file_im_v1_message_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_im_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_im_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_im_v1_message_proto_goTypes = []any{
-	(MsgType)(0),                  // 0: api.im.v1.MsgType
-	(*SendMessageRequest)(nil),    // 1: api.im.v1.SendMessageRequest
-	(*SendMessageReply)(nil),      // 2: api.im.v1.SendMessageReply
-	(*MessagePush)(nil),           // 3: api.im.v1.MessagePush
-	(*UpstreamMessage)(nil),       // 4: api.im.v1.UpstreamMessage
-	(*PullRequest)(nil),           // 5: api.im.v1.PullRequest
-	(*SearchMessagesRequest)(nil), // 6: api.im.v1.SearchMessagesRequest
-	(*SearchMessage)(nil),         // 7: api.im.v1.SearchMessage
-	(*SearchMessagesReply)(nil),   // 8: api.im.v1.SearchMessagesReply
-	(*PullMessage)(nil),           // 9: api.im.v1.PullMessage
-	(*PullReply)(nil),             // 10: api.im.v1.PullReply
+	(MsgType)(0),                        // 0: api.im.v1.MsgType
+	(*SendMessageRequest)(nil),          // 1: api.im.v1.SendMessageRequest
+	(*SendMessageReply)(nil),            // 2: api.im.v1.SendMessageReply
+	(*GetMessageByClientIDRequest)(nil), // 3: api.im.v1.GetMessageByClientIDRequest
+	(*MessagePush)(nil),                 // 4: api.im.v1.MessagePush
+	(*UpstreamMessage)(nil),             // 5: api.im.v1.UpstreamMessage
+	(*PullRequest)(nil),                 // 6: api.im.v1.PullRequest
+	(*SearchMessagesRequest)(nil),       // 7: api.im.v1.SearchMessagesRequest
+	(*SearchMessage)(nil),               // 8: api.im.v1.SearchMessage
+	(*SearchMessagesReply)(nil),         // 9: api.im.v1.SearchMessagesReply
+	(*PullMessage)(nil),                 // 10: api.im.v1.PullMessage
+	(*PullReply)(nil),                   // 11: api.im.v1.PullReply
 }
 var file_im_v1_message_proto_depIdxs = []int32{
 	0,  // 0: api.im.v1.SendMessageRequest.msg_type:type_name -> api.im.v1.MsgType
-	7,  // 1: api.im.v1.SearchMessagesReply.messages:type_name -> api.im.v1.SearchMessage
-	9,  // 2: api.im.v1.PullReply.messages:type_name -> api.im.v1.PullMessage
+	8,  // 1: api.im.v1.SearchMessagesReply.messages:type_name -> api.im.v1.SearchMessage
+	10, // 2: api.im.v1.PullReply.messages:type_name -> api.im.v1.PullMessage
 	1,  // 3: api.im.v1.MessageService.SendMessage:input_type -> api.im.v1.SendMessageRequest
-	5,  // 4: api.im.v1.MessageService.PullMessages:input_type -> api.im.v1.PullRequest
-	6,  // 5: api.im.v1.MessageService.SearchMessages:input_type -> api.im.v1.SearchMessagesRequest
-	2,  // 6: api.im.v1.MessageService.SendMessage:output_type -> api.im.v1.SendMessageReply
-	10, // 7: api.im.v1.MessageService.PullMessages:output_type -> api.im.v1.PullReply
-	8,  // 8: api.im.v1.MessageService.SearchMessages:output_type -> api.im.v1.SearchMessagesReply
-	6,  // [6:9] is the sub-list for method output_type
-	3,  // [3:6] is the sub-list for method input_type
+	6,  // 4: api.im.v1.MessageService.PullMessages:input_type -> api.im.v1.PullRequest
+	3,  // 5: api.im.v1.MessageService.GetMessageByClientID:input_type -> api.im.v1.GetMessageByClientIDRequest
+	7,  // 6: api.im.v1.MessageService.SearchMessages:input_type -> api.im.v1.SearchMessagesRequest
+	2,  // 7: api.im.v1.MessageService.SendMessage:output_type -> api.im.v1.SendMessageReply
+	11, // 8: api.im.v1.MessageService.PullMessages:output_type -> api.im.v1.PullReply
+	2,  // 9: api.im.v1.MessageService.GetMessageByClientID:output_type -> api.im.v1.SendMessageReply
+	9,  // 10: api.im.v1.MessageService.SearchMessages:output_type -> api.im.v1.SearchMessagesReply
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
 	3,  // [3:3] is the sub-list for extension extendee
 	0,  // [0:3] is the sub-list for field type_name
@@ -1088,7 +1149,7 @@ func file_im_v1_message_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_v1_message_proto_rawDesc), len(file_im_v1_message_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

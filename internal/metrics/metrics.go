@@ -22,17 +22,20 @@ type Metrics struct {
 	PublishLatency    prometheus.Histogram
 
 	// Gateway push metrics.
-	MessagesPushed        prometheus.Counter
-	PushLatency           prometheus.Histogram
-	GatewayPushDropped    prometheus.Counter
-	GatewayControlDropped prometheus.Counter
-	GatewayReceiptDropped prometheus.Counter
+	MessagesPushed         prometheus.Counter
+	PushLatency            prometheus.Histogram
+	GatewayPushDropped     prometheus.Counter
+	GatewayControlDropped  prometheus.Counter
+	GatewayReceiptDropped  prometheus.Counter
+	GatewayShutdownTimeout prometheus.Counter
 
 	// MsgWorker consumption metrics.
-	MessagesConsumed  prometheus.Counter
-	MessagesProcessed prometheus.Counter
-	MessagesDuplicate prometheus.Counter
-	ProcessingLatency prometheus.Histogram
+	MessagesConsumed       prometheus.Counter
+	MessagesProcessed      prometheus.Counter
+	MessagesDuplicate      prometheus.Counter
+	DuplicateReceiptRepair prometheus.Counter
+	IdempotencyConflict    prometheus.Counter
+	ProcessingLatency      prometheus.Histogram
 
 	// MsgWorker MongoDB metrics.
 	MongoOpsTotal *prometheus.CounterVec
@@ -49,6 +52,10 @@ type Metrics struct {
 
 	// Kafka lag and conversation coalescing.
 	KafkaLag             prometheus.Gauge
+	KafkaTransientRetry  prometheus.Counter
+	KafkaDLQTotal        *prometheus.CounterVec
+	KafkaDLQReplays      prometheus.Counter
+	KafkaDLQParked       prometheus.Counter
 	ConversationPending  prometheus.Gauge
 	ConversationDropped  prometheus.Counter
 	ConversationFlushed  prometheus.Counter
@@ -60,6 +67,7 @@ type Metrics struct {
 	AgentOutboxOldestAge     prometheus.Gauge
 	AgentOutboxPublishFailed prometheus.Counter
 	AgentOutboxDuplicate     prometheus.Counter
+	AgentOutboxClaimLatency  prometheus.Histogram
 
 	// Optional Meilisearch index outbox metrics.
 	SearchIndexPending   prometheus.Gauge
@@ -133,6 +141,12 @@ func NewMetrics() *Metrics {
 			Name:      "receipt_dropped_total",
 			Help:      "Inbound ACK/read-receipt tasks dropped because the receipt worker pool was full.",
 		}),
+		GatewayShutdownTimeout: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "shutdown_timeout_total",
+			Help:      "WebSocket drain grace periods that expired before every handler exited.",
+		}),
 		MessagesConsumed: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
 			Subsystem: "msgworker",
@@ -150,6 +164,18 @@ func NewMetrics() *Metrics {
 			Subsystem: "msgworker",
 			Name:      "messages_duplicate_total",
 			Help:      "Total number of duplicate messages ignored.",
+		}),
+		DuplicateReceiptRepair: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "duplicate_receipt_repair_total",
+			Help:      "Canonical send receipts re-emitted for duplicate client message IDs.",
+		}),
+		IdempotencyConflict: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "idempotency_conflict_total",
+			Help:      "Client message IDs reused with a different payload.",
 		}),
 		ProcessingLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "nonoka",
@@ -193,6 +219,30 @@ func NewMetrics() *Metrics {
 			Subsystem: "msgworker",
 			Name:      "kafka_lag",
 			Help:      "Current Kafka consumer lag estimate.",
+		}),
+		KafkaTransientRetry: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_transient_retry_total",
+			Help:      "Handler retries caused by transient dependency errors.",
+		}),
+		KafkaDLQTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_dlq_total",
+			Help:      "Messages moved to a dead-letter topic by failure class.",
+		}, []string{"class"}),
+		KafkaDLQReplays: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_dlq_replay_total",
+			Help:      "DLQ messages republished to their source topic.",
+		}),
+		KafkaDLQParked: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_dlq_parked_total",
+			Help:      "DLQ messages parked after exceeding the replay limit.",
 		}),
 		ConversationPending: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "nonoka",
@@ -265,6 +315,10 @@ func NewMetrics() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "duplicate_events_total",
 			Help: "Agent trigger events rejected as duplicates by event_id.",
 		}),
+		AgentOutboxClaimLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "claim_latency_seconds",
+			Help: "Time spent claiming one due agent outbox row.", Buckets: prometheus.ExponentialBuckets(0.0001, 2, 14),
+		}),
 		SearchIndexPending: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "nonoka", Subsystem: "search_index", Name: "pending",
 			Help: "Search index tasks waiting to be applied.",
@@ -297,9 +351,12 @@ func NewMetrics() *Metrics {
 		m.GatewayPushDropped,
 		m.GatewayControlDropped,
 		m.GatewayReceiptDropped,
+		m.GatewayShutdownTimeout,
 		m.MessagesConsumed,
 		m.MessagesProcessed,
 		m.MessagesDuplicate,
+		m.DuplicateReceiptRepair,
+		m.IdempotencyConflict,
 		m.ProcessingLatency,
 		m.MongoOpsTotal,
 		m.PushAttemptsTotal,
@@ -311,6 +368,10 @@ func NewMetrics() *Metrics {
 		m.PushBatchSize,
 		m.PushBatchFallbacks,
 		m.KafkaLag,
+		m.KafkaTransientRetry,
+		m.KafkaDLQTotal,
+		m.KafkaDLQReplays,
+		m.KafkaDLQParked,
 		m.ConversationPending,
 		m.ConversationDropped,
 		m.ConversationFlushed,
@@ -320,6 +381,7 @@ func NewMetrics() *Metrics {
 		m.AgentOutboxOldestAge,
 		m.AgentOutboxPublishFailed,
 		m.AgentOutboxDuplicate,
+		m.AgentOutboxClaimLatency,
 		m.SearchIndexPending,
 		m.SearchIndexFailed,
 		m.SearchIndexOldestAge,
@@ -588,5 +650,62 @@ func (m *Metrics) IncSearchIndexApplyFailure() {
 func (m *Metrics) IncAgentOutboxDuplicate() {
 	if m != nil {
 		m.AgentOutboxDuplicate.Inc()
+	}
+}
+
+// ObserveAgentOutboxClaim records one outbox claim latency.
+func (m *Metrics) ObserveAgentOutboxClaim(seconds float64) {
+	if m != nil && m.AgentOutboxClaimLatency != nil {
+		m.AgentOutboxClaimLatency.Observe(seconds)
+	}
+}
+
+// IncKafkaTransientRetry counts a handler retry caused by a dependency outage.
+func (m *Metrics) IncKafkaTransientRetry() {
+	if m != nil && m.KafkaTransientRetry != nil {
+		m.KafkaTransientRetry.Inc()
+	}
+}
+
+// IncKafkaDLQ counts a message moved to the DLQ by failure class.
+func (m *Metrics) IncKafkaDLQ(class string) {
+	if m != nil && m.KafkaDLQTotal != nil {
+		m.KafkaDLQTotal.WithLabelValues(class).Inc()
+	}
+}
+
+// IncKafkaDLQReplay counts one DLQ message republished.
+func (m *Metrics) IncKafkaDLQReplay() {
+	if m != nil && m.KafkaDLQReplays != nil {
+		m.KafkaDLQReplays.Inc()
+	}
+}
+
+// IncKafkaDLQParked counts one DLQ message parked after max replays.
+func (m *Metrics) IncKafkaDLQParked() {
+	if m != nil && m.KafkaDLQParked != nil {
+		m.KafkaDLQParked.Inc()
+	}
+}
+
+// IncDuplicateReceiptRepair counts a canonical receipt re-emitted for a
+// duplicate client message ID.
+func (m *Metrics) IncDuplicateReceiptRepair() {
+	if m != nil && m.DuplicateReceiptRepair != nil {
+		m.DuplicateReceiptRepair.Inc()
+	}
+}
+
+// IncIdempotencyConflict counts a client message ID reused with different data.
+func (m *Metrics) IncIdempotencyConflict() {
+	if m != nil && m.IdempotencyConflict != nil {
+		m.IdempotencyConflict.Inc()
+	}
+}
+
+// IncGatewayShutdownTimeout counts a WebSocket drain that hit its deadline.
+func (m *Metrics) IncGatewayShutdownTimeout() {
+	if m != nil && m.GatewayShutdownTimeout != nil {
+		m.GatewayShutdownTimeout.Inc()
 	}
 }

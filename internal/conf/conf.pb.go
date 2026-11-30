@@ -1626,8 +1626,19 @@ type Data_Kafka struct {
 	CommitFlushInterval *durationpb.Duration `protobuf:"bytes,20,opt,name=commit_flush_interval,json=commitFlushInterval,proto3" json:"commit_flush_interval,omitempty"` // max interval between offset commits
 	Partitions          int32                `protobuf:"varint,21,opt,name=partitions,proto3" json:"partitions,omitempty"`                                               // expected topic partition count
 	DlqTopic            string               `protobuf:"bytes,22,opt,name=dlq_topic,json=dlqTopic,proto3" json:"dlq_topic,omitempty"`                                    // optional explicit dead-letter topic name
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Transient infrastructure failures (DB/broker timeouts) use their own
+	// retry budget. -1 means retry until the dependency recovers; 0 uses the
+	// secure default (also unlimited).
+	TransientMaxRetries int32                `protobuf:"varint,23,opt,name=transient_max_retries,json=transientMaxRetries,proto3" json:"transient_max_retries,omitempty"`
+	TransientBackoff    *durationpb.Duration `protobuf:"bytes,24,opt,name=transient_backoff,json=transientBackoff,proto3" json:"transient_backoff,omitempty"`
+	// Optional DLQ replayer. Only messages classified as transient are
+	// replayed automatically; poison messages stay in the DLQ.
+	DlqReplayEnabled  bool                 `protobuf:"varint,25,opt,name=dlq_replay_enabled,json=dlqReplayEnabled,proto3" json:"dlq_replay_enabled,omitempty"`
+	DlqReplayInterval *durationpb.Duration `protobuf:"bytes,26,opt,name=dlq_replay_interval,json=dlqReplayInterval,proto3" json:"dlq_replay_interval,omitempty"`
+	DlqMaxReplays     int32                `protobuf:"varint,27,opt,name=dlq_max_replays,json=dlqMaxReplays,proto3" json:"dlq_max_replays,omitempty"`
+	DlqParkTopic      string               `protobuf:"bytes,28,opt,name=dlq_park_topic,json=dlqParkTopic,proto3" json:"dlq_park_topic,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Data_Kafka) Reset() {
@@ -1814,6 +1825,48 @@ func (x *Data_Kafka) GetDlqTopic() string {
 	return ""
 }
 
+func (x *Data_Kafka) GetTransientMaxRetries() int32 {
+	if x != nil {
+		return x.TransientMaxRetries
+	}
+	return 0
+}
+
+func (x *Data_Kafka) GetTransientBackoff() *durationpb.Duration {
+	if x != nil {
+		return x.TransientBackoff
+	}
+	return nil
+}
+
+func (x *Data_Kafka) GetDlqReplayEnabled() bool {
+	if x != nil {
+		return x.DlqReplayEnabled
+	}
+	return false
+}
+
+func (x *Data_Kafka) GetDlqReplayInterval() *durationpb.Duration {
+	if x != nil {
+		return x.DlqReplayInterval
+	}
+	return nil
+}
+
+func (x *Data_Kafka) GetDlqMaxReplays() int32 {
+	if x != nil {
+		return x.DlqMaxReplays
+	}
+	return 0
+}
+
+func (x *Data_Kafka) GetDlqParkTopic() string {
+	if x != nil {
+		return x.DlqParkTopic
+	}
+	return ""
+}
+
 var File_conf_conf_proto protoreflect.FileDescriptor
 
 const file_conf_conf_proto_rawDesc = "" +
@@ -1840,7 +1893,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x04GRPC\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xd5\r\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x98\x10\n" +
 	"\x04Data\x125\n" +
 	"\bdatabase\x18\x01 \x01(\v2\x19.kratos.api.Data.DatabaseR\bdatabase\x12,\n" +
 	"\x05redis\x18\x02 \x01(\v2\x16.kratos.api.Data.RedisR\x05redis\x122\n" +
@@ -1868,7 +1921,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aMongoDB\x12\x10\n" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12\x1a\n" +
 	"\bdatabase\x18\x02 \x01(\tR\bdatabase\x12#\n" +
-	"\rwrite_concern\x18\x03 \x01(\tR\fwriteConcern\x1a\x8e\a\n" +
+	"\rwrite_concern\x18\x03 \x01(\tR\fwriteConcern\x1a\xd1\t\n" +
 	"\x05Kafka\x12\x18\n" +
 	"\abrokers\x18\x01 \x03(\tR\abrokers\x12\x14\n" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\x12%\n" +
@@ -1896,7 +1949,13 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\n" +
 	"partitions\x18\x15 \x01(\x05R\n" +
 	"partitions\x12\x1b\n" +
-	"\tdlq_topic\x18\x16 \x01(\tR\bdlqTopic\"\xff\x01\n" +
+	"\tdlq_topic\x18\x16 \x01(\tR\bdlqTopic\x122\n" +
+	"\x15transient_max_retries\x18\x17 \x01(\x05R\x13transientMaxRetries\x12F\n" +
+	"\x11transient_backoff\x18\x18 \x01(\v2\x19.google.protobuf.DurationR\x10transientBackoff\x12,\n" +
+	"\x12dlq_replay_enabled\x18\x19 \x01(\bR\x10dlqReplayEnabled\x12I\n" +
+	"\x13dlq_replay_interval\x18\x1a \x01(\v2\x19.google.protobuf.DurationR\x11dlqReplayInterval\x12&\n" +
+	"\x0fdlq_max_replays\x18\x1b \x01(\x05R\rdlqMaxReplays\x12$\n" +
+	"\x0edlq_park_topic\x18\x1c \x01(\tR\fdlqParkTopic\"\xff\x01\n" +
 	"\x04Auth\x12\x1d\n" +
 	"\n" +
 	"jwt_secret\x18\x01 \x01(\tR\tjwtSecret\x126\n" +
@@ -2072,11 +2131,13 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 47: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
 	20, // 48: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
 	20, // 49: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	20, // 50: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
+	20, // 51: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }

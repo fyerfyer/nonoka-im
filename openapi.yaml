@@ -1669,6 +1669,30 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/api.agent.v1.MCPToolsReply'
+    /v1/message/by-client-id:
+        get:
+            tags:
+                - MessageService
+            description: |-
+                GetMessageByClientID resolves the sender's idempotency key to the durable
+                 canonical message. It repairs a lost send receipt without scanning pages.
+            operationId: MessageService_GetMessageByClientID
+            parameters:
+                - name: topic
+                  in: query
+                  schema:
+                    type: string
+                - name: clientMsgId
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/api.im.v1.SendMessageReply'
     /v1/message/pull:
         get:
             tags:
@@ -3723,6 +3747,11 @@ components:
             properties:
                 topic:
                     type: string
+                upToSeq:
+                    type: string
+                    description: |-
+                        Mark read through this topic seq. 0 means "all durable messages at the
+                         time of the call", resolved server-side to the topic high-water mark.
         api.im.v1.PullMessage:
             type: object
             properties:
