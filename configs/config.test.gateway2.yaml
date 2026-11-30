@@ -41,6 +41,13 @@ data:
     max_wait: 0.05s
     commit_interval: 0s
     max_retries: 3
+    # Dependency outages retry until recovery; poison messages still go to
+    # the DLQ after max_retries. DLQ replay only handles transient failures.
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
     commit_batch_size: 20
     commit_flush_interval: 1s
 dispatch:
