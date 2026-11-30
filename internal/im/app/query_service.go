@@ -234,7 +234,11 @@ func (s *QueryService) AckDelivery(ctx context.Context, userID int64, topic stri
 	return s.Reader.UpdateDeliveryStatus(ctx, userID, normalized, topicSeq)
 }
 
-// MarkRead updates the per-topic read position.
+// MarkRead updates the per-topic read position. The conversation unread badge
+// is decremented by the number of messages actually covered by the new cursor,
+// not by the sequence delta: the allocator leaves gaps, so seq subtraction
+// would mark unrelated future messages as read. The cursor advance is a CAS
+// loop so a concurrently flushed message cannot be lost from the badge.
 func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error {
 	if userID <= 0 {
 		return ErrAuthRequired
@@ -243,17 +247,58 @@ func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string,
 	if err != nil {
 		return ErrInvalidTopic
 	}
-	if err := s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq); err != nil {
-		return err
+	if s.Reader == nil {
+		return errors.New("message reader unavailable")
 	}
-	// WS read receipts must converge the PostgreSQL conversation unread badge,
-	// not just the Mongo inbox read flags. HTTP mark-read already does this.
-	if s.Conversations != nil {
-		if err := s.Conversations.MarkRead(ctx, userID, normalized, upToSeq); err != nil {
-			return fmt.Errorf("update conversation read position: %w", err)
+	if upToSeq == 0 {
+		// An omitted cursor means "everything currently durable". Resolve it
+		// against the actual message rows, not the coarse backup watermark.
+		upToSeq, err = s.Reader.GetTopicMaxSeq(ctx, normalized)
+		if err != nil {
+			return fmt.Errorf("resolve topic max seq: %w", err)
+		}
+		if upToSeq == 0 {
+			return nil
 		}
 	}
-	return nil
+	if s.Conversations == nil {
+		return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+	}
+	switch domain.ParseTopicType(normalized) {
+	case domain.TopicTypeP2P, domain.TopicTypeGroup:
+	default:
+		// System topics do not have conversation summaries; only their inbox
+		// read flags need updating.
+		return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+	}
+
+	// Count unread before writing the Mongo read flags: the inbox counter
+	// treats read=true rows as already consumed, so reversing the order would
+	// always count zero for P2P/system.
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		lastRead, err := s.Conversations.ReadCursor(ctx, userID, normalized)
+		if err != nil {
+			return fmt.Errorf("read conversation cursor: %w", err)
+		}
+		if upToSeq <= lastRead {
+			// Duplicate/out-of-order receipt: the watermark must never move
+			// backwards, but the Mongo flags may still need repair.
+			return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+		}
+		marked, err := s.Reader.CountUnreadMessages(ctx, userID, normalized, lastRead, upToSeq)
+		if err != nil {
+			return fmt.Errorf("count unread messages: %w", err)
+		}
+		advanced, err := s.Conversations.AdvanceRead(ctx, userID, normalized, lastRead, upToSeq, marked)
+		if err != nil {
+			return fmt.Errorf("advance conversation read position: %w", err)
+		}
+		if advanced {
+			return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+		}
+	}
+	return fmt.Errorf("advance conversation read position: cursor changed after %d attempts", maxAttempts)
 }
 
 // MessageSender resolves the sender for a delivery/read receipt.

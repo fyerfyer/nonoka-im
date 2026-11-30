@@ -48,7 +48,7 @@ func (s *ConversationService) MarkConversationRead(ctx context.Context, req *pb.
 	if req.GetTopic() == "" {
 		return nil, errors.BadRequest("TOPIC_REQUIRED", "topic is required")
 	}
-	if err := s.uc.MarkRead(ctx, extractUserIDFromContext(ctx), req.GetTopic(), 0); err != nil {
+	if err := s.uc.MarkRead(ctx, extractUserIDFromContext(ctx), req.GetTopic(), req.GetUpToSeq()); err != nil {
 		switch {
 		case stderrors.Is(err, app.ErrAuthRequired):
 			return nil, errors.Unauthorized("AUTH_REQUIRED", "authentication required")

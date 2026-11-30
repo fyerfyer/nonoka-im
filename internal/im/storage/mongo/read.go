@@ -55,16 +55,17 @@ func (s *Store) getOfflineMessages(ctx context.Context, userID int64, topic stri
 			for _, gm := range groupMsgs {
 				if !existing[gm.TopicSeq] {
 					results = append(results, &inboxMessageRow{
-						UserID:      userID,
-						MsgID:       gm.MsgID,
-						Topic:       gm.Topic,
-						SenderID:    gm.SenderID,
-						MsgType:     gm.MsgType,
-						Content:     gm.Content,
-						Timestamp:   gm.Timestamp,
-						TopicSeq:    gm.TopicSeq,
-						ClientMsgID: gm.ClientMsgID,
-						CreatedAt:   gm.CreatedAt,
+						UserID:           userID,
+						MsgID:            gm.MsgID,
+						Topic:            gm.Topic,
+						SenderID:         gm.SenderID,
+						MsgType:          gm.MsgType,
+						Content:          gm.Content,
+						Timestamp:        gm.Timestamp,
+						TopicSeq:         gm.TopicSeq,
+						ClientMsgID:      gm.ClientMsgID,
+						MentionedUserIDs: gm.MentionedUserIDs,
+						CreatedAt:        gm.CreatedAt,
 					})
 					existing[gm.TopicSeq] = true
 				}
@@ -188,16 +189,17 @@ func (s *Store) getHistoryMessages(ctx context.Context, userID int64, topic stri
 		msgCursor.Close(ctx)
 		for _, gm := range stored {
 			merged[gm.TopicSeq] = &inboxMessageRow{
-				UserID:      userID,
-				MsgID:       gm.MsgID,
-				Topic:       gm.Topic,
-				SenderID:    gm.SenderID,
-				MsgType:     gm.MsgType,
-				Content:     gm.Content,
-				Timestamp:   gm.Timestamp,
-				TopicSeq:    gm.TopicSeq,
-				ClientMsgID: gm.ClientMsgID,
-				CreatedAt:   gm.CreatedAt,
+				UserID:           userID,
+				MsgID:            gm.MsgID,
+				Topic:            gm.Topic,
+				SenderID:         gm.SenderID,
+				MsgType:          gm.MsgType,
+				Content:          gm.Content,
+				Timestamp:        gm.Timestamp,
+				TopicSeq:         gm.TopicSeq,
+				ClientMsgID:      gm.ClientMsgID,
+				MentionedUserIDs: gm.MentionedUserIDs,
+				CreatedAt:        gm.CreatedAt,
 			}
 		}
 
@@ -325,6 +327,47 @@ func (s *Store) getMentionMessages(ctx context.Context, userID int64, topic stri
 		return nil, fmt.Errorf("decode mention messages: %w", err)
 	}
 	return results, nil
+}
+
+// CountUnreadMessages counts messages in (afterSeq, upToSeq] that are unread
+// for this user. P2P/system use the per-user inbox and honor its read flag;
+// groups use the read fan-out collection and exclude the user's own messages.
+func (s *Store) CountUnreadMessages(ctx context.Context, userID int64, topic string, afterSeq, upToSeq uint64) (int32, error) {
+	if upToSeq <= afterSeq {
+		return 0, nil
+	}
+	seqFilter := bson.M{"$gt": afterSeq, "$lte": upToSeq}
+	var collection string
+	var filter bson.M
+	switch domain.ParseTopicType(topic) {
+	case domain.TopicTypeP2P, domain.TopicTypeSystem:
+		collection = CollectionInboxes
+		filter = bson.M{
+			"user_id":   userID,
+			"topic":     topic,
+			"topic_seq": seqFilter,
+			"read":      bson.M{"$ne": true},
+			"sender_id": bson.M{"$ne": userID},
+		}
+	case domain.TopicTypeGroup:
+		collection = CollectionMessages
+		filter = bson.M{
+			"topic":     topic,
+			"topic_seq": seqFilter,
+			"sender_id": bson.M{"$ne": userID},
+		}
+	default:
+		return 0, fmt.Errorf("count unread messages: invalid topic %q", topic)
+	}
+	s.incMongoOp(collection, "count")
+	count, err := s.collection(collection).CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, fmt.Errorf("count unread messages: %w", err)
+	}
+	if count > int64(^uint32(0)>>1) {
+		return int32(^uint32(0) >> 1), nil
+	}
+	return int32(count), nil
 }
 
 // GetTopicMaxSeq returns the durable high-water mark for a topic. It reads the
@@ -488,7 +531,8 @@ func toDomainMessage(row *storedMessageRow) domain.Message {
 	return domain.Message{
 		ID: row.MsgID, Topic: row.Topic, SenderID: row.SenderID, Type: domain.MessageType(row.MsgType),
 		Content: row.Content, Timestamp: row.Timestamp, TopicSeq: row.TopicSeq,
-		ClientMsgID: row.ClientMsgID, Recalled: row.Recalled, CreatedAt: row.CreatedAt,
+		ClientMsgID: row.ClientMsgID, MentionedUserIDs: row.MentionedUserIDs,
+		Recalled: row.Recalled, CreatedAt: row.CreatedAt,
 	}
 }
 
@@ -497,7 +541,8 @@ func toDomainInbox(row *inboxMessageRow) domain.InboxMessage {
 		Message: domain.Message{
 			ID: row.MsgID, Topic: row.Topic, SenderID: row.SenderID, Type: domain.MessageType(row.MsgType),
 			Content: row.Content, Timestamp: row.Timestamp, TopicSeq: row.TopicSeq,
-			ClientMsgID: row.ClientMsgID, Recalled: row.Recalled, CreatedAt: row.CreatedAt,
+			ClientMsgID: row.ClientMsgID, MentionedUserIDs: row.MentionedUserIDs,
+			Recalled: row.Recalled, CreatedAt: row.CreatedAt,
 		},
 		UserID: row.UserID, Read: row.Read, DeliveredAt: row.DeliveredAt,
 	}

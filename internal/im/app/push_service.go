@@ -153,12 +153,24 @@ func (s *PushService) Deliver(ctx context.Context, result HandleResult) {
 			s.Metrics.ObserveGrpcPushLatency(time.Since(start).Seconds())
 		}
 	}()
+	if result.ReceiptOnly {
+		s.DeliverSendReceipt(ctx, result)
+		return
+	}
 	msg := result.Message
 	if result.IsGroup {
 		s.deliverGroupResult(ctx, result)
 	} else {
 		s.deliverP2POrSystem(ctx, &msg, result.RecipientIDs)
 	}
+}
+
+// DeliverSendReceipt sends only the sender's canonical persistence receipt.
+// It is used for duplicate repairs: the message was already fanned out once,
+// but the original send receipt may have been lost, so it must not be resent
+// to every recipient.
+func (s *PushService) DeliverSendReceipt(_ context.Context, result HandleResult) {
+	s.pushSendReceipt(&result.Message)
 }
 
 // DeliverBatch pushes a same-topic ordered batch. Consecutive group messages
@@ -179,6 +191,11 @@ func (s *PushService) DeliverBatch(ctx context.Context, results []HandleResult) 
 
 	for i := 0; i < len(results); {
 		result := results[i]
+		if result.ReceiptOnly {
+			s.DeliverSendReceipt(ctx, result)
+			i++
+			continue
+		}
 		if !result.IsGroup {
 			msg := result.Message
 			s.deliverP2POrSystem(ctx, &msg, result.RecipientIDs)

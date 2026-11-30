@@ -42,6 +42,10 @@ type HandleResult struct {
 	RecipientIDs []int64
 	IsGroup      bool
 	Duplicate    bool
+	// ReceiptOnly is set for a duplicate whose canonical message was repaired
+	// in storage. The message must not be fanned out again, but the sender
+	// still needs a canonical send receipt (the original may have been lost).
+	ReceiptOnly bool
 }
 
 // MessageService owns the write side of the IM bounded context: validation,
@@ -221,14 +225,10 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		s.Attachments.ShareToTopic(ctx, in.SenderID, in.Type, in.Content, in.Topic)
 	}
 
-	// Queue the summary before the duplicate check so a P2P replay repairs a
-	// summary that was lost between persistence and enqueue. P2P's save path
-	// rewrites in.TopicSeq to the canonical row sequence; group/system
-	// duplicates do not expose a canonical seq, so they must not enqueue a
-	// newer allocation into the summary.
-	if !duplicate || topicType == domain.TopicTypeP2P {
-		s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers, duplicate)
-	}
+	// Persistence normalizes every duplicate to its canonical id/seq before
+	// returning, so a replay may safely repair a summary that was lost between
+	// persistence and enqueue. Duplicate=true suppresses the unread increment.
+	s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers, duplicate)
 
 	if duplicate {
 		if s.Metrics != nil {
@@ -238,6 +238,7 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		result.Message = in
 		result.RecipientIDs = recipients
 		result.Duplicate = true
+		result.ReceiptOnly = true
 		return result, nil
 	}
 
@@ -332,39 +333,26 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 	if err != nil {
 		return nil, fmt.Errorf("save group message batch: %w", err)
 	}
-	if duplicate {
-		// Every row already existed. There is nothing new to push or summarize.
-		results := make([]HandleResult, len(msgs))
-		for i, msg := range msgs {
-			results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true}
-			if s.Metrics != nil {
-				s.Metrics.IncMessagesDuplicate()
-				s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
-			}
-		}
-		return results, nil
-	}
-	if len(inserted) == 0 {
-		return nil, fmt.Errorf("group batch was not inserted")
-	}
-
 	insertedSet := make(map[int]struct{}, len(inserted))
 	for _, idx := range inserted {
 		if idx >= 0 && idx < len(msgs) {
 			insertedSet[idx] = struct{}{}
 		}
 	}
+	if duplicate && len(insertedSet) != 0 {
+		return nil, fmt.Errorf("group batch reported duplicate with inserted rows")
+	}
+	if !duplicate && len(inserted) == 0 {
+		return nil, fmt.Errorf("group batch was not inserted")
+	}
 
 	results := make([]HandleResult, len(msgs))
 	for i, msg := range msgs {
-		if _, isNew := insertedSet[i]; !isNew {
-			results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true}
-			if s.Metrics != nil {
-				s.Metrics.IncMessagesDuplicate()
-				s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
-			}
-			continue
-		}
+		_, isNew := insertedSet[i]
+		// Duplicates are canonicalized in storage. Re-running the idempotent
+		// side effects repairs a share/mention/summary lost between the
+		// original insert and its enqueue; the Duplicate flag suppresses the
+		// unread increment.
 		if s.Attachments != nil {
 			s.Attachments.ShareToTopic(ctx, msg.SenderID, msg.Type, msg.Content, msg.Topic)
 		}
@@ -373,18 +361,26 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 				return nil, fmt.Errorf("save mention inbox: %w", err)
 			}
 		}
-		s.upsertConversations(ctx, msg, members, true, members, false)
-		if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
-			if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
-				s.log().Warnf("backup topic seq failed: %v", err)
+		s.upsertConversations(ctx, msg, members, true, members, !isNew)
+		if isNew {
+			if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
+				if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
+					s.log().Warnf("backup topic seq failed: %v", err)
+				}
 			}
+			if s.Metrics != nil {
+				s.Metrics.IncMessagesConsumed()
+				s.Metrics.IncMessagesProcessed()
+				s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
+			}
+			results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+			continue
 		}
 		if s.Metrics != nil {
-			s.Metrics.IncMessagesConsumed()
-			s.Metrics.IncMessagesProcessed()
+			s.Metrics.IncMessagesDuplicate()
 			s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
 		}
-		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true, ReceiptOnly: true}
 	}
 	return results, nil
 }

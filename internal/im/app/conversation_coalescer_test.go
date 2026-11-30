@@ -37,6 +37,14 @@ func (f *fakeConversationRepo) ListConversations(context.Context, int64, int32, 
 
 func (f *fakeConversationRepo) MarkRead(context.Context, int64, string, uint64) error { return nil }
 
+func (f *fakeConversationRepo) ReadCursor(context.Context, int64, string) (uint64, error) {
+	return 0, nil
+}
+
+func (f *fakeConversationRepo) AdvanceRead(context.Context, int64, string, uint64, uint64, int32) (bool, error) {
+	return true, nil
+}
+
 func TestConversationCoalescerMergesTopicBurst(t *testing.T) {
 	repo := &fakeConversationRepo{}
 	c := NewConversationCoalescer(repo, log.DefaultLogger, time.Hour, 100, 2)
