@@ -319,3 +319,51 @@ docker compose -f deploy/compose/kafka-ha.yml config --quiet
 DRY_RUN=1 ./scripts/fault-kafka.sh
 DRY_RUN=1 ./scripts/perf-gates.sh
 ```
+
+## 2026-11-30 follow-up: 30 s ACK gates with a 1 s conversation flush
+
+The 1000-member hot-group gate was re-run on the same scale stack after
+increasing `msgworker.conversation_flush_interval` from 100 ms to 1 s (the
+change was reverted after the run because it did not make the gate pass).
+Duration was 30 s, warmup 5 s, cooldown 10 s, eight generator shards, two
+gateways with 2 CPU each and three msgworkers.
+
+| Scenario | Sent | Publish ACK | Push delta / expected | Result |
+| --- | ---: | ---: | ---: | --- |
+| `ack-100k` | 2999 | 1.367% | 1.17M / 3.00M (39%) | fail |
+| `ack-50k` | 1500 | 36.4% | 1.09M / 1.50M (73%) | fail |
+
+Both runs had zero gateway push/control/receipt drops, zero msgworker
+push/DLQ drops, and Kafka lag returned to 0 (the Kafka CLI discovery was
+unreliable, so the lag gate was skipped for the 50k run). Push latency was
+already tens of seconds in the 100k run, so this is a backlog/shape limit, not
+silent loss. Slowing conversation flushes alone does not make the 100k/50k ACK
+gates pass; removing the O(members) per-message conversation-summary write
+and/or adding a hot-group delivery/protocol lane remains the next step.
+
+The follow-up run isolated the primary blocker more precisely:
+
+- All traffic still landed on **one Kafka partition and one msgworker**
+  (`msgworker-3`); the other two msgworkers stayed at zero. A single hot topic
+  is one ordered consumer lane no matter how many replicas exist.
+- Push delivery plateaued at roughly **27–30k pushes/s** in both runs. Client
+  P99 was 35–40 s, approximately the measured+cooldown window; shard push
+  counters continued to rise during cooldown. That is a queued backlog, not
+  frame loss.
+- The two gateways split pushes evenly (49.9/50.1% and 50.4/49.6%) and their
+  server-side enqueue P99 stayed around 3 ms with zero drops. The generator had
+  zero deficit and 17–32 ms scheduler P99. Neither gateway nor generator was the
+  throughput limiter for the hot group.
+- The single Kafka broker was CPU-throttled heavily during the run (about
+  3,951 throttled cgroup periods / ~376 s total versus ~0.5 s for each
+  gateway). About 95% of publishes in `ack-100k` and 57% in `ack-50k` failed
+  with `write to kafka: context deadline exceeded`; successful publish latency
+  averaged 2.4–3.4 s. The 2-CPU broker limit is a second independent bottleneck.
+- A 1 s conversation flush interval was not sufficient to pass the gate and was
+  reverted; flushes still cost ~0.4–0.5 s each and add CPU on the same hot
+  worker.
+
+So the 100k/50k gates fail on **hot-group fan-out shape plus a resource-limited
+single Kafka broker**, not on ACK receipt amplification. A real fix needs one
+of: split a hot group into ordered delivery lanes, protocol-level notify
+batching, or a dedicated/HA Kafka broker and a larger msgworker CPU budget.
