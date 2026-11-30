@@ -5,6 +5,17 @@ import (
 	"time"
 )
 
+const (
+	// DefaultDispatcherWorkers is the number of keyed dispatcher workers used
+	// for ConversationClient callbacks.
+	DefaultDispatcherWorkers = 4
+	// DefaultDispatcherQueue is the per-worker callback queue capacity.
+	DefaultDispatcherQueue = 256
+	// DefaultSubscriberBuffer is the default Realtime event subscription
+	// buffer. Use SubscribeWithBuffer to tune slow producers.
+	DefaultSubscriberBuffer = 256
+)
+
 // RealtimeConfig controls the WebSocket client. AutoReconnect/AutoAck are
 // explicit booleans; use the constructor defaults and override only when
 // needed.
@@ -22,6 +33,23 @@ type RealtimeConfig struct {
 	MaxReconnectAttempts int
 	DisableAutoReconnect bool
 	DisableAutoAck       bool
+
+	// InlineDispatch executes ConversationClient callbacks on the SDK event
+	// loop instead of the keyed worker pool. It is intended for tests and
+	// special cases; leave false for production so a slow callback cannot
+	// delay later events.
+	InlineDispatch bool
+	// DispatcherWorkers is the number of keyed callback workers. Events for
+	// one topic always run on the same worker and stay ordered; different
+	// topics may run concurrently. Values <= 0 use DefaultDispatcherWorkers.
+	DispatcherWorkers int
+	// DispatcherQueue is the per-worker bounded callback queue. A full queue
+	// drops events, increments RealtimeStats.DroppedEvents and invokes the
+	// OnDrop hook. Values <= 0 use DefaultDispatcherQueue.
+	DispatcherQueue int
+	// Hooks receives optional realtime observability callbacks. Hooks run on
+	// SDK event/dispatch goroutines and must never block.
+	Hooks RealtimeHooks
 }
 
 func DefaultRealtimeConfig() RealtimeConfig {
@@ -31,6 +59,8 @@ func DefaultRealtimeConfig() RealtimeConfig {
 		HeartbeatTimeout:  60 * time.Second,
 		ReconnectInterval: 1 * time.Second,
 		MaxReconnectDelay: 30 * time.Second,
+		DispatcherWorkers: DefaultDispatcherWorkers,
+		DispatcherQueue:   DefaultDispatcherQueue,
 	}
 }
 
@@ -82,6 +112,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Realtime.MaxReconnectDelay <= 0 {
 		c.Realtime.MaxReconnectDelay = 30 * time.Second
+	}
+	if c.Realtime.DispatcherWorkers <= 0 {
+		c.Realtime.DispatcherWorkers = DefaultDispatcherWorkers
+	}
+	if c.Realtime.DispatcherQueue <= 0 {
+		c.Realtime.DispatcherQueue = DefaultDispatcherQueue
 	}
 	return c
 }
