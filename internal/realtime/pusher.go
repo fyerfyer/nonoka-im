@@ -9,9 +9,11 @@ import (
 
 	"github.com/go-kratos/kratos/v2/log"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	pb "nonoka-im/api/im/v1"
 	"nonoka-im/internal/metrics"
 )
@@ -312,6 +314,234 @@ func (p *GatewayPusher) BatchPushToUsers(ctx context.Context, userIDs []int64, m
 	}
 
 	return p.batchPushStatic(ctx, userIDs, msg)
+}
+
+// BatchPushMessages delivers an ordered batch of same-topic messages to a
+// shared recipient set. It is the transport counterpart of the gateway's
+// internal BatchPushMessages RPC. Messages are sent in slice order so each
+// user's connection sees topic_seq order preserved.
+func (p *GatewayPusher) BatchPushMessages(ctx context.Context, topic string, msgs []*pb.MessagePush, userIDs []int64) (int32, []int64, error) {
+	ctx = internalPushContext(ctx)
+	if len(msgs) == 0 || len(userIDs) == 0 {
+		return 0, nil, nil
+	}
+	if p.metrics != nil {
+		p.metrics.IncPushBatch()
+		p.metrics.ObservePushBatchSize(float64(len(msgs)))
+		start := time.Now()
+		defer func() {
+			p.metrics.ObserveGrpcPushLatency(time.Since(start).Seconds())
+		}()
+	}
+
+	if p.getRouter() != nil {
+		return p.batchPushMessagesWithRouting(ctx, topic, msgs, userIDs)
+	}
+	return p.batchPushMessagesStatic(ctx, topic, msgs, userIDs)
+}
+
+type batchNodePush struct {
+	nodeID string
+	ids    []int64
+}
+
+// batchPushMessagesWithRouting groups recipients by gateway node and sends one
+// ordered batch per node. Old gateways that return Unimplemented fall back to
+// per-message BatchPushToUsers on that node only.
+func (p *GatewayPusher) batchPushMessagesWithRouting(ctx context.Context, topic string, msgs []*pb.MessagePush, userIDs []int64) (int32, []int64, error) {
+	aliveNodes, err := p.getRouter().GetAliveNodes(ctx)
+	if err != nil {
+		p.log.Warnf("router get alive nodes failed, falling back to static gateways: %v", err)
+		return p.batchPushMessagesStatic(ctx, topic, msgs, userIDs)
+	}
+
+	nodeMap, err := p.getRouter().ResolveUserNodesWithNodes(ctx, userIDs, aliveNodes)
+	if err != nil {
+		p.log.Warnf("router resolve user nodes failed, falling back to static gateways: %v", err)
+		return p.batchPushMessagesStatic(ctx, topic, msgs, userIDs)
+	}
+
+	aliveMap := make(map[string]*GatewayNodeInfo, len(aliveNodes))
+	for _, n := range aliveNodes {
+		aliveMap[n.NodeID] = n
+	}
+
+	var totalDelivered int32
+	var failedUserIDs []int64
+	nodePushes := make([]batchNodePush, 0, len(nodeMap))
+	for nodeID, ids := range nodeMap {
+		node, ok := aliveMap[nodeID]
+		if !ok || node.GrpcAddr == "" {
+			p.log.Warnf("no grpc address for gateway node %s, marking %d users failed", nodeID, len(ids))
+			failedUserIDs = append(failedUserIDs, ids...)
+			continue
+		}
+		nodePushes = append(nodePushes, batchNodePush{nodeID: nodeID, ids: ids})
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, np := range nodePushes {
+		wg.Add(1)
+		go func(np batchNodePush) {
+			defer wg.Done()
+			node := aliveMap[np.nodeID]
+
+			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			if err != nil {
+				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
+				mu.Lock()
+				failedUserIDs = append(failedUserIDs, np.ids...)
+				mu.Unlock()
+				return
+			}
+
+			resp, err := gc.client.BatchPushMessages(ctx, &pb.BatchPushMessagesRequest{
+				Topic: topic, Messages: msgs, UserIds: np.ids,
+			})
+			if status.Code(err) == codes.Unimplemented {
+				if p.metrics != nil {
+					p.metrics.IncPushBatchFallback()
+				}
+				delivered, failed, fallbackErr := p.batchPushMessagesPerMessage(ctx, gc.client, np.ids, msgs)
+				mu.Lock()
+				totalDelivered += delivered
+				if fallbackErr != nil || len(failed) > 0 {
+					failedUserIDs = append(failedUserIDs, failed...)
+				}
+				mu.Unlock()
+				return
+			}
+			if err != nil {
+				p.log.Warnf("batch push messages via gateway %s failed: %v", node.GrpcAddr, err)
+				mu.Lock()
+				failedUserIDs = append(failedUserIDs, np.ids...)
+				mu.Unlock()
+				return
+			}
+
+			mu.Lock()
+			totalDelivered += resp.GetTotalDelivered()
+			failedUserIDs = append(failedUserIDs, resp.GetFailedUserIds()...)
+			mu.Unlock()
+		}(np)
+	}
+	wg.Wait()
+
+	// Users with no online session are intentionally not reported as failed:
+	// the message is durable and will be pulled on reconnect.
+	return totalDelivered, dedupeIDs(failedUserIDs), nil
+}
+
+// batchPushMessagesStatic broadcasts the ordered batch to every statically
+// configured gateway. A user is failed only when no gateway accepts the batch.
+func (p *GatewayPusher) batchPushMessagesStatic(ctx context.Context, topic string, msgs []*pb.MessagePush, userIDs []int64) (int32, []int64, error) {
+	p.connMu.RLock()
+	conns := make([]*gatewayConn, len(p.staticConns))
+	copy(conns, p.staticConns)
+	p.connMu.RUnlock()
+
+	if len(conns) == 0 {
+		return 0, userIDs, fmt.Errorf("no gateway connections available")
+	}
+
+	if len(conns) == 1 {
+		resp, err := conns[0].client.BatchPushMessages(ctx, &pb.BatchPushMessagesRequest{
+			Topic: topic, Messages: msgs, UserIds: userIDs,
+		})
+		if status.Code(err) == codes.Unimplemented {
+			if p.metrics != nil {
+				p.metrics.IncPushBatchFallback()
+			}
+			return p.batchPushMessagesPerMessage(ctx, conns[0].client, userIDs, msgs)
+		}
+		if err != nil {
+			return 0, userIDs, fmt.Errorf("batch push messages via gateway %s: %w", conns[0].addr, err)
+		}
+		return resp.GetTotalDelivered(), resp.GetFailedUserIds(), nil
+	}
+
+	userSuccess := make(map[int64]bool, len(userIDs))
+	var totalDelivered int32
+	anyGatewaySucceeded := false
+	for _, gc := range conns {
+		resp, err := gc.client.BatchPushMessages(ctx, &pb.BatchPushMessagesRequest{
+			Topic: topic, Messages: msgs, UserIds: userIDs,
+		})
+		if status.Code(err) == codes.Unimplemented {
+			if p.metrics != nil {
+				p.metrics.IncPushBatchFallback()
+			}
+			delivered, failed, fallbackErr := p.batchPushMessagesPerMessage(ctx, gc.client, userIDs, msgs)
+			if fallbackErr != nil {
+				p.log.Warnf("fallback batch push via gateway %s failed: %v", gc.addr, fallbackErr)
+				continue
+			}
+			anyGatewaySucceeded = true
+			totalDelivered += delivered
+			failedSet := make(map[int64]struct{}, len(failed))
+			for _, uid := range failed {
+				failedSet[uid] = struct{}{}
+			}
+			for _, uid := range userIDs {
+				if _, failed := failedSet[uid]; !failed {
+					userSuccess[uid] = true
+				}
+			}
+			continue
+		}
+		if err != nil {
+			p.log.Warnf("batch push messages via gateway %s failed: %v", gc.addr, err)
+			continue
+		}
+		anyGatewaySucceeded = true
+		totalDelivered += resp.GetTotalDelivered()
+		failedSet := make(map[int64]struct{}, len(resp.GetFailedUserIds()))
+		for _, uid := range resp.GetFailedUserIds() {
+			failedSet[uid] = struct{}{}
+		}
+		for _, uid := range userIDs {
+			if _, failed := failedSet[uid]; !failed {
+				userSuccess[uid] = true
+			}
+		}
+	}
+	if !anyGatewaySucceeded {
+		return 0, userIDs, fmt.Errorf("batch push messages failed on every gateway")
+	}
+
+	var failedUserIDs []int64
+	for _, uid := range userIDs {
+		if !userSuccess[uid] {
+			failedUserIDs = append(failedUserIDs, uid)
+		}
+	}
+	return totalDelivered, failedUserIDs, nil
+}
+
+// batchPushMessagesPerMessage is the rolling-upgrade fallback for a gateway
+// that predates BatchPushMessages. Calls are sequential, so each user still
+// receives messages in slice order.
+func (p *GatewayPusher) batchPushMessagesPerMessage(ctx context.Context, client pb.PushServiceClient, userIDs []int64, msgs []*pb.MessagePush) (int32, []int64, error) {
+	var totalDelivered int32
+	failedSet := make(map[int64]struct{})
+	for _, msg := range msgs {
+		resp, err := client.BatchPushToUsers(ctx, &pb.BatchPushToUsersRequest{
+			UserIds: userIDs, Message: msg,
+		})
+		if err != nil {
+			return totalDelivered, userIDs, err
+		}
+		totalDelivered += resp.GetTotalDelivered()
+		for _, uid := range resp.GetFailedUserIds() {
+			failedSet[uid] = struct{}{}
+		}
+	}
+	failed := make([]int64, 0, len(failedSet))
+	for uid := range failedSet {
+		failed = append(failed, uid)
+	}
+	return totalDelivered, failed, nil
 }
 
 // batchPushWithRouting groups users by the gateway node that hosts their session

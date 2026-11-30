@@ -1,9 +1,16 @@
 # Cluster benchmark stack
 
-`docker-compose.cluster.yml` is a self-contained, throw-away benchmark stack
+`deploy/compose/cluster.yml` is a self-contained, throw-away benchmark stack
 for the existing WebSocket load generator. It adds Redis Cluster and a
 three-worker msgworker fleet on top of the same infrastructure the scale demo
-uses, while leaving the demo and integration-test compose files untouched.
+uses, while leaving the demo and integration-test compose topologies untouched.
+
+The repository-root `docker-compose.cluster.yml` is a thin `include:` wrapper
+that pins the same `nonoka-im-cluster` project name and reads the root `.env`;
+`make demo-cluster` uses it. Commands below use the topology file directly.
+When invoked from the repository root it reads `.env` from `deploy/compose/`
+instead, so pass overrides on the command line or use the root wrapper if you
+keep secrets in the root `.env`.
 
 ```
                          host :18000
@@ -43,20 +50,20 @@ omitted. The load test only needs auth, IM, Kafka, MongoDB, Redis and OpenFGA.
 ```bash
 # First run compiles the root Dockerfile once and tags nonoka-im-cluster:local.
 # gateway-2 and the msgworkers reuse that image.
-docker compose -f docker-compose.cluster.yml up -d --build
+docker compose -f deploy/compose/cluster.yml up -d --build
 
-docker compose -f docker-compose.cluster.yml ps
-docker compose -f docker-compose.cluster.yml down -v
+docker compose -f deploy/compose/cluster.yml ps
+docker compose -f deploy/compose/cluster.yml down -v
 ```
 
 `down -v` removes the benchmark containers, network and all volumes. The project
 name is pinned to `nonoka-im-cluster`, so these operations never touch the
-`make demo` / `make demo-scale` project.
+`nonoka-im-demo`, `nonoka-im-scale` or `nonoka-im-test` projects.
 
 ## Validate
 
 ```bash
-docker compose -f docker-compose.cluster.yml config --quiet
+docker compose -f deploy/compose/cluster.yml config --quiet
 
 # Redis Cluster: expect cluster_state:ok, cluster_known_nodes:6, cluster_size:3
 docker exec nonoka-im-cluster-redis-1-1 redis-cli cluster info |
@@ -180,7 +187,7 @@ overridable without editing the file:
 
 ```bash
 CLUSTER_MSGWORKER_CPUS=1.5 CLUSTER_MSGWORKER_MEMORY=1g \
-  docker compose -f docker-compose.cluster.yml up -d
+  docker compose -f deploy/compose/cluster.yml up -d
 ```
 
 | Component | Per instance | Instances |

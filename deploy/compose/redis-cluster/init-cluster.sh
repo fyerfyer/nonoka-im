@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create the six-node Redis Cluster used by docker-compose.cluster.yml.
+# Create the six-node Redis Cluster used by deploy/compose/cluster.yml.
 #
 # The compose file pins each Redis node to a fixed IPv4 address on a dedicated
 # bridge network and passes those addresses in REDIS_NODES. Redis announces the

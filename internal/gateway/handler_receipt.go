@@ -21,10 +21,36 @@ func (h *Handler) handleAck(c *Connection, packet *v1.Packet) {
 		return
 	}
 
+	// Group ACKs are read-fan-out: they do not touch MongoDB and are cheap
+	// enough to handle inline. Only the first ACK per (topic, seq) schedules a
+	// delivery receipt. P2P/system ACKs still go through the bounded async
+	// worker because they update inbox rows in MongoDB.
+	if domain.ParseTopicType(req.GetTopic()) == domain.TopicTypeGroup {
+		h.processGroupAck(c.UserID(), req)
+		return
+	}
+
 	// ACK processing touches MongoDB. Keep it off the read loop so a slow
 	// database cannot head-of-line block heartbeats and subsequent packets
 	// from the same connection.
 	h.runReceiptTask(func() { h.processAck(c.UserID(), req) })
+}
+
+func (h *Handler) processGroupAck(userID int64, req *v1.AckRequest) {
+	defer func() {
+		if r := recover(); r != nil {
+			h.log.Errorf("group ack processing panic recovered: %v", r)
+		}
+	}()
+	if !h.topicMember(context.Background(), userID, req.GetTopic()) {
+		h.log.Warnf("ack for non-member topic ignored: user_id=%d topic=%s", userID, req.GetTopic())
+		return
+	}
+	if h.claimDeliveryReceipt(req.GetTopic(), req.GetTopicSeq()) {
+		h.runReceiptTask(func() {
+			h.pushDeliveryReceipt(req.GetTopic(), req.GetTopicSeq(), req.GetMsgId())
+		})
+	}
 }
 
 func (h *Handler) processAck(userID int64, req *v1.AckRequest) {
@@ -119,6 +145,8 @@ func (h *Handler) processReadReceipt(readerID int64, req *v1.ReadReceipt) {
 
 // runReceiptTask bounds receipt-processing goroutines. ACKs are sent for every
 // delivered message, so an unbounded goroutine per packet is a trivial DoS.
+// Drop logging is sampled: a saturated receipt queue can produce tens of
+// thousands of drops per second, and logging each one makes the overload worse.
 func (h *Handler) runReceiptTask(task func()) {
 	select {
 	case h.receiptSem <- struct{}{}:
@@ -127,7 +155,13 @@ func (h *Handler) runReceiptTask(task func()) {
 			task()
 		}()
 	default:
-		h.log.Warn("receipt processing queue is full; dropping receipt")
+		n := h.receiptDrops.Add(1)
+		if h.metrics != nil {
+			h.metrics.IncGatewayReceiptDropped()
+		}
+		if n == 1 || n%1000 == 0 {
+			h.log.Warnf("receipt processing queue is full; dropped=%d", n)
+		}
 	}
 }
 
@@ -196,4 +230,39 @@ func (h *Handler) pushReadReceipt(readerID int64, topic string, upToSeq uint64) 
 	defer cancel()
 	h.fanoutToUsers(ctx, recipientIDs, receipt)
 	h.log.Debugf("read receipt pushed: recipients=%v, topic=%s, up_to_seq=%d", recipientIDs, topic, upToSeq)
+}
+
+// claimDeliveryReceipt deduplicates group delivery receipts on this gateway.
+// Multiple gateways may each emit one receipt for a message; the UI matches by
+// (topic, seq), so two copies are harmless. The bounded map never becomes an
+// unbounded per-message cache.
+func (h *Handler) claimDeliveryReceipt(topic string, seq uint64) bool {
+	if topic == "" {
+		return false
+	}
+	key := topic + "\x00" + strconv.FormatUint(seq, 10)
+	now := time.Now()
+
+	h.receiptDedupMu.Lock()
+	defer h.receiptDedupMu.Unlock()
+	if h.receiptDedup == nil {
+		h.receiptDedup = make(map[string]time.Time)
+	}
+	if expires, ok := h.receiptDedup[key]; ok && now.Before(expires) {
+		return false
+	}
+	if len(h.receiptDedup) > 10000 {
+		for k, expires := range h.receiptDedup {
+			if now.After(expires) {
+				delete(h.receiptDedup, k)
+			}
+		}
+		// Pathological traffic with >10k live message keys: reset rather than
+		// grow without bound. A duplicate receipt is cheaper than memory loss.
+		if len(h.receiptDedup) > 20000 {
+			clear(h.receiptDedup)
+		}
+	}
+	h.receiptDedup[key] = now.Add(2 * time.Minute)
+	return true
 }

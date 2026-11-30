@@ -119,6 +119,8 @@ func messageError(err error) error {
 		return kerrors.Forbidden("FORBIDDEN", "topic access denied")
 	case errors.Is(err, app.ErrMessageTooLarge):
 		return kerrors.BadRequest("MESSAGE_TOO_LARGE", "message too large")
+	case errors.Is(err, app.ErrTooManyMentions):
+		return kerrors.BadRequest("TOO_MANY_MENTIONS", "too many mentioned users")
 	case errors.Is(err, app.ErrDeliveryFailed):
 		return kerrors.InternalServer("DELIVERY_FAILED", "message delivery failed")
 	default:

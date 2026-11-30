@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	v1 "nonoka-im/api/im/v1"
@@ -50,7 +51,10 @@ type Handler struct {
 	limiters sync.Map
 
 	// receiptSem bounds async ACK/read receipt processing.
-	receiptSem chan struct{}
+	receiptSem     chan struct{}
+	receiptDrops   atomic.Uint64
+	receiptDedup   map[string]time.Time
+	receiptDedupMu sync.Mutex
 }
 
 // HeartbeatConfig holds heartbeat-related configuration.
@@ -76,6 +80,7 @@ func NewHandler(manager *Manager, sessionManager *SessionManager, messages *imap
 		msgRate:           defaultMsgRatePerSec,
 		msgBurst:          defaultMsgBurst,
 		receiptSem:        make(chan struct{}, 512),
+		receiptDedup:      make(map[string]time.Time),
 		log:               log.NewHelper(logger),
 	}
 	if len(m) > 0 {

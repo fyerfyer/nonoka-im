@@ -8,5 +8,18 @@ docs
 self-files
 web
 bin
+examples
+test/loadtest/reports
+# Root-level prebuilt binaries must not leak into the image build stage.
+/nonoka-im
+/msgworker
+/agent-worker
+/bot-worker
+# Profiling / coverage output from local runs.
+*.prof
+*.pprof
+coverage*
+# Local secrets and per-machine env files. Compose injects these at runtime.
+.env*
 *.log
 tmp*

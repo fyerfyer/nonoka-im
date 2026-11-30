@@ -121,11 +121,16 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服�
 │   ├── lib                    # API 封装、WebSocket 客户端、Protobuf 生成代码
 │   ├── stores                 # Zustand 全局状态（auth、chat）
 │   └── types                  # TypeScript 类型
+├── deploy/compose             # Compose 拓扑定义（demo/scale/cluster/test）与部署参考
 ├── configs                    # 配置文件
 ├── test/integration           # 集成测试
-├── docker-compose.yml         # 完整产品部署（含 Web 前端代理）
-└── docker-compose.test.yml    # 测试依赖（PostgreSQL + Redis + Kafka + MongoDB）
+├── docker-compose.yml         # include 包装：完整产品 demo（deploy/compose/demo.yml）
+├── docker-compose.scale.yml   # include 包装：双网关 scale demo
+├── docker-compose.cluster.yml # include 包装：Redis Cluster 压测栈
+└── docker-compose.test.yml    # include 包装：测试依赖（PostgreSQL + Redis + Kafka + MongoDB）
 ```
+
+根目录的 `docker-compose*.yml` 只是薄 `include` 包装，实际拓扑位于 `deploy/compose/`；既有 `docker compose -f ...` 命令与 `make` 目标保持不变。每个拓扑使用独立的 repo 专属 Compose project（`nonoka-im-demo` / `nonoka-im-scale` / `nonoka-im-cluster` / `nonoka-im-test`），避免与机器上其他 Compose 项目冲突，也避免卷互相污染。从旧版本升级时请先按 `deploy/compose/README.md` 清理一次旧的 `nonoka-im` project 容器和卷。
 
 ## 快速开始
 

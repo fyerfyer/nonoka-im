@@ -66,6 +66,8 @@ func publishErrorCode(err error) int32 {
 		return 4030
 	case errors.Is(err, imapp.ErrMessageTooLarge):
 		return 4008
+	case errors.Is(err, imapp.ErrTooManyMentions):
+		return 4010
 	case errors.Is(err, imapp.ErrClientMsgIDReq):
 		return 4007
 	default:
@@ -83,6 +85,8 @@ func publishErrorMessage(err error) string {
 		return "topic access denied"
 	case errors.Is(err, imapp.ErrMessageTooLarge):
 		return "message too large"
+	case errors.Is(err, imapp.ErrTooManyMentions):
+		return "too many mentioned users"
 	case errors.Is(err, imapp.ErrClientMsgIDReq):
 		return "client_msg_id required"
 	default:

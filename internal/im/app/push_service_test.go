@@ -64,7 +64,7 @@ func TestPushServiceGroupFanoutBucketsDeduplicatesRecipients(t *testing.T) {
 		Content: []byte("hello"), TopicSeq: 5, ClientMsgID: "c1",
 		MentionedUserIDs: []int64{2, 3},
 	}
-	svc.deliverGroup(ctx, msg)
+	svc.deliverGroupLegacy(ctx, msg)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		pusher.mu.Lock()
@@ -126,7 +126,7 @@ func TestPushServiceGroupFanoutPreservesPerUserOrder(t *testing.T) {
 	defer svc.Stop()
 
 	for seq := uint64(1); seq <= 2; seq++ {
-		svc.deliverGroup(ctx, &domain.Message{
+		svc.deliverGroupLegacy(ctx, &domain.Message{
 			ID: int64(seq), Topic: "grp_order", SenderID: 1, Type: domain.MessageTypeText,
 			Content: []byte("x"), TopicSeq: seq, ClientMsgID: "c",
 		})

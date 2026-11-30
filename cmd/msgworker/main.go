@@ -22,6 +22,7 @@ import (
 	"nonoka-im/internal/im/seq"
 	mongostore "nonoka-im/internal/im/storage/mongo"
 	kafkax "nonoka-im/internal/kafka"
+	"nonoka-im/internal/logging"
 	messagingkafka "nonoka-im/internal/messaging/kafka"
 	"nonoka-im/internal/metrics"
 	"nonoka-im/internal/realtime"
@@ -52,6 +53,7 @@ func main() {
 		"trace.id", tracing.TraceID(),
 		"span.id", tracing.SpanID(),
 	)
+	logger = logging.WithLevel(logger)
 	c := config.New(config.WithSource(file.NewSource(flagconf)))
 	defer c.Close()
 	if err := c.Load(); err != nil {
@@ -230,6 +232,9 @@ func main() {
 		}
 		if mailbox := int(bc.Msgworker.GetMailboxQueueSize()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
 			consumerCfg.MaxInflight = consumerCfg.WorkerCount * mailbox
+		}
+		if timeout := bc.Msgworker.GetGroupBatchTimeout(); timeout != nil && timeout.AsDuration() > 0 {
+			log.NewHelper(logger).Warn("group_batch_timeout is deprecated and ignored; group batching is opportunistic")
 		}
 	}
 	if bc.Data.Kafka != nil && bc.Data.Kafka.Partitions > 0 {

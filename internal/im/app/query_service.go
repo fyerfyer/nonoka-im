@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -30,10 +31,11 @@ type PullResult struct {
 
 // QueryService owns the authorized read side of the IM bounded context.
 type QueryService struct {
-	Reader     MessageReader
-	Search     SearchIndex
-	Authorizer TopicAuthorizer
-	Log        *log.Helper
+	Reader        MessageReader
+	Search        SearchIndex
+	Authorizer    TopicAuthorizer
+	Conversations ConversationRepository
+	Log           *log.Helper
 }
 
 func (s *QueryService) log() *log.Helper {
@@ -225,7 +227,11 @@ func (s *QueryService) AckDelivery(ctx context.Context, userID int64, topic stri
 	if userID <= 0 {
 		return ErrAuthRequired
 	}
-	return s.Reader.UpdateDeliveryStatus(ctx, userID, topic, topicSeq)
+	normalized, err := domain.NormalizeTopic(topic)
+	if err != nil {
+		return ErrInvalidTopic
+	}
+	return s.Reader.UpdateDeliveryStatus(ctx, userID, normalized, topicSeq)
 }
 
 // MarkRead updates the per-topic read position.
@@ -233,11 +239,28 @@ func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string,
 	if userID <= 0 {
 		return ErrAuthRequired
 	}
-	return s.Reader.UpdateReadStatus(ctx, userID, topic, upToSeq)
+	normalized, err := domain.NormalizeTopic(topic)
+	if err != nil {
+		return ErrInvalidTopic
+	}
+	if err := s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq); err != nil {
+		return err
+	}
+	// WS read receipts must converge the PostgreSQL conversation unread badge,
+	// not just the Mongo inbox read flags. HTTP mark-read already does this.
+	if s.Conversations != nil {
+		if err := s.Conversations.MarkRead(ctx, userID, normalized, upToSeq); err != nil {
+			return fmt.Errorf("update conversation read position: %w", err)
+		}
+	}
+	return nil
 }
 
 // MessageSender resolves the sender for a delivery/read receipt.
 func (s *QueryService) MessageSender(ctx context.Context, topic string, topicSeq uint64) (int64, error) {
+	if normalized, err := domain.NormalizeTopic(topic); err == nil {
+		topic = normalized
+	}
 	return s.Reader.GetMessageSender(ctx, topic, topicSeq)
 }
 

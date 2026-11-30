@@ -231,6 +231,123 @@ func (x *BatchPushToUsersReply) GetFailedUserIds() []int64 {
 	return nil
 }
 
+// BatchPushMessagesRequest carries multiple messages for one topic and the
+// recipient set shared by all of them. Messages are applied per user in slice
+// order, which preserves topic_seq order on each connection.
+type BatchPushMessagesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Messages      []*MessagePush         `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	UserIds       []int64                `protobuf:"varint,3,rep,packed,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchPushMessagesRequest) Reset() {
+	*x = BatchPushMessagesRequest{}
+	mi := &file_im_v1_push_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchPushMessagesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchPushMessagesRequest) ProtoMessage() {}
+
+func (x *BatchPushMessagesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_push_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchPushMessagesRequest.ProtoReflect.Descriptor instead.
+func (*BatchPushMessagesRequest) Descriptor() ([]byte, []int) {
+	return file_im_v1_push_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *BatchPushMessagesRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *BatchPushMessagesRequest) GetMessages() []*MessagePush {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *BatchPushMessagesRequest) GetUserIds() []int64 {
+	if x != nil {
+		return x.UserIds
+	}
+	return nil
+}
+
+type BatchPushMessagesReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Successful (user, message) frame enqueues.
+	TotalDelivered int32 `protobuf:"varint,1,opt,name=total_delivered,json=totalDelivered,proto3" json:"total_delivered,omitempty"`
+	// Users for which no device accepted the full ordered batch.
+	FailedUserIds []int64 `protobuf:"varint,2,rep,packed,name=failed_user_ids,json=failedUserIds,proto3" json:"failed_user_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchPushMessagesReply) Reset() {
+	*x = BatchPushMessagesReply{}
+	mi := &file_im_v1_push_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchPushMessagesReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchPushMessagesReply) ProtoMessage() {}
+
+func (x *BatchPushMessagesReply) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_push_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchPushMessagesReply.ProtoReflect.Descriptor instead.
+func (*BatchPushMessagesReply) Descriptor() ([]byte, []int) {
+	return file_im_v1_push_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *BatchPushMessagesReply) GetTotalDelivered() int32 {
+	if x != nil {
+		return x.TotalDelivered
+	}
+	return 0
+}
+
+func (x *BatchPushMessagesReply) GetFailedUserIds() []int64 {
+	if x != nil {
+		return x.FailedUserIds
+	}
+	return nil
+}
+
 // PushReceiptToUserRequest is sent by MsgWorker to Gateway for send receipts.
 type PushReceiptToUserRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -242,7 +359,7 @@ type PushReceiptToUserRequest struct {
 
 func (x *PushReceiptToUserRequest) Reset() {
 	*x = PushReceiptToUserRequest{}
-	mi := &file_im_v1_push_proto_msgTypes[4]
+	mi := &file_im_v1_push_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -254,7 +371,7 @@ func (x *PushReceiptToUserRequest) String() string {
 func (*PushReceiptToUserRequest) ProtoMessage() {}
 
 func (x *PushReceiptToUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[4]
+	mi := &file_im_v1_push_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -267,7 +384,7 @@ func (x *PushReceiptToUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushReceiptToUserRequest.ProtoReflect.Descriptor instead.
 func (*PushReceiptToUserRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{4}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *PushReceiptToUserRequest) GetUserId() int64 {
@@ -294,7 +411,7 @@ type PushReceiptToUserReply struct {
 
 func (x *PushReceiptToUserReply) Reset() {
 	*x = PushReceiptToUserReply{}
-	mi := &file_im_v1_push_proto_msgTypes[5]
+	mi := &file_im_v1_push_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -306,7 +423,7 @@ func (x *PushReceiptToUserReply) String() string {
 func (*PushReceiptToUserReply) ProtoMessage() {}
 
 func (x *PushReceiptToUserReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[5]
+	mi := &file_im_v1_push_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -319,7 +436,7 @@ func (x *PushReceiptToUserReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushReceiptToUserReply.ProtoReflect.Descriptor instead.
 func (*PushReceiptToUserReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{5}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PushReceiptToUserReply) GetSuccess() bool {
@@ -347,7 +464,7 @@ type BatchPushReceiptToUsersRequest struct {
 
 func (x *BatchPushReceiptToUsersRequest) Reset() {
 	*x = BatchPushReceiptToUsersRequest{}
-	mi := &file_im_v1_push_proto_msgTypes[6]
+	mi := &file_im_v1_push_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -359,7 +476,7 @@ func (x *BatchPushReceiptToUsersRequest) String() string {
 func (*BatchPushReceiptToUsersRequest) ProtoMessage() {}
 
 func (x *BatchPushReceiptToUsersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[6]
+	mi := &file_im_v1_push_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -372,7 +489,7 @@ func (x *BatchPushReceiptToUsersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchPushReceiptToUsersRequest.ProtoReflect.Descriptor instead.
 func (*BatchPushReceiptToUsersRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{6}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *BatchPushReceiptToUsersRequest) GetUserIds() []int64 {
@@ -399,7 +516,7 @@ type BatchPushReceiptToUsersReply struct {
 
 func (x *BatchPushReceiptToUsersReply) Reset() {
 	*x = BatchPushReceiptToUsersReply{}
-	mi := &file_im_v1_push_proto_msgTypes[7]
+	mi := &file_im_v1_push_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -411,7 +528,7 @@ func (x *BatchPushReceiptToUsersReply) String() string {
 func (*BatchPushReceiptToUsersReply) ProtoMessage() {}
 
 func (x *BatchPushReceiptToUsersReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[7]
+	mi := &file_im_v1_push_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -424,7 +541,7 @@ func (x *BatchPushReceiptToUsersReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchPushReceiptToUsersReply.ProtoReflect.Descriptor instead.
 func (*BatchPushReceiptToUsersReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{7}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *BatchPushReceiptToUsersReply) GetTotalDelivered() int32 {
@@ -452,7 +569,7 @@ type ReceiptBatchItem struct {
 
 func (x *ReceiptBatchItem) Reset() {
 	*x = ReceiptBatchItem{}
-	mi := &file_im_v1_push_proto_msgTypes[8]
+	mi := &file_im_v1_push_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +581,7 @@ func (x *ReceiptBatchItem) String() string {
 func (*ReceiptBatchItem) ProtoMessage() {}
 
 func (x *ReceiptBatchItem) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[8]
+	mi := &file_im_v1_push_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +594,7 @@ func (x *ReceiptBatchItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiptBatchItem.ProtoReflect.Descriptor instead.
 func (*ReceiptBatchItem) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{8}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ReceiptBatchItem) GetUserId() int64 {
@@ -504,7 +621,7 @@ type BatchPushReceiptsToUsersRequest struct {
 
 func (x *BatchPushReceiptsToUsersRequest) Reset() {
 	*x = BatchPushReceiptsToUsersRequest{}
-	mi := &file_im_v1_push_proto_msgTypes[9]
+	mi := &file_im_v1_push_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -516,7 +633,7 @@ func (x *BatchPushReceiptsToUsersRequest) String() string {
 func (*BatchPushReceiptsToUsersRequest) ProtoMessage() {}
 
 func (x *BatchPushReceiptsToUsersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[9]
+	mi := &file_im_v1_push_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -529,7 +646,7 @@ func (x *BatchPushReceiptsToUsersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchPushReceiptsToUsersRequest.ProtoReflect.Descriptor instead.
 func (*BatchPushReceiptsToUsersRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{9}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BatchPushReceiptsToUsersRequest) GetItems() []*ReceiptBatchItem {
@@ -550,7 +667,7 @@ type BatchPushReceiptsToUsersReply struct {
 
 func (x *BatchPushReceiptsToUsersReply) Reset() {
 	*x = BatchPushReceiptsToUsersReply{}
-	mi := &file_im_v1_push_proto_msgTypes[10]
+	mi := &file_im_v1_push_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -562,7 +679,7 @@ func (x *BatchPushReceiptsToUsersReply) String() string {
 func (*BatchPushReceiptsToUsersReply) ProtoMessage() {}
 
 func (x *BatchPushReceiptsToUsersReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[10]
+	mi := &file_im_v1_push_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -575,7 +692,7 @@ func (x *BatchPushReceiptsToUsersReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchPushReceiptsToUsersReply.ProtoReflect.Descriptor instead.
 func (*BatchPushReceiptsToUsersReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{10}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BatchPushReceiptsToUsersReply) GetTotalDelivered() int32 {
@@ -602,7 +719,7 @@ type PushRunEventToUserRequest struct {
 
 func (x *PushRunEventToUserRequest) Reset() {
 	*x = PushRunEventToUserRequest{}
-	mi := &file_im_v1_push_proto_msgTypes[11]
+	mi := &file_im_v1_push_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -614,7 +731,7 @@ func (x *PushRunEventToUserRequest) String() string {
 func (*PushRunEventToUserRequest) ProtoMessage() {}
 
 func (x *PushRunEventToUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[11]
+	mi := &file_im_v1_push_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -627,7 +744,7 @@ func (x *PushRunEventToUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushRunEventToUserRequest.ProtoReflect.Descriptor instead.
 func (*PushRunEventToUserRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{11}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PushRunEventToUserRequest) GetUserId() int64 {
@@ -654,7 +771,7 @@ type PushRunEventToUserReply struct {
 
 func (x *PushRunEventToUserReply) Reset() {
 	*x = PushRunEventToUserReply{}
-	mi := &file_im_v1_push_proto_msgTypes[12]
+	mi := &file_im_v1_push_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +783,7 @@ func (x *PushRunEventToUserReply) String() string {
 func (*PushRunEventToUserReply) ProtoMessage() {}
 
 func (x *PushRunEventToUserReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[12]
+	mi := &file_im_v1_push_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +796,7 @@ func (x *PushRunEventToUserReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushRunEventToUserReply.ProtoReflect.Descriptor instead.
 func (*PushRunEventToUserReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{12}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PushRunEventToUserReply) GetSuccess() bool {
@@ -706,7 +823,7 @@ type PushBotStreamEventToUserRequest struct {
 
 func (x *PushBotStreamEventToUserRequest) Reset() {
 	*x = PushBotStreamEventToUserRequest{}
-	mi := &file_im_v1_push_proto_msgTypes[13]
+	mi := &file_im_v1_push_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -718,7 +835,7 @@ func (x *PushBotStreamEventToUserRequest) String() string {
 func (*PushBotStreamEventToUserRequest) ProtoMessage() {}
 
 func (x *PushBotStreamEventToUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[13]
+	mi := &file_im_v1_push_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -731,7 +848,7 @@ func (x *PushBotStreamEventToUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushBotStreamEventToUserRequest.ProtoReflect.Descriptor instead.
 func (*PushBotStreamEventToUserRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{13}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PushBotStreamEventToUserRequest) GetUserId() int64 {
@@ -758,7 +875,7 @@ type PushBotStreamEventToUserReply struct {
 
 func (x *PushBotStreamEventToUserReply) Reset() {
 	*x = PushBotStreamEventToUserReply{}
-	mi := &file_im_v1_push_proto_msgTypes[14]
+	mi := &file_im_v1_push_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -770,7 +887,7 @@ func (x *PushBotStreamEventToUserReply) String() string {
 func (*PushBotStreamEventToUserReply) ProtoMessage() {}
 
 func (x *PushBotStreamEventToUserReply) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_push_proto_msgTypes[14]
+	mi := &file_im_v1_push_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -783,7 +900,7 @@ func (x *PushBotStreamEventToUserReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushBotStreamEventToUserReply.ProtoReflect.Descriptor instead.
 func (*PushBotStreamEventToUserReply) Descriptor() ([]byte, []int) {
-	return file_im_v1_push_proto_rawDescGZIP(), []int{14}
+	return file_im_v1_push_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PushBotStreamEventToUserReply) GetSuccess() bool {
@@ -815,6 +932,13 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\buser_ids\x18\x01 \x03(\x03R\auserIds\x120\n" +
 	"\amessage\x18\x02 \x01(\v2\x16.api.im.v1.MessagePushR\amessage\"h\n" +
 	"\x15BatchPushToUsersReply\x12'\n" +
+	"\x0ftotal_delivered\x18\x01 \x01(\x05R\x0etotalDelivered\x12&\n" +
+	"\x0ffailed_user_ids\x18\x02 \x03(\x03R\rfailedUserIds\"\x7f\n" +
+	"\x18BatchPushMessagesRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x122\n" +
+	"\bmessages\x18\x02 \x03(\v2\x16.api.im.v1.MessagePushR\bmessages\x12\x19\n" +
+	"\buser_ids\x18\x03 \x03(\x03R\auserIds\"i\n" +
+	"\x16BatchPushMessagesReply\x12'\n" +
 	"\x0ftotal_delivered\x18\x01 \x01(\x05R\x0etotalDelivered\x12&\n" +
 	"\x0ffailed_user_ids\x18\x02 \x03(\x03R\rfailedUserIds\"e\n" +
 	"\x18PushReceiptToUserRequest\x12\x17\n" +
@@ -848,11 +972,12 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\x05event\x18\x02 \x01(\v2\x19.api.im.v1.BotStreamEventR\x05event\"b\n" +
 	"\x1dPushBotStreamEventToUserReply\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12'\n" +
-	"\x0fdelivered_count\x18\x02 \x01(\x05R\x0edeliveredCount2\xbf\x05\n" +
+	"\x0fdelivered_count\x18\x02 \x01(\x05R\x0edeliveredCount2\x9c\x06\n" +
 	"\vPushService\x12F\n" +
 	"\n" +
 	"PushToUser\x12\x1c.api.im.v1.PushToUserRequest\x1a\x1a.api.im.v1.PushToUserReply\x12X\n" +
 	"\x10BatchPushToUsers\x12\".api.im.v1.BatchPushToUsersRequest\x1a .api.im.v1.BatchPushToUsersReply\x12[\n" +
+	"\x11BatchPushMessages\x12#.api.im.v1.BatchPushMessagesRequest\x1a!.api.im.v1.BatchPushMessagesReply\x12[\n" +
 	"\x11PushReceiptToUser\x12#.api.im.v1.PushReceiptToUserRequest\x1a!.api.im.v1.PushReceiptToUserReply\x12m\n" +
 	"\x17BatchPushReceiptToUsers\x12).api.im.v1.BatchPushReceiptToUsersRequest\x1a'.api.im.v1.BatchPushReceiptToUsersReply\x12p\n" +
 	"\x18BatchPushReceiptsToUsers\x12*.api.im.v1.BatchPushReceiptsToUsersRequest\x1a(.api.im.v1.BatchPushReceiptsToUsersReply\x12^\n" +
@@ -871,57 +996,62 @@ func file_im_v1_push_proto_rawDescGZIP() []byte {
 	return file_im_v1_push_proto_rawDescData
 }
 
-var file_im_v1_push_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_im_v1_push_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_im_v1_push_proto_goTypes = []any{
 	(*PushToUserRequest)(nil),               // 0: api.im.v1.PushToUserRequest
 	(*PushToUserReply)(nil),                 // 1: api.im.v1.PushToUserReply
 	(*BatchPushToUsersRequest)(nil),         // 2: api.im.v1.BatchPushToUsersRequest
 	(*BatchPushToUsersReply)(nil),           // 3: api.im.v1.BatchPushToUsersReply
-	(*PushReceiptToUserRequest)(nil),        // 4: api.im.v1.PushReceiptToUserRequest
-	(*PushReceiptToUserReply)(nil),          // 5: api.im.v1.PushReceiptToUserReply
-	(*BatchPushReceiptToUsersRequest)(nil),  // 6: api.im.v1.BatchPushReceiptToUsersRequest
-	(*BatchPushReceiptToUsersReply)(nil),    // 7: api.im.v1.BatchPushReceiptToUsersReply
-	(*ReceiptBatchItem)(nil),                // 8: api.im.v1.ReceiptBatchItem
-	(*BatchPushReceiptsToUsersRequest)(nil), // 9: api.im.v1.BatchPushReceiptsToUsersRequest
-	(*BatchPushReceiptsToUsersReply)(nil),   // 10: api.im.v1.BatchPushReceiptsToUsersReply
-	(*PushRunEventToUserRequest)(nil),       // 11: api.im.v1.PushRunEventToUserRequest
-	(*PushRunEventToUserReply)(nil),         // 12: api.im.v1.PushRunEventToUserReply
-	(*PushBotStreamEventToUserRequest)(nil), // 13: api.im.v1.PushBotStreamEventToUserRequest
-	(*PushBotStreamEventToUserReply)(nil),   // 14: api.im.v1.PushBotStreamEventToUserReply
-	(*MessagePush)(nil),                     // 15: api.im.v1.MessagePush
-	(*SendReceipt)(nil),                     // 16: api.im.v1.SendReceipt
-	(*AgentRunEvent)(nil),                   // 17: api.im.v1.AgentRunEvent
-	(*BotStreamEvent)(nil),                  // 18: api.im.v1.BotStreamEvent
+	(*BatchPushMessagesRequest)(nil),        // 4: api.im.v1.BatchPushMessagesRequest
+	(*BatchPushMessagesReply)(nil),          // 5: api.im.v1.BatchPushMessagesReply
+	(*PushReceiptToUserRequest)(nil),        // 6: api.im.v1.PushReceiptToUserRequest
+	(*PushReceiptToUserReply)(nil),          // 7: api.im.v1.PushReceiptToUserReply
+	(*BatchPushReceiptToUsersRequest)(nil),  // 8: api.im.v1.BatchPushReceiptToUsersRequest
+	(*BatchPushReceiptToUsersReply)(nil),    // 9: api.im.v1.BatchPushReceiptToUsersReply
+	(*ReceiptBatchItem)(nil),                // 10: api.im.v1.ReceiptBatchItem
+	(*BatchPushReceiptsToUsersRequest)(nil), // 11: api.im.v1.BatchPushReceiptsToUsersRequest
+	(*BatchPushReceiptsToUsersReply)(nil),   // 12: api.im.v1.BatchPushReceiptsToUsersReply
+	(*PushRunEventToUserRequest)(nil),       // 13: api.im.v1.PushRunEventToUserRequest
+	(*PushRunEventToUserReply)(nil),         // 14: api.im.v1.PushRunEventToUserReply
+	(*PushBotStreamEventToUserRequest)(nil), // 15: api.im.v1.PushBotStreamEventToUserRequest
+	(*PushBotStreamEventToUserReply)(nil),   // 16: api.im.v1.PushBotStreamEventToUserReply
+	(*MessagePush)(nil),                     // 17: api.im.v1.MessagePush
+	(*SendReceipt)(nil),                     // 18: api.im.v1.SendReceipt
+	(*AgentRunEvent)(nil),                   // 19: api.im.v1.AgentRunEvent
+	(*BotStreamEvent)(nil),                  // 20: api.im.v1.BotStreamEvent
 }
 var file_im_v1_push_proto_depIdxs = []int32{
-	15, // 0: api.im.v1.PushToUserRequest.message:type_name -> api.im.v1.MessagePush
-	15, // 1: api.im.v1.BatchPushToUsersRequest.message:type_name -> api.im.v1.MessagePush
-	16, // 2: api.im.v1.PushReceiptToUserRequest.receipt:type_name -> api.im.v1.SendReceipt
-	16, // 3: api.im.v1.BatchPushReceiptToUsersRequest.receipt:type_name -> api.im.v1.SendReceipt
-	16, // 4: api.im.v1.ReceiptBatchItem.receipt:type_name -> api.im.v1.SendReceipt
-	8,  // 5: api.im.v1.BatchPushReceiptsToUsersRequest.items:type_name -> api.im.v1.ReceiptBatchItem
-	8,  // 6: api.im.v1.BatchPushReceiptsToUsersReply.failed_items:type_name -> api.im.v1.ReceiptBatchItem
-	17, // 7: api.im.v1.PushRunEventToUserRequest.event:type_name -> api.im.v1.AgentRunEvent
-	18, // 8: api.im.v1.PushBotStreamEventToUserRequest.event:type_name -> api.im.v1.BotStreamEvent
-	0,  // 9: api.im.v1.PushService.PushToUser:input_type -> api.im.v1.PushToUserRequest
-	2,  // 10: api.im.v1.PushService.BatchPushToUsers:input_type -> api.im.v1.BatchPushToUsersRequest
-	4,  // 11: api.im.v1.PushService.PushReceiptToUser:input_type -> api.im.v1.PushReceiptToUserRequest
-	6,  // 12: api.im.v1.PushService.BatchPushReceiptToUsers:input_type -> api.im.v1.BatchPushReceiptToUsersRequest
-	9,  // 13: api.im.v1.PushService.BatchPushReceiptsToUsers:input_type -> api.im.v1.BatchPushReceiptsToUsersRequest
-	11, // 14: api.im.v1.PushService.PushRunEventToUser:input_type -> api.im.v1.PushRunEventToUserRequest
-	13, // 15: api.im.v1.PushService.PushBotStreamEventToUser:input_type -> api.im.v1.PushBotStreamEventToUserRequest
-	1,  // 16: api.im.v1.PushService.PushToUser:output_type -> api.im.v1.PushToUserReply
-	3,  // 17: api.im.v1.PushService.BatchPushToUsers:output_type -> api.im.v1.BatchPushToUsersReply
-	5,  // 18: api.im.v1.PushService.PushReceiptToUser:output_type -> api.im.v1.PushReceiptToUserReply
-	7,  // 19: api.im.v1.PushService.BatchPushReceiptToUsers:output_type -> api.im.v1.BatchPushReceiptToUsersReply
-	10, // 20: api.im.v1.PushService.BatchPushReceiptsToUsers:output_type -> api.im.v1.BatchPushReceiptsToUsersReply
-	12, // 21: api.im.v1.PushService.PushRunEventToUser:output_type -> api.im.v1.PushRunEventToUserReply
-	14, // 22: api.im.v1.PushService.PushBotStreamEventToUser:output_type -> api.im.v1.PushBotStreamEventToUserReply
-	16, // [16:23] is the sub-list for method output_type
-	9,  // [9:16] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	17, // 0: api.im.v1.PushToUserRequest.message:type_name -> api.im.v1.MessagePush
+	17, // 1: api.im.v1.BatchPushToUsersRequest.message:type_name -> api.im.v1.MessagePush
+	17, // 2: api.im.v1.BatchPushMessagesRequest.messages:type_name -> api.im.v1.MessagePush
+	18, // 3: api.im.v1.PushReceiptToUserRequest.receipt:type_name -> api.im.v1.SendReceipt
+	18, // 4: api.im.v1.BatchPushReceiptToUsersRequest.receipt:type_name -> api.im.v1.SendReceipt
+	18, // 5: api.im.v1.ReceiptBatchItem.receipt:type_name -> api.im.v1.SendReceipt
+	10, // 6: api.im.v1.BatchPushReceiptsToUsersRequest.items:type_name -> api.im.v1.ReceiptBatchItem
+	10, // 7: api.im.v1.BatchPushReceiptsToUsersReply.failed_items:type_name -> api.im.v1.ReceiptBatchItem
+	19, // 8: api.im.v1.PushRunEventToUserRequest.event:type_name -> api.im.v1.AgentRunEvent
+	20, // 9: api.im.v1.PushBotStreamEventToUserRequest.event:type_name -> api.im.v1.BotStreamEvent
+	0,  // 10: api.im.v1.PushService.PushToUser:input_type -> api.im.v1.PushToUserRequest
+	2,  // 11: api.im.v1.PushService.BatchPushToUsers:input_type -> api.im.v1.BatchPushToUsersRequest
+	4,  // 12: api.im.v1.PushService.BatchPushMessages:input_type -> api.im.v1.BatchPushMessagesRequest
+	6,  // 13: api.im.v1.PushService.PushReceiptToUser:input_type -> api.im.v1.PushReceiptToUserRequest
+	8,  // 14: api.im.v1.PushService.BatchPushReceiptToUsers:input_type -> api.im.v1.BatchPushReceiptToUsersRequest
+	11, // 15: api.im.v1.PushService.BatchPushReceiptsToUsers:input_type -> api.im.v1.BatchPushReceiptsToUsersRequest
+	13, // 16: api.im.v1.PushService.PushRunEventToUser:input_type -> api.im.v1.PushRunEventToUserRequest
+	15, // 17: api.im.v1.PushService.PushBotStreamEventToUser:input_type -> api.im.v1.PushBotStreamEventToUserRequest
+	1,  // 18: api.im.v1.PushService.PushToUser:output_type -> api.im.v1.PushToUserReply
+	3,  // 19: api.im.v1.PushService.BatchPushToUsers:output_type -> api.im.v1.BatchPushToUsersReply
+	5,  // 20: api.im.v1.PushService.BatchPushMessages:output_type -> api.im.v1.BatchPushMessagesReply
+	7,  // 21: api.im.v1.PushService.PushReceiptToUser:output_type -> api.im.v1.PushReceiptToUserReply
+	9,  // 22: api.im.v1.PushService.BatchPushReceiptToUsers:output_type -> api.im.v1.BatchPushReceiptToUsersReply
+	12, // 23: api.im.v1.PushService.BatchPushReceiptsToUsers:output_type -> api.im.v1.BatchPushReceiptsToUsersReply
+	14, // 24: api.im.v1.PushService.PushRunEventToUser:output_type -> api.im.v1.PushRunEventToUserReply
+	16, // 25: api.im.v1.PushService.PushBotStreamEventToUser:output_type -> api.im.v1.PushBotStreamEventToUserReply
+	18, // [18:26] is the sub-list for method output_type
+	10, // [10:18] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_im_v1_push_proto_init() }
@@ -937,7 +1067,7 @@ func file_im_v1_push_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_v1_push_proto_rawDesc), len(file_im_v1_push_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

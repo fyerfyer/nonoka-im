@@ -1,0 +1,337 @@
+# Scale-demo infrastructure for deploy/compose/scale.yml.
+#
+# This fragment is included, not run on its own. Relative paths are resolved
+# from this file's directory (deploy/compose/base): sibling deploy/compose
+# assets use "../", repository-root assets use "../../..".
+#
+# Resource limits are env-overridable so the same file runs on a laptop or a
+# 32-vCPU host. Reservations are advisory outside Swarm but keep intent visible.
+
+x-mongo-resources: &mongo-resources
+  deploy:
+    resources:
+      limits:
+        cpus: "${MONGO_CPUS:-1}"
+        memory: "${MONGO_MEMORY:-2g}"
+      reservations:
+        cpus: "${MONGO_CPU_RESERVATION:-0.25}"
+        memory: "${MONGO_MEMORY_RESERVATION:-512m}"
+x-kafka-resources: &kafka-resources
+  deploy:
+    resources:
+      limits:
+        cpus: "${KAFKA_CPUS:-2}"
+        memory: "${KAFKA_MEMORY:-3g}"
+      reservations:
+        cpus: "${KAFKA_CPU_RESERVATION:-0.5}"
+        memory: "${KAFKA_MEMORY_RESERVATION:-1g}"
+x-postgres-resources: &postgres-resources
+  deploy:
+    resources:
+      limits:
+        cpus: "${POSTGRES_CPUS:-2}"
+        memory: "${POSTGRES_MEMORY:-2g}"
+      reservations:
+        cpus: "${POSTGRES_CPU_RESERVATION:-0.5}"
+        memory: "${POSTGRES_MEMORY_RESERVATION:-256m}"
+x-redis-resources: &redis-resources
+  deploy:
+    resources:
+      limits:
+        cpus: "${REDIS_CPUS:-1}"
+        memory: "${REDIS_MEMORY:-512m}"
+      reservations:
+        cpus: "${REDIS_CPU_RESERVATION:-0.1}"
+        memory: "${REDIS_MEMORY_RESERVATION:-64m}"
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    hostname: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD-SHELL", "cub zk-ready localhost 2181 5"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    networks: [nonoka]
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    hostname: kafka
+    restart: unless-stopped
+    <<: *kafka-resources
+    depends_on:
+      zookeeper: {condition: service_healthy}
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
+      # Topics are created by kafka-init with explicit partition counts so
+      # deployments do not silently inherit broker auto-create defaults.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
+      KAFKA_DEFAULT_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS:-168}
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19092"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    networks: [nonoka]
+  # One-shot topic bootstrap. kafka-topics is idempotent: it creates missing
+  # topics and only ever increases partition counts. Keep KAFKA_NUM_PARTITIONS in
+  # sync with data.kafka.partitions in configs/config.scale.yaml.
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      kafka: {condition: service_healthy}
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+      KAFKA_TOPICS: ${KAFKA_TOPICS:-im-messages im-messages-dlq agent-events agent-events-dlq}
+      KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
+      KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
+      # Unset means: 2 when RF >= 2, otherwise 1. Override explicitly in HA.
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-}
+    entrypoint: ["/bin/bash", "/init-topics.sh"]
+    volumes:
+      - ../kafka/init-topics.sh:/init-topics.sh:ro
+    restart: "no"
+    networks: [nonoka]
+  postgres:
+    image: postgres:15-alpine
+    hostname: postgres
+    <<: *postgres-resources
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-500}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-128MB}
+    shm_size: "${POSTGRES_SHM_SIZE:-256mb}"
+    environment: {POSTGRES_USER: nonoka, POSTGRES_PASSWORD: nonoka, POSTGRES_DB: nonoka}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nonoka -d nonoka"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [nonoka]
+  redis:
+    image: redis:7-alpine
+    hostname: redis
+    <<: *redis-resources
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [nonoka]
+  # Optional transaction-mode pooler for demos that want to exercise a
+  # PgBouncer-style connection budget. Enable with --profile pgbouncer and
+  # point data.database.source at host=pgbouncer port=6432 (see
+  # deploy/compose/README.md). Never route schema migrations through it.
+  # Configuration is rendered from env by the image; pgbouncer.ini next to this
+  # file is a reference for non-container / managed poolers.
+  pgbouncer:
+    # Pinned for reproducibility; 1.26.1 includes the October 2026 SCRAM
+    # authentication fixes. Bump deliberately after testing the admin console
+    # and pgx prepared-statement behaviour.
+    image: edoburu/pgbouncer:v1.26.1-p0
+    hostname: pgbouncer
+    profiles: ["pgbouncer"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      LISTEN_PORT: "6432"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: nonoka
+      DB_PASSWORD: nonoka
+      DB_NAME: nonoka
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      ADMIN_USERS: nonoka
+      STATS_USERS: nonoka
+      MAX_CLIENT_CONN: ${PGBOUNCER_MAX_CLIENT_CONN:-1000}
+      DEFAULT_POOL_SIZE: ${PGBOUNCER_DEFAULT_POOL_SIZE:-25}
+      MIN_POOL_SIZE: ${PGBOUNCER_MIN_POOL_SIZE:-5}
+      RESERVE_POOL_SIZE: ${PGBOUNCER_RESERVE_POOL_SIZE:-10}
+      RESERVE_POOL_TIMEOUT: ${PGBOUNCER_RESERVE_POOL_TIMEOUT:-3}
+      MAX_DB_CONNECTIONS: ${PGBOUNCER_MAX_DB_CONNECTIONS:-100}
+      MAX_USER_CONNECTIONS: ${PGBOUNCER_MAX_USER_CONNECTIONS:-100}
+      SERVER_IDLE_TIMEOUT: ${PGBOUNCER_SERVER_IDLE_TIMEOUT:-60}
+      SERVER_LIFETIME: ${PGBOUNCER_SERVER_LIFETIME:-3600}
+      QUERY_WAIT_TIMEOUT: ${PGBOUNCER_QUERY_WAIT_TIMEOUT:-30}
+      MAX_PREPARED_STATEMENTS: ${PGBOUNCER_MAX_PREPARED_STATEMENTS:-200}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U nonoka -d nonoka"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [nonoka]
+  # Three-node replica set. Writes still go to the primary, but the deployment
+  # survives a primary failure and reads can be moved to secondaries later.
+  mongo-1:
+    image: mongo:7
+    hostname: mongo-1
+    <<: *mongo-resources
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "${MONGO_WIREDTIGER_CACHE_GB:-0.5}"]
+    ulimits:
+      nofile: {soft: 64000, hard: 64000}
+    volumes: [mongo1_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [nonoka]
+  mongo-2:
+    image: mongo:7
+    hostname: mongo-2
+    <<: *mongo-resources
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "${MONGO_WIREDTIGER_CACHE_GB:-0.5}"]
+    ulimits:
+      nofile: {soft: 64000, hard: 64000}
+    volumes: [mongo2_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [nonoka]
+  mongo-3:
+    image: mongo:7
+    hostname: mongo-3
+    <<: *mongo-resources
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "${MONGO_WIREDTIGER_CACHE_GB:-0.5}"]
+    ulimits:
+      nofile: {soft: 64000, hard: 64000}
+    volumes: [mongo3_data:/data/db]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [nonoka]
+  mongo-init:
+    image: mongo:7
+    depends_on:
+      mongo-1: {condition: service_healthy}
+      mongo-2: {condition: service_healthy}
+      mongo-3: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        until mongosh --host mongo-1 --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; do sleep 1; done
+        mongosh --host mongo-1 --quiet --eval '
+          try {
+            rs.status().ok
+          } catch (e) {
+            rs.initiate({
+              _id: "rs0",
+              members: [
+                {_id: 0, host: "mongo-1:27017"},
+                {_id: 1, host: "mongo-2:27017"},
+                {_id: 2, host: "mongo-3:27017"}
+              ]
+            })
+          }'
+        until mongosh --host mongo-1 --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; do sleep 1; done
+    networks: [nonoka]
+  openfga-postgres:
+    image: postgres:15-alpine
+    hostname: openfga-postgres
+    environment: {POSTGRES_USER: openfga, POSTGRES_PASSWORD: openfga, POSTGRES_DB: openfga}
+    volumes: [openfga_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openfga -d openfga"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [nonoka]
+  openfga-migrate:
+    image: openfga/openfga:v1.8.0
+    command: migrate
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@openfga-postgres:5432/openfga?sslmode=disable
+    depends_on:
+      openfga-postgres: {condition: service_healthy}
+    networks: [nonoka]
+  openfga:
+    image: openfga/openfga:v1.8.0
+    hostname: openfga
+    command: run
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@openfga-postgres:5432/openfga?sslmode=disable
+      OPENFGA_HTTP_ADDR: 0.0.0.0:8080
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: nonoka-openfga-dev-key
+    depends_on:
+      openfga-migrate: {condition: service_completed_successfully}
+    networks: [nonoka]
+  meilisearch:
+    image: getmeili/meilisearch:v1.12.0
+    hostname: meilisearch
+    environment:
+      MEILI_MASTER_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    volumes: [meilisearch_data:/meili_data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7700/health | grep -q available"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [nonoka]
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    hostname: jaeger
+    environment: {COLLECTOR_OTLP_ENABLED: "true"}
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
+    networks: [nonoka]
+  bifrost:
+    image: maximhq/bifrost:v2.4.0
+    hostname: bifrost
+    restart: unless-stopped
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      BIFROST_ENCRYPTION_KEY: ${BIFROST_ENCRYPTION_KEY:-nonoka-bifrost-encryption-key-32b}
+      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+    ports: ["127.0.0.1:8088:8080"]
+    volumes:
+      - ../../../configs/bifrost/config.json:/app/data/config.json:ro
+      - bifrost_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [nonoka]
+
+volumes:
+  postgres_data:
+  mongo1_data:
+  mongo2_data:
+  mongo3_data:
+  openfga_data:
+  bifrost_data:
+  meilisearch_data:

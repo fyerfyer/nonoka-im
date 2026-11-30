@@ -169,17 +169,25 @@ type batchWriterStub struct {
 	batchErr  error
 }
 
-func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) (int, bool, error) {
+func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	if w.batchErr != nil {
-		return 0, false, w.batchErr
+		return nil, false, w.batchErr
 	}
 	cp := make([]*domain.Message, len(msgs))
 	copy(cp, msgs)
 	w.batches = append(w.batches, cp)
-	if w.inserted > 0 {
-		return w.inserted, w.duplicate, nil
+	n := w.inserted
+	if n <= 0 {
+		n = len(msgs)
 	}
-	return len(msgs), w.duplicate, nil
+	if n > len(msgs) {
+		n = len(msgs)
+	}
+	inserted := make([]int, n)
+	for i := range inserted {
+		inserted[i] = i
+	}
+	return inserted, w.duplicate, nil
 }
 
 func (w *batchWriterStub) SaveMentionInbox(_ context.Context, _ *domain.Message, ids []int64) error {
@@ -228,18 +236,27 @@ func TestHandleIncomingGroupBatchUsesOneInsertMany(t *testing.T) {
 	}
 }
 
-func TestHandleIncomingGroupBatchFallsBackOnPartialWrite(t *testing.T) {
+func TestHandleIncomingGroupBatchKeepsInsertedSubsetOfMixedBatch(t *testing.T) {
 	writer := &batchWriterStub{inserted: 1}
 	svc := &MessageService{
 		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
 		GroupMembers: memberReaderStub{members: []int64{1}},
 	}
-	_, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
 		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
 		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "b"},
 	})
-	if err == nil {
-		t.Fatal("partial batch insert should return an error so the consumer can fall back")
+	if err != nil {
+		t.Fatalf("mixed batch should keep the inserted subset: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %d, want 2", len(results))
+	}
+	if results[0].Duplicate {
+		t.Fatal("first message was inserted and must be pushed")
+	}
+	if !results[1].Duplicate {
+		t.Fatal("second message was a duplicate and must not be pushed")
 	}
 }
 
@@ -251,5 +268,52 @@ func TestHandleIncomingGroupBatchRejectsMixedTopics(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("mixed-topic batch should be rejected")
+	}
+}
+
+func TestMessageServiceRejectsTooManyMentions(t *testing.T) {
+	svc := &MessageService{Authorizer: testAuthorizer{}}
+	_, err := svc.Send(context.Background(), SendRequest{
+		ActorID: 1, Topic: "p2p_1_2", ClientMsgID: "too-many-mentions",
+		Type: domain.MessageTypeText, Content: []byte("x"),
+		MentionedIDs: make([]int64, maxMentionedUsers+1),
+	})
+	if !errors.Is(err, ErrTooManyMentions) {
+		t.Fatalf("Send error = %v, want ErrTooManyMentions", err)
+	}
+}
+
+type recordingReadStatusReader struct {
+	MessageReader
+	topic string
+}
+
+func (r *recordingReadStatusReader) UpdateReadStatus(_ context.Context, _ int64, topic string, _ uint64) error {
+	r.topic = topic
+	return nil
+}
+
+type recordingConversationRepo struct {
+	ConversationRepository
+	topic string
+}
+
+func (r *recordingConversationRepo) MarkRead(_ context.Context, _ int64, topic string, _ uint64) error {
+	r.topic = topic
+	return nil
+}
+
+func TestQueryServiceMarkReadNormalizesAndUpdatesConversation(t *testing.T) {
+	reader := &recordingReadStatusReader{}
+	conversations := &recordingConversationRepo{}
+	svc := &QueryService{Reader: reader, Conversations: conversations}
+	if err := svc.MarkRead(context.Background(), 2, "p2p_2_1", 7); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	if reader.topic != "p2p_1_2" {
+		t.Fatalf("reader topic = %q, want normalized p2p_1_2", reader.topic)
+	}
+	if conversations.topic != "p2p_1_2" {
+		t.Fatalf("conversation topic = %q, want normalized p2p_1_2", conversations.topic)
 	}
 }

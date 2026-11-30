@@ -26,6 +26,7 @@ type Metrics struct {
 	PushLatency           prometheus.Histogram
 	GatewayPushDropped    prometheus.Counter
 	GatewayControlDropped prometheus.Counter
+	GatewayReceiptDropped prometheus.Counter
 
 	// MsgWorker consumption metrics.
 	MessagesConsumed  prometheus.Counter
@@ -37,11 +38,14 @@ type Metrics struct {
 	MongoOpsTotal *prometheus.CounterVec
 
 	// MsgWorker push metrics.
-	PushAttemptsTotal prometheus.Counter
-	PushFailedTotal   prometheus.Counter
-	PushRetryTotal    prometheus.Counter
-	PushDroppedTotal  prometheus.Counter
-	GrpcPushLatency   prometheus.Histogram
+	PushAttemptsTotal  prometheus.Counter
+	PushFailedTotal    prometheus.Counter
+	PushRetryTotal     prometheus.Counter
+	PushDroppedTotal   prometheus.Counter
+	GrpcPushLatency    prometheus.Histogram
+	PushBatchTotal     prometheus.Counter
+	PushBatchSize      prometheus.Histogram
+	PushBatchFallbacks prometheus.Counter
 
 	// Kafka lag and conversation coalescing.
 	KafkaLag             prometheus.Gauge
@@ -122,6 +126,12 @@ func NewMetrics() *Metrics {
 			Subsystem: "gateway",
 			Name:      "control_dropped_total",
 			Help:      "Control frames (ACK/auth/heartbeat/receipts) dropped because a slow connection's control queue was full.",
+		}),
+		GatewayReceiptDropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "receipt_dropped_total",
+			Help:      "Inbound ACK/read-receipt tasks dropped because the receipt worker pool was full.",
 		}),
 		MessagesConsumed: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
@@ -216,6 +226,25 @@ func NewMetrics() *Metrics {
 			Help:      "Latency of gRPC push from msgworker to gateway.",
 			Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 16),
 		}),
+		PushBatchTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_batch_total",
+			Help:      "Internal batch-push RPCs attempted by msgworker.",
+		}),
+		PushBatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_batch_size",
+			Help:      "Number of messages carried by one internal batch-push RPC.",
+			Buckets:   []float64{1, 2, 4, 8, 16, 32, 64},
+		}),
+		PushBatchFallbacks: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "push_batch_fallbacks_total",
+			Help:      "Batch-push attempts that fell back to per-message delivery.",
+		}),
 		AgentOutboxPending: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "pending",
 			Help: "Agent trigger outbox rows waiting to be published.",
@@ -267,6 +296,7 @@ func NewMetrics() *Metrics {
 		m.PushLatency,
 		m.GatewayPushDropped,
 		m.GatewayControlDropped,
+		m.GatewayReceiptDropped,
 		m.MessagesConsumed,
 		m.MessagesProcessed,
 		m.MessagesDuplicate,
@@ -277,6 +307,9 @@ func NewMetrics() *Metrics {
 		m.PushRetryTotal,
 		m.PushDroppedTotal,
 		m.GrpcPushLatency,
+		m.PushBatchTotal,
+		m.PushBatchSize,
+		m.PushBatchFallbacks,
 		m.KafkaLag,
 		m.ConversationPending,
 		m.ConversationDropped,
@@ -400,6 +433,27 @@ func (m *Metrics) IncPushAttempts() {
 	}
 }
 
+// IncPushBatch increments the internal batch-push attempt counter.
+func (m *Metrics) IncPushBatch() {
+	if m != nil && m.PushBatchTotal != nil {
+		m.PushBatchTotal.Inc()
+	}
+}
+
+// ObservePushBatchSize records the message count of one batch-push RPC.
+func (m *Metrics) ObservePushBatchSize(v float64) {
+	if m != nil && m.PushBatchSize != nil {
+		m.PushBatchSize.Observe(v)
+	}
+}
+
+// IncPushBatchFallback counts a batch that fell back to per-message delivery.
+func (m *Metrics) IncPushBatchFallback() {
+	if m != nil && m.PushBatchFallbacks != nil {
+		m.PushBatchFallbacks.Inc()
+	}
+}
+
 // IncPushFailed increments the push failed counter if metrics is non-nil.
 func (m *Metrics) IncPushFailed() {
 	if m != nil && m.PushFailedTotal != nil {
@@ -419,6 +473,14 @@ func (m *Metrics) IncPushRetry() {
 func (m *Metrics) IncGatewayPushDropped() {
 	if m != nil && m.GatewayPushDropped != nil {
 		m.GatewayPushDropped.Inc()
+	}
+}
+
+// IncGatewayReceiptDropped counts an inbound receipt task dropped because the
+// bounded receipt worker pool was full.
+func (m *Metrics) IncGatewayReceiptDropped() {
+	if m != nil && m.GatewayReceiptDropped != nil {
+		m.GatewayReceiptDropped.Inc()
 	}
 }
 

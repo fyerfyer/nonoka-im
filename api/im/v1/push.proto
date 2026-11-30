@@ -13,6 +13,10 @@ service PushService {
   rpc PushToUser (PushToUserRequest) returns (PushToUserReply);
   // BatchPushToUsers delivers messages to multiple users in one call.
   rpc BatchPushToUsers (BatchPushToUsersRequest) returns (BatchPushToUsersReply);
+  // BatchPushMessages delivers an ordered batch of messages from one topic to
+  // the same set of users in one internal call. It is used by MsgWorker to
+  // reduce gRPC/routing overhead for hot groups; it is not a client protocol.
+  rpc BatchPushMessages (BatchPushMessagesRequest) returns (BatchPushMessagesReply);
   // PushReceiptToUser delivers a send receipt to all online devices of a user.
   rpc PushReceiptToUser (PushReceiptToUserRequest) returns (PushReceiptToUserReply);
   // BatchPushReceiptToUsers delivers the SAME send receipt to multiple users in one call.
@@ -47,6 +51,22 @@ message BatchPushToUsersRequest {
 
 message BatchPushToUsersReply {
   int32 total_delivered = 1;
+  repeated int64 failed_user_ids = 2;
+}
+
+// BatchPushMessagesRequest carries multiple messages for one topic and the
+// recipient set shared by all of them. Messages are applied per user in slice
+// order, which preserves topic_seq order on each connection.
+message BatchPushMessagesRequest {
+  string topic = 1;
+  repeated MessagePush messages = 2;
+  repeated int64 user_ids = 3;
+}
+
+message BatchPushMessagesReply {
+  // Successful (user, message) frame enqueues.
+  int32 total_delivered = 1;
+  // Users for which no device accepted the full ordered batch.
   repeated int64 failed_user_ids = 2;
 }
 

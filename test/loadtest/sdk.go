@@ -17,11 +17,16 @@ import (
 var firstSDKError atomic.Bool
 
 type sdkUser struct {
-	id      int64
-	client  *sdk.Client
-	events  <-chan sdk.RealtimeEvent
-	cancel  func()
-	sendSem chan struct{}
+	id          int64
+	globalIndex int
+	token       string
+	client      *sdk.Client
+	events      <-chan sdk.RealtimeEvent
+	cancel      func()
+	sendSem     chan struct{}
+
+	// scheduler is the measured-window scheduler (nil during warmup).
+	scheduler *sendScheduler
 }
 
 type latencyCollector struct {
@@ -71,14 +76,14 @@ func runSDKLoad(wsURLs []string) {
 		*baseURL, wsURLs, *users, *duration, *msgRate, *msgSize)
 
 	ctx := context.Background()
-	creds, authFailures := loadCredentials()
+	creds, authFailures, totalUsers := loadCredentials()
+	assigned := len(creds)
 
-	ring := make([]*sdkUser, *users)
+	ring := make([]*sdkUser, assigned)
 	var connectFailures int64
 	connectSem := make(chan struct{}, *setupConc)
 	var connectWg sync.WaitGroup
-	for i := 0; i < *users && i < len(creds); i++ {
-		rec := creds[i]
+	for i, rec := range creds {
 		if rec.token == "" {
 			continue
 		}
@@ -120,7 +125,8 @@ func runSDKLoad(wsURLs []string) {
 				capacity = 16
 			}
 			ring[idx] = &sdkUser{
-				id: rec.userID, client: client, events: events, cancel: cancel,
+				id: rec.userID, globalIndex: rec.index, token: rec.token,
+				client: client, events: events, cancel: cancel,
 				sendSem: make(chan struct{}, capacity),
 			}
 		}(i, rec)
@@ -133,8 +139,8 @@ func runSDKLoad(wsURLs []string) {
 			active++
 		}
 	}
-	fmt.Printf("SDK active clients: %d/%d\n", active, *users)
-	if active < 2 {
+	fmt.Printf("SDK active clients: %d/%d (assigned to this process; total users %d)\n", active, assigned, totalUsers)
+	if active < 1 || (*chatMode == "p2p" && active < 2) {
 		fmt.Println("not enough active SDK clients")
 		os.Exit(1)
 	}
@@ -150,13 +156,13 @@ func runSDKLoad(wsURLs []string) {
 				memberIDs = append(memberIDs, user.id)
 			}
 		}
-		group, err := ring[firstActiveSDKUser(ring)].client.Groups.Create(ctx, "sdk-loadtest-group", memberIDs)
+		first := firstActiveSDKUser(ring)
+		topic, err := resolveGroupTopic(ctx, ring[first].token, memberIDs)
 		if err != nil {
 			fmt.Printf("create sdk loadtest group: %v\n", err)
 			os.Exit(1)
 		}
-		groupTopic = group.Topic
-		fmt.Printf("SDK group topic: %s (%d members)\n", groupTopic, len(memberIDs))
+		groupTopic = topic
 	}
 
 	eventCtx, eventCancel := context.WithCancel(ctx)
@@ -171,7 +177,10 @@ func runSDKLoad(wsURLs []string) {
 		go reconnectStorm(eventCtx, ring, &reconnects, &connectFailures)
 	}
 
+	interval := sendInterval(*msgRate)
+
 	fmt.Println("Warming up...")
+	warmupStart := time.Now()
 	warmupCtx, warmupCancel := context.WithTimeout(eventCtx, *warmup)
 	var warmupWg sync.WaitGroup
 	var sendWG sync.WaitGroup
@@ -179,11 +188,12 @@ func runSDKLoad(wsURLs []string) {
 		if user == nil {
 			continue
 		}
+		sched := newSendScheduler(warmupStart, *warmup, interval, user.globalIndex, totalUsers, *smooth)
 		warmupWg.Add(1)
-		go func(idx int, item *sdkUser) {
+		go func(idx int, item *sdkUser, s *sendScheduler) {
 			defer warmupWg.Done()
-			item.sendLoop(warmupCtx, idx, ring, groupTopic, true, collector, starts, &totalSent, &totalAcked, &sendFailures, &sendWG)
-		}(i, user)
+			item.sendLoop(warmupCtx, s, idx, ring, groupTopic, true, collector, starts, &totalSent, &totalAcked, &sendFailures, &sendWG)
+		}(i, user, sched)
 	}
 	warmupWg.Wait()
 	warmupCancel()
@@ -196,17 +206,20 @@ func runSDKLoad(wsURLs []string) {
 	starts.Range(func(key, _ any) bool { starts.Delete(key); return true })
 
 	fmt.Println("SDK load test running...")
+	testStart := time.Now()
 	testCtx, testCancel := context.WithTimeout(eventCtx, *duration)
 	var testWg sync.WaitGroup
 	for i, user := range ring {
 		if user == nil {
 			continue
 		}
+		sched := newSendScheduler(testStart, *duration, interval, user.globalIndex, totalUsers, *smooth)
+		user.scheduler = sched
 		testWg.Add(1)
-		go func(idx int, item *sdkUser) {
+		go func(idx int, item *sdkUser, s *sendScheduler) {
 			defer testWg.Done()
-			item.sendLoop(testCtx, idx, ring, groupTopic, false, collector, starts, &totalSent, &totalAcked, &sendFailures, &sendWG)
-		}(i, user)
+			item.sendLoop(testCtx, s, idx, ring, groupTopic, false, collector, starts, &totalSent, &totalAcked, &sendFailures, &sendWG)
+		}(i, user, sched)
 	}
 	testWg.Wait()
 	sendWG.Wait()
@@ -231,15 +244,15 @@ func runSDKLoad(wsURLs []string) {
 
 	ack, push, receipt := collector.snapshot()
 	final := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
-	report := summary{
-		Users: active, DurationSec: duration.Seconds(), MsgRatePerUser: *msgRate, MsgSize: *msgSize,
-		TotalSent: final.Sent, TotalAcked: final.Acked,
-		TotalPushed: final.Pushed, TotalReceipts: final.Receipts,
-		Reconnects:   atomic.LoadInt64(&reconnects),
-		SendFailures: final.SendFailures, AuthFailures: authFailures,
-		ConnectFailures: atomic.LoadInt64(&connectFailures),
-		AckLatency:      computeLatencies(ack), PushLatency: computeLatencies(push), ReceiptLatency: computeLatencies(receipt),
+	var schedulers []*sendScheduler
+	for _, user := range ring {
+		if user != nil {
+			schedulers = append(schedulers, user.scheduler)
+		}
 	}
+	report := newSummary(active, totalUsers, assigned, atomic.LoadInt64(&reconnects),
+		authFailures, atomic.LoadInt64(&connectFailures), final, ack, push, receipt,
+		collectSchedulerStats(schedulers))
 	if *cooldown > 0 {
 		report.CooldownSec = (*cooldown).Seconds()
 		report.CooldownDrain = &cooldownReport{
@@ -289,28 +302,24 @@ func (u *sdkUser) eventLoop(ctx context.Context, collector *latencyCollector, st
 	}
 }
 
-func (u *sdkUser) sendLoop(ctx context.Context, idx int, ring []*sdkUser, groupTopic string, warmup bool, collector *latencyCollector, starts *sync.Map, totalSent, totalAcked, sendFailures *int64, sendWG *sync.WaitGroup) {
-	interval := time.Duration(float64(time.Second) / *msgRate)
-	if interval <= 0 {
-		interval = time.Millisecond
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+func (u *sdkUser) sendLoop(ctx context.Context, sched *sendScheduler, idx int, ring []*sdkUser, groupTopic string, warmup bool, collector *latencyCollector, starts *sync.Map, totalSent, totalAcked, sendFailures *int64, sendWG *sync.WaitGroup) {
+	defer sched.Close()
 	content := make([]byte, *msgSize)
 	for i := range content {
 		content[i] = byte('a' + i%26)
 	}
 	for {
-		select {
-		case <-ctx.Done():
+		if !sched.Wait(ctx) {
 			return
-		case <-ticker.C:
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		receiver := pickSDKReceiver(idx, ring, u.id)
 		if groupTopic == "" && receiver == nil {
 			continue
 		}
-		clientID := fmt.Sprintf("sdkl-%d-%d-%d", idx, time.Now().UnixNano(), u.id)
+		clientID := fmt.Sprintf("sdkl-%d-%d-%d", u.globalIndex, time.Now().UnixNano(), u.id)
 		topic := groupTopic
 		if topic == "" {
 			topic = fmt.Sprintf("p2p_%d_%d", min64(u.id, receiver.id), max64(u.id, receiver.id))
@@ -408,19 +417,6 @@ func firstActiveSDKUser(ring []*sdkUser) int {
 		}
 	}
 	return 0
-}
-
-func createGroupTopic(ctx context.Context, token string, memberIDs []int64) (string, error) {
-	client, err := sdk.New(sdk.Config{BaseURL: *baseURL, TokenSource: sdk.StaticToken(token)})
-	if err != nil {
-		return "", err
-	}
-	defer client.Close()
-	group, err := client.Groups.Create(ctx, "loadtest-group", memberIDs)
-	if err != nil {
-		return "", err
-	}
-	return group.Topic, nil
 }
 
 func reconnectStorm(ctx context.Context, ring []*sdkUser, reconnects, failures *int64) {

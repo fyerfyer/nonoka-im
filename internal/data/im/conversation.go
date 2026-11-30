@@ -3,6 +3,7 @@ package imdata
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,9 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	if len(unique) == 0 {
 		return nil
 	}
+	// Deterministic row order prevents concurrent flushes for the same group
+	// from taking PostgreSQL row locks in opposite orders (deadlock 40P01).
+	slices.Sort(unique)
 
 	peerIDs := make(map[int64]int64, len(unique))
 	peerNames := make(map[int64]string, len(unique))

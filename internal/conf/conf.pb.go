@@ -752,9 +752,13 @@ type MsgworkerConfig struct {
 	ReceiptBatchSize int32 `protobuf:"varint,2,opt,name=receipt_batch_size,json=receiptBatchSize,proto3" json:"receipt_batch_size,omitempty"`
 	// Max time to wait before flushing receipt batch.
 	ReceiptBatchTimeout *durationpb.Duration `protobuf:"bytes,3,opt,name=receipt_batch_timeout,json=receiptBatchTimeout,proto3" json:"receipt_batch_timeout,omitempty"`
-	// Max number of group messages to batch before MongoDB insert.
+	// Max number of group messages to batch before MongoDB insert. Batching is
+	// opportunistic: the keyed dispatcher drains whatever is already queued.
 	GroupBatchSize int32 `protobuf:"varint,4,opt,name=group_batch_size,json=groupBatchSize,proto3" json:"group_batch_size,omitempty"`
-	// Max time to wait before flushing group message batch.
+	// Deprecated: no longer used. Batching has no fill-wait window; this field
+	// is kept so older configuration files still parse.
+	//
+	// Deprecated: Marked as deprecated in conf/conf.proto.
 	GroupBatchTimeout *durationpb.Duration `protobuf:"bytes,5,opt,name=group_batch_timeout,json=groupBatchTimeout,proto3" json:"group_batch_timeout,omitempty"`
 	// Number of concurrent persistence workers. This is independent of the
 	// Kafka partition count; each topic is still processed in order.
@@ -833,6 +837,7 @@ func (x *MsgworkerConfig) GetGroupBatchSize() int32 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in conf/conf.proto.
 func (x *MsgworkerConfig) GetGroupBatchTimeout() *durationpb.Duration {
 	if x != nil {
 		return x.GroupBatchTimeout
@@ -1930,13 +1935,13 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aGateway\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
-	"gatewayUrl\"\xc7\x05\n" +
+	"gatewayUrl\"\xcb\x05\n" +
 	"\x0fMsgworkerConfig\x12E\n" +
 	"\x11session_cache_ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0fsessionCacheTtl\x12,\n" +
 	"\x12receipt_batch_size\x18\x02 \x01(\x05R\x10receiptBatchSize\x12M\n" +
 	"\x15receipt_batch_timeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x13receiptBatchTimeout\x12(\n" +
-	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12I\n" +
-	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x11groupBatchTimeout\x12'\n" +
+	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12M\n" +
+	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationB\x02\x18\x01R\x11groupBatchTimeout\x12'\n" +
 	"\x0fpersist_workers\x18\x06 \x01(\x05R\x0epersistWorkers\x12,\n" +
 	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x120\n" +
 	"\x14group_fanout_buckets\x18\b \x01(\x05R\x12groupFanoutBuckets\x12,\n" +

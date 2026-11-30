@@ -1,0 +1,101 @@
+package integration
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	v1 "nonoka-im/api/im/v1"
+	mongostore "nonoka-im/internal/im/storage/mongo"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/protobuf/proto"
+)
+
+// TestGroupAckCoalescesDeliveryReceipts verifies the auto-ACK amplification
+// fix: two recipient ACKs for one group message produce one delivery receipt
+// to the sender (per gateway) and no per-recipient delivery_status rows.
+func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
+	ts := setupTestServer(t, true)
+	defer ts.stop()
+
+	suffix := time.Now().UnixNano()
+	tokenA, userA := registerAndLogin(t, fmt.Sprintf("group-ack-a-%d", suffix), "password123")
+	tokenB, userB := registerAndLogin(t, fmt.Sprintf("group-ack-b-%d", suffix), "password123")
+	tokenC, userC := registerAndLogin(t, fmt.Sprintf("group-ack-c-%d", suffix), "password123")
+
+	_, topic := createGroupHTTP(t, tokenA, fmt.Sprintf("group-ack-%d", suffix), userB, userC)
+
+	wsA := wsAuthConnect(t, tokenA, "group-ack-a-dev")
+	defer wsA.Close()
+	wsB := wsAuthConnect(t, tokenB, "group-ack-b-dev")
+	defer wsB.Close()
+	wsC := wsAuthConnect(t, tokenC, "group-ack-c-dev")
+	defer wsC.Close()
+
+	upstream := &v1.UpstreamMessage{
+		SenderId:    userA,
+		Topic:       topic,
+		MsgType:     int32(v1.MsgType_MSG_TYPE_TEXT),
+		Content:     []byte("ack coalescing"),
+		ClientMsgId: fmt.Sprintf("group-ack-msg-%d", suffix),
+		Timestamp:   time.Now().UnixMilli(),
+	}
+	data, err := proto.Marshal(upstream)
+	if err != nil {
+		t.Fatalf("marshal upstream: %v", err)
+	}
+	if err := ts.msgWorker.HandleMessage(context.Background(), []byte(topic), data, nil); err != nil {
+		t.Fatalf("handle group message: %v", err)
+	}
+
+	// Every member (including the sender) receives the notify.
+	_ = wsReadPacket(t, wsA, 3*time.Second)
+	pushB := wsReadPacket(t, wsB, 3*time.Second).GetNotify()
+	pushC := wsReadPacket(t, wsC, 3*time.Second).GetNotify()
+	if pushB == nil || pushC == nil {
+		t.Fatal("recipients did not receive the group notify")
+	}
+
+	wsSendPacket(t, wsB, &v1.Packet{
+		Cmd: v1.Command_CMD_ACK, Seq: 2,
+		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+			MsgId: pushB.GetMsgId(), Topic: topic, TopicSeq: pushB.GetTopicSeq(),
+		}},
+	})
+	wsSendPacket(t, wsC, &v1.Packet{
+		Cmd: v1.Command_CMD_ACK, Seq: 2,
+		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+			MsgId: pushC.GetMsgId(), Topic: topic, TopicSeq: pushC.GetTopicSeq(),
+		}},
+	})
+
+	var receipts int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		packet := wsReadPacketOrNil(t, wsA, 500*time.Millisecond)
+		if packet == nil {
+			break
+		}
+		if packet.GetCmd() == v1.Command_CMD_DELIVERY_RECEIPT {
+			receipts++
+		}
+	}
+	if receipts == 0 {
+		t.Fatal("sender did not receive a delivery receipt")
+	}
+	// Wait for the second ACK to be processed; it must not emit a second
+	// receipt for the same (topic, seq) on this gateway.
+	if packet := wsReadPacketOrNil(t, wsA, 1*time.Second); packet != nil && packet.GetCmd() == v1.Command_CMD_DELIVERY_RECEIPT {
+		t.Fatalf("sender received %d delivery receipts, want 1", receipts+1)
+	}
+
+	count, err := ts.mongoDB.Collection(mongostore.CollectionDeliveryStatus).CountDocuments(context.Background(), bson.M{"topic": topic})
+	if err != nil {
+		t.Fatalf("count delivery_status: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("delivery_status rows for group topic = %d, want 0", count)
+	}
+}

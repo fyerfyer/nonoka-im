@@ -39,6 +39,7 @@ import (
 	mongostore "nonoka-im/internal/im/storage/mongo"
 	kafkax "nonoka-im/internal/kafka"
 	"nonoka-im/internal/llm"
+	"nonoka-im/internal/logging"
 	"nonoka-im/internal/messaging/httpclient"
 	messagingim "nonoka-im/internal/messaging/im"
 	messagingmongo "nonoka-im/internal/messaging/mongo"
@@ -65,7 +66,7 @@ func init() {
 func main() {
 	flag.Parse()
 	loadDotEnv(".env")
-	logger := log.NewStdLogger(os.Stdout)
+	logger := logging.WithLevel(log.NewStdLogger(os.Stdout))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

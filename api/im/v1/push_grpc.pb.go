@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	PushService_PushToUser_FullMethodName               = "/api.im.v1.PushService/PushToUser"
 	PushService_BatchPushToUsers_FullMethodName         = "/api.im.v1.PushService/BatchPushToUsers"
+	PushService_BatchPushMessages_FullMethodName        = "/api.im.v1.PushService/BatchPushMessages"
 	PushService_PushReceiptToUser_FullMethodName        = "/api.im.v1.PushService/PushReceiptToUser"
 	PushService_BatchPushReceiptToUsers_FullMethodName  = "/api.im.v1.PushService/BatchPushReceiptToUsers"
 	PushService_BatchPushReceiptsToUsers_FullMethodName = "/api.im.v1.PushService/BatchPushReceiptsToUsers"
@@ -38,6 +39,10 @@ type PushServiceClient interface {
 	PushToUser(ctx context.Context, in *PushToUserRequest, opts ...grpc.CallOption) (*PushToUserReply, error)
 	// BatchPushToUsers delivers messages to multiple users in one call.
 	BatchPushToUsers(ctx context.Context, in *BatchPushToUsersRequest, opts ...grpc.CallOption) (*BatchPushToUsersReply, error)
+	// BatchPushMessages delivers an ordered batch of messages from one topic to
+	// the same set of users in one internal call. It is used by MsgWorker to
+	// reduce gRPC/routing overhead for hot groups; it is not a client protocol.
+	BatchPushMessages(ctx context.Context, in *BatchPushMessagesRequest, opts ...grpc.CallOption) (*BatchPushMessagesReply, error)
 	// PushReceiptToUser delivers a send receipt to all online devices of a user.
 	PushReceiptToUser(ctx context.Context, in *PushReceiptToUserRequest, opts ...grpc.CallOption) (*PushReceiptToUserReply, error)
 	// BatchPushReceiptToUsers delivers the SAME send receipt to multiple users in one call.
@@ -75,6 +80,16 @@ func (c *pushServiceClient) BatchPushToUsers(ctx context.Context, in *BatchPushT
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BatchPushToUsersReply)
 	err := c.cc.Invoke(ctx, PushService_BatchPushToUsers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pushServiceClient) BatchPushMessages(ctx context.Context, in *BatchPushMessagesRequest, opts ...grpc.CallOption) (*BatchPushMessagesReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchPushMessagesReply)
+	err := c.cc.Invoke(ctx, PushService_BatchPushMessages_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +156,10 @@ type PushServiceServer interface {
 	PushToUser(context.Context, *PushToUserRequest) (*PushToUserReply, error)
 	// BatchPushToUsers delivers messages to multiple users in one call.
 	BatchPushToUsers(context.Context, *BatchPushToUsersRequest) (*BatchPushToUsersReply, error)
+	// BatchPushMessages delivers an ordered batch of messages from one topic to
+	// the same set of users in one internal call. It is used by MsgWorker to
+	// reduce gRPC/routing overhead for hot groups; it is not a client protocol.
+	BatchPushMessages(context.Context, *BatchPushMessagesRequest) (*BatchPushMessagesReply, error)
 	// PushReceiptToUser delivers a send receipt to all online devices of a user.
 	PushReceiptToUser(context.Context, *PushReceiptToUserRequest) (*PushReceiptToUserReply, error)
 	// BatchPushReceiptToUsers delivers the SAME send receipt to multiple users in one call.
@@ -169,6 +188,9 @@ func (UnimplementedPushServiceServer) PushToUser(context.Context, *PushToUserReq
 }
 func (UnimplementedPushServiceServer) BatchPushToUsers(context.Context, *BatchPushToUsersRequest) (*BatchPushToUsersReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method BatchPushToUsers not implemented")
+}
+func (UnimplementedPushServiceServer) BatchPushMessages(context.Context, *BatchPushMessagesRequest) (*BatchPushMessagesReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method BatchPushMessages not implemented")
 }
 func (UnimplementedPushServiceServer) PushReceiptToUser(context.Context, *PushReceiptToUserRequest) (*PushReceiptToUserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushReceiptToUser not implemented")
@@ -238,6 +260,24 @@ func _PushService_BatchPushToUsers_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PushServiceServer).BatchPushToUsers(ctx, req.(*BatchPushToUsersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PushService_BatchPushMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchPushMessagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PushServiceServer).BatchPushMessages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PushService_BatchPushMessages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PushServiceServer).BatchPushMessages(ctx, req.(*BatchPushMessagesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -346,6 +386,10 @@ var PushService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "BatchPushToUsers",
 			Handler:    _PushService_BatchPushToUsers_Handler,
+		},
+		{
+			MethodName: "BatchPushMessages",
+			Handler:    _PushService_BatchPushMessages_Handler,
 		},
 		{
 			MethodName: "PushReceiptToUser",

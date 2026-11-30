@@ -12,18 +12,20 @@ import (
 // Typed usecase errors. Transport adapters map these to protocol error codes
 // instead of parsing strings.
 var (
-	ErrAuthRequired       = errors.New("authentication required")
-	ErrInvalidTopic       = errors.New("invalid topic")
-	ErrTopicDenied        = errors.New("topic access denied")
-	ErrMessageTooLarge    = errors.New("message too large")
-	ErrClientMsgIDReq     = errors.New("client_msg_id is required")
-	ErrDeliveryFailed     = errors.New("message delivery failed")
-	ErrInvalidCursor      = errors.New("invalid cursor")
-	ErrGroupNotFound      = errors.New("group not found")
-	ErrGroupForbidden     = errors.New("group access denied")
-	ErrInvalidGroupName   = errors.New("group name is required")
-	ErrSearchUnavailable  = errors.New("search is not configured")
-	ErrInvalidSearchQuery = errors.New("search query or has_file filter is required")
+	ErrAuthRequired         = errors.New("authentication required")
+	ErrInvalidTopic         = errors.New("invalid topic")
+	ErrTopicDenied          = errors.New("topic access denied")
+	ErrMessageTooLarge      = errors.New("message too large")
+	ErrTooManyMentions      = errors.New("too many mentioned users")
+	ErrClientMsgIDReq       = errors.New("client_msg_id is required")
+	ErrDeliveryFailed       = errors.New("message delivery failed")
+	ErrBatchPushUnsupported = errors.New("batch push messages is not supported by the configured pusher")
+	ErrInvalidCursor        = errors.New("invalid cursor")
+	ErrGroupNotFound        = errors.New("group not found")
+	ErrGroupForbidden       = errors.New("group access denied")
+	ErrInvalidGroupName     = errors.New("group name is required")
+	ErrSearchUnavailable    = errors.New("search is not configured")
+	ErrInvalidSearchQuery   = errors.New("search query or has_file filter is required")
 )
 
 // IDGenerator generates globally unique message IDs.
@@ -42,7 +44,7 @@ type SeqGenerator interface {
 type MessageWriter interface {
 	SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain.OutboxEvent) (recipients []int64, duplicate bool, err error)
 	SaveGroup(ctx context.Context, msg *domain.Message, outbox *domain.OutboxEvent) (duplicate bool, err error)
-	SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (inserted int, duplicate bool, err error)
+	SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (inserted []int, duplicate bool, err error)
 	SaveSystem(ctx context.Context, msg *domain.Message) (recipients []int64, duplicate bool, err error)
 	SaveMentionInbox(ctx context.Context, msg *domain.Message, mentionedUserIDs []int64) error
 	BackupTopicSeq(ctx context.Context, topic string, seq uint64) error
@@ -204,6 +206,15 @@ type Pusher interface {
 	PushReceiptToUser(ctx context.Context, userID int64, receipt *domain.SendReceipt) (delivered int32, err error)
 	BatchPushReceiptsToUsers(ctx context.Context, items []domain.ReceiptBatchItem) (delivered int32, failed []domain.ReceiptFailure, err error)
 	Close() error
+}
+
+// BatchMessagePusher is an optional extension of Pusher. It carries multiple
+// messages for one topic and a shared recipient set in one internal call, so a
+// hot group does not pay one gRPC/routing round-trip per message. Pushers that
+// cannot batch return ErrBatchPushUnsupported and the caller falls back to
+// per-message BatchPushToUsers.
+type BatchMessagePusher interface {
+	BatchPushMessages(ctx context.Context, topic string, msgs []*domain.PushMessage, userIDs []int64) (delivered int32, failed []int64, err error)
 }
 
 // RetryQueue schedules a failed push for later delivery.

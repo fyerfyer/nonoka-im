@@ -2,6 +2,7 @@ package mongostore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -266,20 +267,26 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 // SaveGroupMessagesBatch inserts multiple group messages in one unordered
 // InsertMany call. Duplicate key errors are ignored. This is used by the
 // group message batcher to amortize MongoDB round-trip cost.
-func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (int, bool, error) {
+func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	inserted, duplicate, err := s.saveGroupBatch(ctx, msgs)
 	if err != nil || duplicate {
 		return inserted, duplicate, err
 	}
-	for _, msg := range msgs {
-		s.enqueueSearchBestEffort(ctx, msg)
+	for _, idx := range inserted {
+		if idx >= 0 && idx < len(msgs) {
+			s.enqueueSearchBestEffort(ctx, msgs[idx])
+		}
 	}
 	return inserted, false, nil
 }
 
-func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) (int, bool, error) {
+// saveGroupBatch returns the indexes actually inserted. A mixed batch of
+// duplicates and new rows is not "all duplicate": the caller must run side
+// effects and push the inserted subset instead of falling back and silently
+// dropping it.
+func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	if len(msgs) == 0 {
-		return 0, false, nil
+		return nil, false, nil
 	}
 
 	s.incMongoOp(CollectionMessages, "insertMany")
@@ -300,32 +307,40 @@ func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) (int
 		}
 	}
 
-	res, err := s.collection(CollectionMessages).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
+	_, err := s.collection(CollectionMessages).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
 	if err != nil {
-		if bulkErr, ok := err.(mongo.BulkWriteException); ok {
+		var bulkErr mongo.BulkWriteException
+		if errors.As(err, &bulkErr) {
+			failed := make(map[int]struct{}, len(bulkErr.WriteErrors))
 			allDuplicate := len(bulkErr.WriteErrors) > 0
 			for _, we := range bulkErr.WriteErrors {
+				failed[we.Index] = struct{}{}
 				if !IsDuplicateError(we) {
 					allDuplicate = false
-					break
+				}
+			}
+			inserted := make([]int, 0, len(msgs)-len(failed))
+			for i := range msgs {
+				if _, bad := failed[i]; !bad {
+					inserted = append(inserted, i)
 				}
 			}
 			if allDuplicate {
-				s.log.Debugf("duplicate group message batch ignored: count=%d", len(msgs))
-				return 0, true, nil
+				s.log.Debugf("group message batch duplicates: count=%d inserted=%d", len(msgs), len(inserted))
+				return inserted, len(inserted) == 0, nil
 			}
-			// Partial success: some documents were inserted. Return inserted count
-			// and mark the operation as not fully duplicate so the caller can
-			// continue with per-message fallback if needed.
-			inserted := len(res.InsertedIDs)
-			s.log.Debugf("partial duplicate group message batch: count=%d inserted=%d", len(msgs), inserted)
-			return inserted, false, nil
+			s.log.Warnf("partial group message batch write: count=%d inserted=%d err=%v", len(msgs), len(inserted), err)
+			return inserted, false, err
 		}
-		return 0, false, fmt.Errorf("insert group message batch: %w", err)
+		return nil, false, fmt.Errorf("insert group message batch: %w", err)
 	}
 
+	inserted := make([]int, len(msgs))
+	for i := range inserted {
+		inserted[i] = i
+	}
 	s.log.Debugf("group message batch saved: count=%d", len(msgs))
-	return len(msgs), false, nil
+	return inserted, false, nil
 }
 
 // SaveSystemMessage saves a system notification using write扩散.

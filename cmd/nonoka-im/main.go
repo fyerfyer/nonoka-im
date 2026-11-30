@@ -11,6 +11,7 @@ import (
 	"nonoka-im/internal/conf"
 	"nonoka-im/internal/gateway"
 	"nonoka-im/internal/llm"
+	"nonoka-im/internal/logging"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/config"
@@ -120,6 +121,7 @@ func main() {
 		"trace.id", tracing.TraceID(),
 		"span.id", tracing.SpanID(),
 	)
+	logger = logging.WithLevel(logger)
 	c := config.New(
 		config.WithSource(
 			file.NewSource(flagconf),

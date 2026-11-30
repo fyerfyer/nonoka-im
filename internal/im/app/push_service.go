@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -10,6 +11,10 @@ import (
 
 	"github.com/go-kratos/kratos/v2/log"
 )
+
+// maxBatchPushMessagesPerRPC bounds one internal batch-push call. The gateway
+// enforces the same ceiling; splitting here keeps retry/DLQ payloads bounded.
+const maxBatchPushMessagesPerRPC = 64
 
 // PushService owns online delivery, receipts, bot filtering and retry
 // scheduling. It is deliberately independent of the gateway transport.
@@ -105,7 +110,11 @@ func (s *PushService) Stop() {
 
 func (s *PushService) startGroupBuckets(ctx context.Context) {
 	if s.groupBuckets <= 0 {
-		s.groupBuckets = 16
+		// One bucket is the safe default for a hot group: the gateway already
+		// parallelizes recipients inside one call, while N buckets multiply
+		// gRPC/routing calls per message. Configs can raise this for a measured
+		// multi-bucket workload.
+		s.groupBuckets = 1
 	}
 	if s.groupQueue <= 0 {
 		s.groupQueue = 256
@@ -146,9 +155,47 @@ func (s *PushService) Deliver(ctx context.Context, result HandleResult) {
 	}()
 	msg := result.Message
 	if result.IsGroup {
-		s.deliverGroup(ctx, &msg)
+		s.deliverGroupResult(ctx, result)
 	} else {
 		s.deliverP2POrSystem(ctx, &msg, result.RecipientIDs)
+	}
+}
+
+// DeliverBatch pushes a same-topic ordered batch. Consecutive group messages
+// with the same recipient set are sent through one BatchPushMessages RPC; a
+// recipient-set change flushes the run in message order so per-user order is
+// never reordered. P2P/system results stay on the per-message path because
+// their recipients differ per message.
+func (s *PushService) DeliverBatch(ctx context.Context, results []HandleResult) {
+	if len(results) == 0 {
+		return
+	}
+	start := time.Now()
+	defer func() {
+		if s.Metrics != nil {
+			s.Metrics.ObserveGrpcPushLatency(time.Since(start).Seconds())
+		}
+	}()
+
+	for i := 0; i < len(results); {
+		result := results[i]
+		if !result.IsGroup {
+			msg := result.Message
+			s.deliverP2POrSystem(ctx, &msg, result.RecipientIDs)
+			i++
+			continue
+		}
+
+		j := i + 1
+		for j < len(results) {
+			next := results[j]
+			if !next.IsGroup || next.Message.Topic != result.Message.Topic || !sameRecipients(result.RecipientIDs, next.RecipientIDs) {
+				break
+			}
+			j++
+		}
+		s.deliverGroupRun(ctx, results[i:j])
+		i = j
 	}
 }
 
@@ -171,7 +218,106 @@ func (s *PushService) deliverP2POrSystem(ctx context.Context, msg *domain.Messag
 	s.pushSendReceipt(msg)
 }
 
-func (s *PushService) deliverGroup(ctx context.Context, msg *domain.Message) {
+// deliverGroupResult uses the membership snapshot persisted with the message
+// (HandleResult.RecipientIDs) instead of re-reading the group on the hot path.
+// The legacy fetch remains for callers/tests that do not populate it.
+func (s *PushService) deliverGroupResult(ctx context.Context, result HandleResult) {
+	if len(result.RecipientIDs) == 0 {
+		msg := result.Message
+		s.deliverGroupLegacy(ctx, &msg)
+		return
+	}
+	s.deliverGroupRun(ctx, []HandleResult{result})
+}
+
+// deliverGroupRun pushes a run of group messages that share one recipient
+// snapshot. It filters bots once, chunks oversized runs, and falls back to
+// per-message delivery for old pushers.
+func (s *PushService) deliverGroupRun(ctx context.Context, results []HandleResult) {
+	if len(results) == 0 {
+		return
+	}
+	recipients := results[0].RecipientIDs
+	if len(recipients) == 0 {
+		for i := range results {
+			s.deliverGroupResult(ctx, results[i])
+		}
+		return
+	}
+	recipients = uniqueUserIDs(recipients)
+	recipients = s.humanRecipients(ctx, recipients)
+	if len(recipients) > 0 && s.Pusher != nil {
+		for start := 0; start < len(results); start += maxBatchPushMessagesPerRPC {
+			end := min(start+maxBatchPushMessagesPerRPC, len(results))
+			s.pushGroupRun(ctx, results[start:end], recipients)
+		}
+	}
+	for i := range results {
+		s.pushSendReceipt(&results[i].Message)
+	}
+}
+
+func (s *PushService) pushGroupRun(ctx context.Context, results []HandleResult, recipients []int64) {
+	if len(results) == 0 {
+		return
+	}
+	if len(results) == 1 {
+		// Preserve the legacy bucket split for single-message delivery. The
+		// batch path intentionally uses one ordered call per recipient set so
+		// bucketing cannot multiply RPCs for a hot group.
+		s.enqueueGroup(ctx, buildPushMessage(&results[0].Message), recipients)
+		return
+	}
+
+	msgs := make([]*domain.PushMessage, len(results))
+	for i := range results {
+		msgs[i] = buildPushMessage(&results[i].Message)
+	}
+
+	batchPusher, ok := s.Pusher.(BatchMessagePusher)
+	if !ok {
+		if s.Metrics != nil {
+			s.Metrics.IncPushBatchFallback()
+		}
+		s.fallbackGroupRun(ctx, results, recipients)
+		return
+	}
+
+	_, failed, err := batchPusher.BatchPushMessages(ctx, results[0].Message.Topic, msgs, recipients)
+	if errors.Is(err, ErrBatchPushUnsupported) {
+		if s.Metrics != nil {
+			s.Metrics.IncPushBatchFallback()
+		}
+		s.fallbackGroupRun(ctx, results, recipients)
+		return
+	}
+	if err != nil {
+		s.log().Warnf("batch push group messages failed: topic=%s messages=%d recipients=%d err=%v",
+			results[0].Message.Topic, len(results), len(recipients), err)
+		for i := range msgs {
+			s.handleFailedPushes(ctx, recipients, msgs[i])
+		}
+		return
+	}
+	if len(failed) > 0 {
+		for i := range msgs {
+			s.handleFailedPushes(ctx, failed, msgs[i])
+		}
+	}
+}
+
+// fallbackGroupRun is the rolling-upgrade path for a pusher that does not
+// implement BatchPushMessages. Messages are sent sequentially, preserving the
+// per-user order guaranteed by the caller's push shard.
+func (s *PushService) fallbackGroupRun(ctx context.Context, results []HandleResult, recipients []int64) {
+	for i := range results {
+		s.pushRecipients(ctx, buildPushMessage(&results[i].Message), recipients)
+	}
+}
+
+// deliverGroupLegacy is the pre-RecipientIDs path: resolve membership and
+// mentions before pushing. New code should use deliverGroupResult.
+func (s *PushService) deliverGroupLegacy(ctx context.Context, msg *domain.Message) {
 	push := buildPushMessage(msg)
 	// Mentioned users and ordinary group members receive the same message; the
 	// mention metadata is carried on the payload. Union them once instead of
@@ -193,6 +339,26 @@ func (s *PushService) deliverGroup(ctx context.Context, msg *domain.Message) {
 		s.enqueueGroup(ctx, push, recipients)
 	}
 	s.pushSendReceipt(msg)
+}
+
+// sameRecipients compares two recipient snapshots. Batch results produced by
+// HandleIncomingGroupBatch share one slice, so the common case is O(1).
+func sameRecipients(a, b []int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	if &a[0] == &b[0] {
+		return true
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // enqueueGroup splits one group fan-out across recipient buckets. The per-topic
@@ -328,6 +494,12 @@ func (s *PushService) humanRecipients(ctx context.Context, ids []int64) []int64 
 
 func (s *PushService) handleFailedPushes(ctx context.Context, failed []int64, msg *domain.PushMessage) {
 	if len(failed) == 0 || s.RetryQueue == nil {
+		return
+	}
+	// Group messages are durable and recoverable through pull/gap sync. A
+	// failed fan-out must not enqueue one full message payload per recipient per
+	// message; at 1000 members this is both a Redis memory and retry-storm risk.
+	if domain.ParseTopicType(msg.Topic) == domain.TopicTypeGroup {
 		return
 	}
 	if err := s.RetryQueue.ScheduleRetries(ctx, failed, msg); err != nil {

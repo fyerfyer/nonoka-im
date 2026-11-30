@@ -52,8 +52,15 @@ type Worker struct {
 }
 
 type deliveryTask struct {
-	result app.HandleResult
+	results []app.HandleResult
 }
+
+// Bound one opportunistic drain so a deep queue cannot turn into an
+// unbounded gRPC payload or a long stop latency.
+const (
+	maxPushDrainTasks    = 8
+	maxPushDrainMessages = 64
+)
 
 // resetPushShards creates one ordered queue per push worker. It is called
 // before any consumer handler can run.
@@ -179,18 +186,51 @@ func (w *Worker) Ready() bool {
 
 func (w *Worker) pushLoop(ctx context.Context, shard chan deliveryTask) {
 	defer w.pushWg.Done()
-	deliver := func(task deliveryTask) {
+
+	deliver := func(tasks []deliveryTask) {
 		defer func() {
 			if r := recover(); r != nil {
 				w.Log.Errorf("push panic recovered: %v", r)
 			}
 		}()
-		pushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if w.Push != nil {
-			w.Push.Deliver(pushCtx, task.result)
+		if w.Push == nil || len(tasks) == 0 {
+			return
 		}
-		cancel()
+		// Tasks are drained in queue order. Grouping by topic preserves each
+		// topic's order while keeping unrelated topics out of one batch RPC.
+		byTopic := make(map[string][]app.HandleResult)
+		order := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			for _, result := range task.results {
+				topic := result.Message.Topic
+				if _, ok := byTopic[topic]; !ok {
+					order = append(order, topic)
+				}
+				byTopic[topic] = append(byTopic[topic], result)
+			}
+		}
+		pushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for _, topic := range order {
+			w.Push.DeliverBatch(pushCtx, byTopic[topic])
+		}
 	}
+
+	drain := func(first deliveryTask) []deliveryTask {
+		tasks := []deliveryTask{first}
+		messages := len(first.results)
+		for len(tasks) < maxPushDrainTasks && messages < maxPushDrainMessages {
+			select {
+			case next := <-shard:
+				tasks = append(tasks, next)
+				messages += len(next.results)
+			default:
+				return tasks
+			}
+		}
+		return tasks
+	}
+
 	for {
 		select {
 		case <-w.pushStopCh:
@@ -201,7 +241,7 @@ func (w *Worker) pushLoop(ctx context.Context, shard chan deliveryTask) {
 			for {
 				select {
 				case task := <-shard:
-					deliver(task)
+					deliver([]deliveryTask{task})
 				case <-deadline.C:
 					w.Log.Warn("push shard drain grace elapsed; remaining deliveries will be pulled")
 					return
@@ -212,7 +252,7 @@ func (w *Worker) pushLoop(ctx context.Context, shard chan deliveryTask) {
 		case <-ctx.Done():
 			return
 		case task := <-shard:
-			deliver(task)
+			deliver(drain(task))
 		}
 	}
 }
@@ -244,7 +284,7 @@ func (w *Worker) HandleMessage(ctx context.Context, key, value []byte, headers m
 	if err != nil {
 		return err
 	}
-	w.enqueuePush(result)
+	w.enqueuePushBatch([]app.HandleResult{result})
 	w.Log.Debugf("message persisted: msg_id=%d topic=%s seq=%d elapsed=%s",
 		result.Message.ID, result.Message.Topic, result.Message.TopicSeq, time.Since(start))
 	return nil
@@ -304,9 +344,7 @@ func (w *Worker) HandleBatch(ctx context.Context, msgs []segkafka.Message) (err 
 	if err != nil {
 		return err
 	}
-	for _, result := range results {
-		w.enqueuePush(result)
-	}
+	w.enqueuePushBatch(results)
 	w.Log.Debugf("group batch persisted: topic=%s count=%d elapsed=%s",
 		string(msgs[0].Key), len(msgs), time.Since(start))
 	return nil
@@ -324,31 +362,54 @@ func upstreamToDomain(value []byte) (domain.Message, error) {
 	}, nil
 }
 
-// enqueuePush hands a persisted result to the topic-ordered push pipeline. A
-// full/stopped queue drops only the live push; the durable message remains
-// available through pull/gap sync.
-func (w *Worker) enqueuePush(result app.HandleResult) {
-	if result.Duplicate {
+// enqueuePushBatch hands one persisted group batch (or a single P2P result) to
+// the topic-ordered push pipeline. A full/stopped queue drops only the live
+// push; the durable messages remain available through pull/gap sync.
+func (w *Worker) enqueuePushBatch(results []app.HandleResult) {
+	if len(results) == 0 {
 		return
 	}
-	shard := w.pushShard(result.Message.Topic)
+	byTopic := make(map[string][]app.HandleResult)
+	order := make([]string, 0, 1)
+	for _, result := range results {
+		if result.Duplicate {
+			continue
+		}
+		topic := result.Message.Topic
+		if _, ok := byTopic[topic]; !ok {
+			order = append(order, topic)
+		}
+		byTopic[topic] = append(byTopic[topic], result)
+	}
+	for _, topic := range order {
+		w.enqueueTopicBatch(topic, byTopic[topic])
+	}
+}
+
+func (w *Worker) enqueueTopicBatch(topic string, results []app.HandleResult) {
+	if len(results) == 0 {
+		return
+	}
+	shard := w.pushShard(topic)
 	if shard == nil {
-		w.Log.Warnf("push shard unavailable, delivery dropped: msg_id=%d", result.Message.ID)
+		w.Log.Warnf("push shard unavailable, delivery dropped: topic=%s count=%d", topic, len(results))
 		return
 	}
 	select {
-	case shard <- deliveryTask{result: result}:
+	case shard <- deliveryTask{results: results}:
 	case <-w.pushStopCh:
-		// The message is already durable. Pull/offline sync is the recovery
-		// path when a shutdown races the push handoff.
-		w.Log.Debugf("push queue stopped; delivery remains available via pull: msg_id=%d", result.Message.ID)
+		// Messages are already durable. Pull/offline sync is the recovery path
+		// when a shutdown races the push handoff.
+		w.Log.Debugf("push queue stopped; delivery remains available via pull: topic=%s count=%d", topic, len(results))
 	default:
 		// Persistence must not be held hostage by a slow push pipeline. The
-		// message is durable; clients detect the seq gap and pull it.
+		// messages are durable; clients detect the seq gap and pull them.
 		if w.Metrics != nil {
-			w.Metrics.IncPushDropped()
+			for range results {
+				w.Metrics.IncPushDropped()
+			}
 		}
-		w.Log.Debugf("push queue full; delivery remains available via pull: msg_id=%d topic=%s", result.Message.ID, result.Message.Topic)
+		w.Log.Debugf("push queue full; delivery remains available via pull: topic=%s count=%d", topic, len(results))
 	}
 }
 

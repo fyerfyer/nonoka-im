@@ -1,0 +1,257 @@
+# Minimal single-host demo: one gateway, one msgworker, one agent/bot worker,
+# single-node MongoDB replica set and a single Kafka broker.
+#
+# Use the repository-root wrapper (`docker compose -f docker-compose.yml ...`
+# or `make demo`) for the usual workflow: it pins the Compose project name and
+# reads the root `.env`. Paths in this file are relative to deploy/compose, so
+# repository-root assets need "../..".
+#
+# The root wrapper is a thin include; this file is the real definition. Running
+# it directly resolves `.env` from deploy/compose (or the shell environment).
+name: nonoka-im-demo
+
+include:
+  - base/infra-single.yml
+
+services:
+  # One-shot schema migration. App replicas run with DB_MIGRATE=off so a cold
+  # start cannot race goose or a CREATE INDEX CONCURRENTLY statement.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nonoka_migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["/app/nonoka-migrate", "-dsn", "host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai"]
+    restart: "no"
+
+  nonoka-im:
+    extends:
+      file: base/app-env.yml
+      service: app-common
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nonoka_im
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      openfga:
+        condition: service_started
+    environment:
+      GATEWAY_WS_ADDR: ws://127.0.0.1:${NONOKA_HTTP_PORT:-8000}/ws
+      GATEWAY_GRPC_ADDR: nonoka-im:9002
+      # Platform admins (OpenFGA platform:global admin), bootstrapped at start.
+      AGENT_ADMIN_USER_IDS: ${AGENT_ADMIN_USER_IDS:-}
+      BIFROST_URL: http://bifrost:8080
+      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+      BIFROST_ADMIN_USERNAME: ${BIFROST_ADMIN_USERNAME:-admin}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-nonoka-bifrost-admin}
+      BIFROST_AGENT_MONTHLY_BUDGET_USD: ${BIFROST_AGENT_MONTHLY_BUDGET_USD:-20}
+      BIFROST_GLOBAL_MONTHLY_BUDGET_USD: ${BIFROST_GLOBAL_MONTHLY_BUDGET_USD:-200}
+      BIFROST_AGENT_REQUEST_PER_MINUTE: ${BIFROST_AGENT_REQUEST_PER_MINUTE:-60}
+      BIFROST_AGENT_TOKENS_PER_MINUTE: ${BIFROST_AGENT_TOKENS_PER_MINUTE:-200000}
+      AGENT_QUOTA_TIMEZONE: ${AGENT_QUOTA_TIMEZONE:-Asia/Shanghai}
+      AGENT_QUOTA_USAGE_CACHE_MS: ${AGENT_QUOTA_USAGE_CACHE_MS:-2000}
+      MEDIA_URL_SECRET: ${MEDIA_URL_SECRET:-}
+      AGENT_MCP_ALLOW_PRIVATE: ${AGENT_MCP_ALLOW_PRIVATE:-false}
+      AGENT_MCP_ALLOW_INSECURE_HTTP: ${AGENT_MCP_ALLOW_INSECURE_HTTP:-false}
+      BOT_WEBHOOK_ALLOW_PRIVATE: ${BOT_WEBHOOK_ALLOW_PRIVATE:-true}
+      BOT_WEBHOOK_ALLOW_INSECURE_HTTP: ${BOT_WEBHOOK_ALLOW_INSECURE_HTTP:-true}
+      MEILISEARCH_URL: http://meilisearch:7700
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
+      SEARCH_BACKEND: ${SEARCH_BACKEND:-mongo}
+      AGENT_OUTBOX_ALERT_WEBHOOK: ${AGENT_OUTBOX_ALERT_WEBHOOK:-}
+      AGENT_OUTBOX_ALERT_MIN_INTERVAL: ${AGENT_OUTBOX_ALERT_MIN_INTERVAL:-15m}
+      AGENT_OUTBOX_ALERT_MAX_AGE: ${AGENT_OUTBOX_ALERT_MAX_AGE:-5m}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${NONOKA_HTTP_PORT:-8000}:8000"
+      - "127.0.0.1:${NONOKA_GRPC_PORT:-9002}:9002"
+    volumes:
+      - ../../configs:/data/conf:ro
+    command: ["/app/nonoka-im", "-conf", "/data/conf/config.docker.yaml"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/metrics > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  msgworker:
+    extends:
+      file: base/app-env.yml
+      service: app-common
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nonoka_msgworker
+    depends_on:
+      nonoka-im:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    volumes:
+      - ../../configs:/data/conf:ro
+    environment:
+      MEILISEARCH_URL: http://meilisearch:7700
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
+      SEARCH_BACKEND: ${SEARCH_BACKEND:-mongo}
+      # The demo broker uses auto-create; make the expected partition count
+      # explicit so a stale 1-partition topic fails loudly instead of silently
+      # capping consumer parallelism.
+      KAFKA_ENSURE_TOPICS: "true"
+      AGENT_OUTBOX_ALERT_WEBHOOK: ${AGENT_OUTBOX_ALERT_WEBHOOK:-}
+      AGENT_OUTBOX_ALERT_MIN_INTERVAL: ${AGENT_OUTBOX_ALERT_MIN_INTERVAL:-15m}
+      AGENT_OUTBOX_ALERT_MAX_AGE: ${AGENT_OUTBOX_ALERT_MAX_AGE:-5m}
+    command: ["/app/msgworker", "-conf", "/data/conf/config.docker.yaml"]
+
+  # Agent worker runs as part of the full demo stack. Agents without their own
+  # API key fall back to DEEPSEEK_API_KEY; without either they cannot run.
+  agent-worker:
+    extends:
+      file: base/app-env.yml
+      service: app-common
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nonoka_agent_worker
+    restart: unless-stopped
+    depends_on:
+      nonoka-im:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      openfga:
+        condition: service_started
+      bifrost:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
+      MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0
+      MONGODB_DATABASE: nonoka_im
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:19092
+      IM_HTTP_URL: http://nonoka-im:8000
+      GATEWAY_GRPC_ADDR: nonoka-im:9002
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      BIFROST_URL: http://bifrost:8080
+      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+      BIFROST_ADMIN_USERNAME: ${BIFROST_ADMIN_USERNAME:-admin}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-nonoka-bifrost-admin}
+      BIFROST_AUTO_PROVISION: ${BIFROST_AUTO_PROVISION:-true}
+      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-deepseek/deepseek-flash}
+      BIFROST_AGENT_MONTHLY_BUDGET_USD: ${BIFROST_AGENT_MONTHLY_BUDGET_USD:-20}
+      BIFROST_GLOBAL_MONTHLY_BUDGET_USD: ${BIFROST_GLOBAL_MONTHLY_BUDGET_USD:-200}
+      BIFROST_AGENT_REQUEST_PER_MINUTE: ${BIFROST_AGENT_REQUEST_PER_MINUTE:-60}
+      BIFROST_AGENT_TOKENS_PER_MINUTE: ${BIFROST_AGENT_TOKENS_PER_MINUTE:-200000}
+      AGENT_QUOTA_TIMEZONE: ${AGENT_QUOTA_TIMEZONE:-Asia/Shanghai}
+      AGENT_QUOTA_USAGE_CACHE_MS: ${AGENT_QUOTA_USAGE_CACHE_MS:-2000}
+      AGENT_USER_MAX_CONCURRENT_RUNS: ${AGENT_USER_MAX_CONCURRENT_RUNS:-2}
+      AGENT_USER_DAILY_RUNS: ${AGENT_USER_DAILY_RUNS:-200}
+      AGENT_USER_DAILY_TOKENS: ${AGENT_USER_DAILY_TOKENS:-2000000}
+      AGENT_USER_DAILY_COST_USD: ${AGENT_USER_DAILY_COST_USD:-5}
+      AGENT_USER_MAX_TOOL_TURNS: ${AGENT_USER_MAX_TOOL_TURNS:-8}
+      AGENT_MAX_CONCURRENT_RUNS: ${AGENT_MAX_CONCURRENT_RUNS:-4}
+      AGENT_DAILY_RUNS: ${AGENT_DAILY_RUNS:-500}
+      AGENT_DAILY_TOKENS: ${AGENT_DAILY_TOKENS:-5000000}
+      AGENT_DAILY_COST_USD: ${AGENT_DAILY_COST_USD:-10}
+      AGENT_MAX_TOOL_TURNS: ${AGENT_MAX_TOOL_TURNS:-8}
+      AGENT_MAX_SESSION_QUEUED: ${AGENT_MAX_SESSION_QUEUED:-3}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-365}
+      MEDIA_URL_SECRET: ${MEDIA_URL_SECRET:-}
+      AGENT_MCP_ALLOW_PRIVATE: ${AGENT_MCP_ALLOW_PRIVATE:-false}
+      AGENT_MCP_ALLOW_INSECURE_HTTP: ${AGENT_MCP_ALLOW_INSECURE_HTTP:-false}
+      MEILISEARCH_URL: http://meilisearch:7700
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
+      SEARCH_BACKEND: ${SEARCH_BACKEND:-mongo}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+      AGENT_EVENTS_TOPIC: ${AGENT_EVENTS_TOPIC:-agent-events}
+      AGENT_EVENTS_GROUP: ${AGENT_EVENTS_GROUP:-nonoka-agent-worker}
+      AGENT_WORKERS: ${AGENT_WORKERS:-2}
+      AGENT_RUN_WORKERS: ${AGENT_RUN_WORKERS:-8}
+      AGENT_MAX_RETRIES: ${AGENT_MAX_RETRIES:-2}
+      # Optional in-process probes; the healthcheck uses /healthz via busybox wget.
+      AGENT_HEALTH_ADDR: ${AGENT_HEALTH_ADDR:-:8090}
+      AGENT_METRICS_ADDR: ${AGENT_METRICS_ADDR:-:8091}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["/app/agent-worker", "-conf", "/app/configs/agent-worker.yaml"]
+    volumes:
+      - ../../configs/agent-worker.yaml:/app/configs/agent-worker.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8090/healthz > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  bot-worker:
+    extends:
+      file: base/app-env.yml
+      service: app-common
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: nonoka_bot_worker
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      openfga:
+        condition: service_started
+    environment:
+      POSTGRES_DSN: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
+      MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0
+      MONGODB_DATABASE: nonoka_im
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: kafka:19092
+      BOT_SECRET_KEY: ${BOT_SECRET_KEY:-nonoka-local-agent-secret-key-change-me}
+      BOT_WEBHOOK_ALLOW_PRIVATE: ${BOT_WEBHOOK_ALLOW_PRIVATE:-true}
+      BOT_WEBHOOK_ALLOW_INSECURE_HTTP: ${BOT_WEBHOOK_ALLOW_INSECURE_HTTP:-true}
+      BOT_DELIVERY_WORKERS: ${BOT_DELIVERY_WORKERS:-8}
+      BOT_PROBE_ADDR: ${BOT_PROBE_ADDR:-:8092}
+      BOT_METRICS_ADDR: ${BOT_METRICS_ADDR:-:8093}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["/app/bot-worker", "-conf", "/app/configs/bot-worker.yaml"]
+    volumes:
+      - ../../configs/bot-worker.yaml:/app/configs/bot-worker.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8092/healthz > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  web:
+    build:
+      context: ../../web/app
+      args:
+        # Browser-side calls go to the host-mapped backend port.
+        NEXT_PUBLIC_API_BASE_URL: http://127.0.0.1:${NONOKA_HTTP_PORT:-8000}
+        NEXT_PUBLIC_TRACE_URL_TEMPLATE: ${NEXT_PUBLIC_TRACE_URL_TEMPLATE:-http://127.0.0.1:16686/trace/{traceId}}
+    container_name: nonoka_web
+    depends_on:
+      nonoka-im:
+        condition: service_healthy
+    ports:
+      - "${NONOKA_WEB_PORT:-3001}:3000"
