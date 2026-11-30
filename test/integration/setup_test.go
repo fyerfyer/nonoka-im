@@ -152,7 +152,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		t.Fatalf("failed to connect to mongodb: %v", err)
 	}
 	mongoDB := mongoClient.Database(testMongoDB)
-	for _, coll := range []string{"messages", "inboxes", "topic_seqs", "mention_inboxes", "agent_event_outbox", "search_index_outbox", "im_files"} {
+	for _, coll := range []string{"messages", "inboxes", "topic_seqs", "mention_inboxes", "agent_event_outbox", "agent_outbox_topics", "search_index_outbox", "im_files"} {
 		_ = mongoDB.Collection(coll).Drop(ctx)
 	}
 	storage := mongostore.NewStore(mongoDB, testLogger)

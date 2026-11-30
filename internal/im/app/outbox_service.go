@@ -79,10 +79,23 @@ func (s *OutboxService) backoff(attempts int) time.Duration {
 	return delay
 }
 
-// Run relays due rows and publishes backlog gauges until ctx is canceled.
+// outboxHeadRebuilder is an optional storage extension. Keeping it local
+// avoids widening OutboxRepository for implementations that do not need the
+// per-topic head backfill.
+type outboxHeadRebuilder interface {
+	RebuildOutboxHeads(ctx context.Context) error
+}
+
+// Run backfills legacy head pointers, then relays due rows and publishes
+// backlog gauges until ctx is canceled.
 func (s *OutboxService) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 250 * time.Millisecond
+	}
+	if rebuilder, ok := s.Repo.(outboxHeadRebuilder); ok {
+		if err := rebuilder.RebuildOutboxHeads(ctx); err != nil {
+			s.log().Warnf("rebuild agent outbox heads: %v", err)
+		}
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

@@ -28,6 +28,10 @@ const (
 	CollectionDeliveryStatus = "delivery_status"     // message delivery tracking per user
 	CollectionAgentOutbox    = "agent_event_outbox"  // transactional Agent trigger events
 	CollectionSearchOutbox   = "search_index_outbox" // durable Meilisearch index tasks
+	// CollectionAgentOutboxTopics stores one head/tail pointer per outbox
+	// topic. ClaimOutbox uses it as the only ordering gate, so a backlog only
+	// pays for the per-topic head row instead of a per-row $lookup.
+	CollectionAgentOutboxTopics = "agent_outbox_topics"
 
 	// agentEventMaxAttempts caps per-row publish attempts in the outbox relay.
 	// Rows exceeding it are parked with status "failed" (never deleted) so an
@@ -39,6 +43,16 @@ const (
 	// agentEventPruneLimit bounds a single prune pass so cleanup cannot stall
 	// the relay when a large backlog of published rows accumulates.
 	agentEventPruneLimit = 500
+
+	// outboxTopicReady means head_id points at the next row to publish.
+	// outboxTopicIdle means the topic has no non-terminal row.
+	outboxTopicReady = "ready"
+	outboxTopicIdle  = "idle"
+
+	// outboxHeadsRebuildMarkerID is a marker document in
+	// CollectionAgentOutboxTopics. Its presence means the one-off head backfill
+	// for legacy rows completed, so relays can skip the full scan on restart.
+	outboxHeadsRebuildMarkerID = "__outbox_heads_rebuild_v1"
 )
 
 // storedMessageRow represents a message stored in MongoDB (read扩散 for groups).
@@ -119,19 +133,47 @@ type deliveryStatusRow struct {
 // published. Rows are retained after publishing for audit and duplicate
 // detection; event_id is the idempotency boundary.
 type outboxRow struct {
-	ID            bson.ObjectID `bson:"_id,omitempty"`
-	EventID       string        `bson:"event_id"`
-	MsgID         int64         `bson:"msg_id"`
-	Topic         string        `bson:"topic"`
-	TopicSeq      uint64        `bson:"topic_seq"`
-	Payload       []byte        `bson:"payload"`
-	Status        string        `bson:"status"`
-	Attempts      int           `bson:"attempts"`
-	NextAttemptAt time.Time     `bson:"next_attempt_at"`
-	LockedUntil   time.Time     `bson:"locked_until,omitempty"`
-	LastError     string        `bson:"last_error,omitempty"`
-	CreatedAt     time.Time     `bson:"created_at"`
-	PublishedAt   time.Time     `bson:"published_at,omitempty"`
+	ID       bson.ObjectID `bson:"_id,omitempty"`
+	EventID  string        `bson:"event_id"`
+	MsgID    int64         `bson:"msg_id"`
+	Topic    string        `bson:"topic"`
+	TopicSeq uint64        `bson:"topic_seq"`
+	Payload  []byte        `bson:"payload"`
+	Status   string        `bson:"status"`
+	// Head marks the only claimable row for a topic. The topic state document
+	// in CollectionAgentOutboxTopics owns the authoritative pointer; this flag
+	// exists so ClaimOutbox can use a single indexed equality match.
+	Head          bool      `bson:"head,omitempty"`
+	Attempts      int       `bson:"attempts"`
+	NextAttemptAt time.Time `bson:"next_attempt_at"`
+	LockedUntil   time.Time `bson:"locked_until,omitempty"`
+	LastError     string    `bson:"last_error,omitempty"`
+	CreatedAt     time.Time `bson:"created_at"`
+	PublishedAt   time.Time `bson:"published_at,omitempty"`
+}
+
+// outboxTopicRow is the per-topic queue head. _id is the topic name so the
+// document is unique by construction and can be updated with a single
+// document-level write conflict boundary.
+type outboxTopicRow struct {
+	ID        string        `bson:"_id"`
+	Topic     string        `bson:"topic"`
+	HeadID    bson.ObjectID `bson:"head_id,omitempty"`
+	HeadSeq   uint64        `bson:"head_seq,omitempty"`
+	TailSeq   uint64        `bson:"tail_seq,omitempty"`
+	State     string        `bson:"state"`
+	UpdatedAt time.Time     `bson:"updated_at"`
+}
+
+// outboxHeadsRebuildMarker records that the one-off head backfill completed.
+// It lives in CollectionAgentOutboxTopics next to the state rows; topic names
+// never start with the reserved marker prefix.
+type outboxHeadsRebuildMarker struct {
+	ID        string    `bson:"_id"`
+	Kind      string    `bson:"kind"`
+	Version   int       `bson:"version"`
+	Completed bool      `bson:"completed"`
+	UpdatedAt time.Time `bson:"updated_at"`
 }
 
 // Sentinels used inside the message+outbox transaction. DuplicateKeyError from
