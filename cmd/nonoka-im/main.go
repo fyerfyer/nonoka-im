@@ -11,6 +11,7 @@ import (
 	"nonoka-im/internal/conf"
 	"nonoka-im/internal/gateway"
 	"nonoka-im/internal/llm"
+	"nonoka-im/internal/logging"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/config"
@@ -63,6 +64,7 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 		kratos.Version(Version),
 		kratos.Metadata(map[string]string{}),
 		kratos.Logger(logger),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(
 			gs,
 			hs,
@@ -82,6 +84,7 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 				}
 			}
 			if ws != nil {
+				ws.Start(ctx)
 				idleTimeout := hb.Timeout
 				if idleTimeout <= 0 {
 					idleTimeout = 90 * time.Second
@@ -95,8 +98,18 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 			return nil
 		}),
 		kratos.BeforeStop(func(ctx context.Context) error {
+			// Stop advertising this gateway first, then let existing WebSocket
+			// sessions drain before the cross-node peer bus disappears.
 			if registry != nil {
 				registry.Stop(ctx)
+			}
+			if ws != nil {
+				shutdownCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+				err := ws.Shutdown(shutdownCtx)
+				cancel()
+				if err != nil {
+					log.NewHelper(logger).Warnf("websocket drain did not finish cleanly: %v", err)
+				}
 			}
 			if peerBus != nil {
 				peerBus.Stop()
@@ -120,6 +133,7 @@ func main() {
 		"trace.id", tracing.TraceID(),
 		"span.id", tracing.SpanID(),
 	)
+	logger = logging.WithLevel(logger)
 	c := config.New(
 		config.WithSource(
 			file.NewSource(flagconf),

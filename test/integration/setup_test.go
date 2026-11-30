@@ -152,7 +152,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		t.Fatalf("failed to connect to mongodb: %v", err)
 	}
 	mongoDB := mongoClient.Database(testMongoDB)
-	for _, coll := range []string{"messages", "inboxes", "topic_seqs", "mention_inboxes", "agent_event_outbox", "search_index_outbox", "im_files"} {
+	for _, coll := range []string{"messages", "inboxes", "topic_seqs", "mention_inboxes", "agent_event_outbox", "agent_outbox_topics", "search_index_outbox", "im_files"} {
 		_ = mongoDB.Collection(coll).Drop(ctx)
 	}
 	storage := mongostore.NewStore(mongoDB, testLogger)
@@ -217,7 +217,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		Authorizer: fgaAuthorizer, Producer: gateway.NewDomainProducer(msgProducer),
 		Attachments: fileApp, Metrics: testMetrics, Log: log.NewHelper(testLogger),
 	}
-	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Log: log.NewHelper(testLogger)}
+	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, Log: log.NewHelper(testLogger)}
 
 	gwHandler := gateway.NewHandler(gwManager, gwSessionMgr, messageApp, query, []byte(authConf.JwtSecret), gateway.HeartbeatConfig{
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,
@@ -227,7 +227,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 
 	msgSvc := service.NewMessageService(messageApp, query, testLogger)
 	userSvc := service.NewUserService(authUC)
-	conversationSvc := service.NewConversationService(&imapp.ConversationService{Repo: conversationRepo})
+	conversationSvc := service.NewConversationService(&imapp.ConversationService{Repo: conversationRepo, Query: query})
 	groupSvc := service.NewGroupService(&imapp.GroupService{Repo: groupRepo, Authorizer: fgaAuthorizer, Invalidator: groupMembers})
 	agentStore := agentdata.NewStore(d.DB())
 	platformStore := platformdata.NewStore(d.DB())

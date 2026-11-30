@@ -188,6 +188,19 @@ perf-baseline: loadtest
 build:
 	mkdir -p bin/ && go build -ldflags "-X main.Version=$(VERSION)" -o ./bin/ ./...
 
+.PHONY: compose-config
+# validate every compose wrapper and standalone topology without starting containers
+compose-config:
+	@set -e; \
+	for f in docker-compose.yml docker-compose.scale.yml docker-compose.cluster.yml docker-compose.test.yml; do \
+		echo "==> $$f"; docker compose -f $$f config --quiet; \
+	done; \
+	for f in deploy/compose/demo.yml deploy/compose/scale.yml deploy/compose/cluster.yml deploy/compose/test.yml; do \
+		echo "==> $$f"; docker compose -f $$f config --quiet; \
+	done; \
+	echo "==> docker-compose.scale.yml (pgbouncer profile)"; \
+	docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
+
 .PHONY: demo
 # start the full demo stack (postgres / redis / mongo / kafka / openfga /
 # nonoka-im / msgworker / agent-worker / bot-worker / web); the agent worker stays idle
@@ -204,9 +217,16 @@ demo-scale:
 		--scale msgworker=$${MSG_WORKERS:-3} \
 		--scale agent-worker=$${AGENT_WORKER_REPLICAS:-1}
 
+.PHONY: demo-cluster
+# start the self-contained cluster benchmark (Redis Cluster + 3 msgworkers);
+# it publishes 18000/8001/8002, so run `make demo-down` first if demo-scale is up
+demo-cluster:
+	docker compose -f docker-compose.cluster.yml up -d --build
+
 .PHONY: demo-down
-# stop and remove demo containers and volumes (either demo variant)
+# stop and remove demo containers and volumes (demo, scale and cluster projects)
 demo-down:
+	-docker compose -f docker-compose.cluster.yml down -v --remove-orphans
 	-docker compose -f docker-compose.scale.yml down -v --remove-orphans
 	docker compose -f docker-compose.yml down -v --remove-orphans
 

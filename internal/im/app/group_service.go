@@ -21,7 +21,11 @@ func (s *GroupService) invalidateMembers(ctx context.Context, groupID string) {
 	if s.Invalidator == nil {
 		return
 	}
-	if err := s.Invalidator.InvalidateGroupMembers(ctx, groupID); err != nil {
+	// The mutation is already durable; a canceled HTTP/gRPC request must not
+	// leave every msgworker on a stale 24h Redis member set.
+	invalidateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.Invalidator.InvalidateGroupMembers(invalidateCtx, groupID); err != nil {
 		// The mutation is already durable. A stale cache is bounded by the
 		// implementation TTL; do not fail the user-facing operation, but make
 		// the failure visible for operators.

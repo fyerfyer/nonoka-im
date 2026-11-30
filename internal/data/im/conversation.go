@@ -2,7 +2,9 @@ package imdata
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +38,8 @@ type ConversationRepo interface {
 	UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error
 	ListConversations(ctx context.Context, userID int64, limit int32, offset int64) ([]*domain.Conversation, error)
 	MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error
+	ReadCursor(ctx context.Context, userID int64, topic string) (lastReadSeq uint64, err error)
+	AdvanceRead(ctx context.Context, userID int64, topic string, expectedReadSeq, upToSeq uint64, marked int32) (bool, error)
 }
 
 type conversationRepo struct {
@@ -90,6 +94,9 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	if len(unique) == 0 {
 		return nil
 	}
+	// Deterministic row order prevents concurrent flushes for the same group
+	// from taking PostgreSQL row locks in opposite orders (deadlock 40P01).
+	slices.Sort(unique)
 
 	peerIDs := make(map[int64]int64, len(unique))
 	peerNames := make(map[int64]string, len(unique))
@@ -150,7 +157,9 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 				last_seq = GREATEST(conversations.last_seq, EXCLUDED.last_seq),
 				last_read_seq = CASE WHEN EXCLUDED.user_id = ? THEN GREATEST(conversations.last_read_seq, EXCLUDED.last_read_seq) ELSE conversations.last_read_seq END,
 				unread_count = GREATEST(0, conversations.unread_count +
-					CASE WHEN EXCLUDED.last_seq > conversations.last_seq THEN EXCLUDED.unread_count ELSE 0 END),
+					CASE WHEN EXCLUDED.last_seq > conversations.last_seq
+					          AND EXCLUDED.last_seq > conversations.last_read_seq
+					     THEN EXCLUDED.unread_count ELSE 0 END),
 				updated_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.updated_at ELSE conversations.updated_at END
 		`, strings.Join(values, ", "))
 		if err := r.db.WithContext(ctx).Exec(query, args...).Error; err != nil {
@@ -217,21 +226,131 @@ func (r *conversationRepo) ListConversations(ctx context.Context, userID int64, 
 	return out, nil
 }
 
+// MarkRead advances the read cursor and decrements unread by the messages that
+// the new cursor covers. It is the HTTP/legacy entry point and uses the same
+// CAS update as the precise WS path; callers that can count unread messages
+// should use AdvanceRead directly.
 func (r *conversationRepo) MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error {
-	update := map[string]interface{}{}
-	if upToSeq > 0 {
-		// Read receipts can arrive out of order after reconnects. Never move
-		// the read watermark backwards.
-		update["last_read_seq"] = gorm.Expr("GREATEST(last_read_seq, ?)", upToSeq)
-		update["unread_count"] = gorm.Expr("GREATEST(0, last_seq - GREATEST(last_read_seq, ?))", upToSeq)
-	} else {
-		update["last_read_seq"] = gorm.Expr("last_seq")
-		update["unread_count"] = 0
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var row struct {
+			LastReadSeq uint64
+			LastSeq     uint64
+			UnreadCount int32
+		}
+		err := r.db.WithContext(ctx).Model(&ConversationRow{}).
+			Select("last_read_seq", "last_seq", "unread_count").
+			Where("user_id = ? AND topic = ?", userID, topic).
+			Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("mark conversation read: %w", err)
+		}
+		target := upToSeq
+		if target == 0 {
+			target = row.LastSeq
+		}
+		if target <= row.LastReadSeq {
+			return nil
+		}
+		// Marking at or past the known tail consumes every currently counted
+		// unread message, regardless of sequence gaps. A partial cursor can
+		// only be apportioned by sequence; clamp so the counter never goes
+		// negative.
+		marked := row.UnreadCount
+		if target < row.LastSeq {
+			delta := target - row.LastReadSeq
+			if delta < uint64(row.UnreadCount) {
+				marked = int32(delta)
+			}
+		}
+		if marked < 0 {
+			marked = 0
+		}
+		advanced, err := r.AdvanceRead(ctx, userID, topic, row.LastReadSeq, target, marked)
+		if err != nil {
+			return err
+		}
+		if advanced {
+			return nil
+		}
 	}
-	if err := r.db.WithContext(ctx).Model(&ConversationRow{}).Where("user_id = ? AND topic = ?", userID, topic).Updates(update).Error; err != nil {
-		return fmt.Errorf("mark conversation read: %w", err)
+	return fmt.Errorf("mark conversation read: cursor changed after %d attempts", maxAttempts)
+}
+
+// ReadCursor returns the persisted read watermark. A missing summary means the
+// user has not read anything yet, so it is not an error.
+func (r *conversationRepo) ReadCursor(ctx context.Context, userID int64, topic string) (uint64, error) {
+	var row struct {
+		LastReadSeq uint64
 	}
-	return nil
+	err := r.db.WithContext(ctx).Model(&ConversationRow{}).
+		Select("last_read_seq").
+		Where("user_id = ? AND topic = ?", userID, topic).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read conversation cursor: %w", err)
+	}
+	return row.LastReadSeq, nil
+}
+
+// AdvanceRead atomically advances last_read_seq and decrements unread_count.
+// The predicate on last_read_seq makes concurrent coalescer/MarkRead writers
+// safe: a false return tells the caller to re-read and recount. When the read
+// receipt wins the race against the coalescer's first insert (expected cursor
+// 0, no row yet), a placeholder row records the cursor so the later upsert
+// does not resurrect already-read messages as unread.
+func (r *conversationRepo) AdvanceRead(ctx context.Context, userID int64, topic string, expectedReadSeq, upToSeq uint64, marked int32) (bool, error) {
+	if marked < 0 {
+		marked = 0
+	}
+	result := r.db.WithContext(ctx).Exec(`
+		UPDATE conversations
+		SET last_read_seq = ?, unread_count = GREATEST(0, unread_count - ?)
+		WHERE user_id = ? AND topic = ? AND last_read_seq = ? AND last_read_seq < ?`,
+		upToSeq, marked, userID, topic, expectedReadSeq, upToSeq)
+	if result.Error != nil {
+		return false, fmt.Errorf("advance conversation read position: %w", result.Error)
+	}
+	if result.RowsAffected > 0 {
+		return true, nil
+	}
+	if expectedReadSeq != 0 || upToSeq == 0 {
+		return false, nil
+	}
+
+	topicType := domain.ParseTopicType(topic)
+	if topicType != domain.TopicTypeP2P && topicType != domain.TopicTypeGroup {
+		return false, nil
+	}
+	peerID := int64(0)
+	if topicType == domain.TopicTypeP2P {
+		uid1, uid2, err := domain.ExtractUserIDsFromP2PTopic(topic)
+		if err != nil {
+			return false, fmt.Errorf("extract p2p peer for conversation: %w", err)
+		}
+		if userID == uid1 {
+			peerID = uid2
+		} else {
+			peerID = uid1
+		}
+	}
+	now := time.Now()
+	insert := r.db.WithContext(ctx).Exec(`
+		INSERT INTO conversations
+			(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
+		VALUES (?, ?, ?, ?, '', '', 0, 0, ?, 0, ?, ?)
+		ON CONFLICT (user_id, topic) DO NOTHING`,
+		userID, topic, topicTypeString(topicType), peerID, upToSeq, now, now)
+	if insert.Error != nil {
+		return false, fmt.Errorf("record conversation read cursor: %w", insert.Error)
+	}
+	return insert.RowsAffected > 0, nil
 }
 
 func toDomainConversation(row *ConversationRow) *domain.Conversation {

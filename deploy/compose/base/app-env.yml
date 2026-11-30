@@ -1,0 +1,38 @@
+# Shared application environment for the demo and scale topologies.
+#
+# This file is not included as a topology. Services pull it in with
+# `extends: {file: base/app-env.yml, service: app-common}`, which merges the
+# keys below into the service's own `environment` map (the service wins on
+# conflicts) without adding a runnable `app-common` service to the project.
+#
+# Keep only values here that must match across every process. Values that are
+# specific to one role (backend pools, worker topics, probe ports, provider
+# keys) stay in the topology file next to that service.
+
+services:
+  app-common:
+    environment:
+      # A one-shot `migrate` service applies SQL migrations before any app
+      # process starts. Never let replicas race on goose/CONCURRENTLY indexes.
+      DB_MIGRATE: "off"
+      # OpenFGA preshared auth. Every process reads the same store/model, and a
+      # mismatch shows up as permission failures after the first bootstrap.
+      OPENFGA_API_URL: ${OPENFGA_API_URL:-http://openfga:8080}
+      OPENFGA_AUTO_BOOTSTRAP: ${OPENFGA_AUTO_BOOTSTRAP:-true}
+      OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
+      OPENFGA_MODEL_ID: ${OPENFGA_MODEL_ID:-}
+      OPENFGA_API_TOKEN: ${OPENFGA_API_TOKEN:-nonoka-openfga-dev-key}
+      # This must match the agent worker so bot send tokens are accepted.
+      AGENT_WORKER_JWT_SECRET: ${AGENT_WORKER_JWT_SECRET:-nonoka-local-agent-worker-jwt-secret-change-me}
+      # Encrypts per-agent/bot credentials at rest; every writer must agree.
+      AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-nonoka-local-agent-secret-key-change-me}
+      # Gateway push is fail-closed when msgworker/agent-worker cannot present
+      # the same internal token.
+      INTERNAL_PUSH_TOKEN: ${INTERNAL_PUSH_TOKEN:-nonoka-local-internal-push-token}
+      # Application log level (debug/info/warn/error). Keep info in normal
+      # runs: debug logs per-message/per-RPC work and is expensive at fan-out.
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # /debug/pprof is useful for profiling; shared environments should set a
+      # token or disable it. Leave unset for local development.
+      OBSERVABILITY_PPROF_TOKEN: ${OBSERVABILITY_PPROF_TOKEN:-}
+      OBSERVABILITY_PPROF_DISABLED: ${OBSERVABILITY_PPROF_DISABLED:-}

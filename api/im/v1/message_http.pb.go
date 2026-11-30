@@ -19,11 +19,15 @@ var _ = binding.EncodeURL
 
 const _ = http.SupportPackageIsVersion1
 
+const OperationMessageServiceGetMessageByClientID = "/api.im.v1.MessageService/GetMessageByClientID"
 const OperationMessageServicePullMessages = "/api.im.v1.MessageService/PullMessages"
 const OperationMessageServiceSearchMessages = "/api.im.v1.MessageService/SearchMessages"
 const OperationMessageServiceSendMessage = "/api.im.v1.MessageService/SendMessage"
 
 type MessageServiceHTTPServer interface {
+	// GetMessageByClientID GetMessageByClientID resolves the sender's idempotency key to the durable
+	// canonical message. It repairs a lost send receipt without scanning pages.
+	GetMessageByClientID(context.Context, *GetMessageByClientIDRequest) (*SendMessageReply, error)
 	PullMessages(context.Context, *PullRequest) (*PullReply, error)
 	// SearchMessages SearchMessages performs keyword search inside one conversation. Search is
 	// optional: deployments without a search backend return SEARCH_UNAVAILABLE.
@@ -35,6 +39,7 @@ func RegisterMessageServiceHTTPServer(s *http.Server, srv MessageServiceHTTPServ
 	r := s.Route("/")
 	r.POST("/v1/message/send", _MessageService_SendMessage0_HTTP_Handler(srv))
 	r.GET("/v1/message/pull", _MessageService_PullMessages0_HTTP_Handler(srv))
+	r.GET("/v1/message/by-client-id", _MessageService_GetMessageByClientID0_HTTP_Handler(srv))
 	r.GET("/v1/message/search", _MessageService_SearchMessages0_HTTP_Handler(srv))
 }
 
@@ -79,6 +84,25 @@ func _MessageService_PullMessages0_HTTP_Handler(srv MessageServiceHTTPServer) fu
 	}
 }
 
+func _MessageService_GetMessageByClientID0_HTTP_Handler(srv MessageServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in GetMessageByClientIDRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationMessageServiceGetMessageByClientID)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.GetMessageByClientID(ctx, req.(*GetMessageByClientIDRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*SendMessageReply)
+		return ctx.Result(200, reply)
+	}
+}
+
 func _MessageService_SearchMessages0_HTTP_Handler(srv MessageServiceHTTPServer) func(ctx http.Context) error {
 	return func(ctx http.Context) error {
 		var in SearchMessagesRequest
@@ -99,6 +123,9 @@ func _MessageService_SearchMessages0_HTTP_Handler(srv MessageServiceHTTPServer) 
 }
 
 type MessageServiceHTTPClient interface {
+	// GetMessageByClientID GetMessageByClientID resolves the sender's idempotency key to the durable
+	// canonical message. It repairs a lost send receipt without scanning pages.
+	GetMessageByClientID(ctx context.Context, req *GetMessageByClientIDRequest, opts ...http.CallOption) (rsp *SendMessageReply, err error)
 	PullMessages(ctx context.Context, req *PullRequest, opts ...http.CallOption) (rsp *PullReply, err error)
 	// SearchMessages SearchMessages performs keyword search inside one conversation. Search is
 	// optional: deployments without a search backend return SEARCH_UNAVAILABLE.
@@ -112,6 +139,21 @@ type MessageServiceHTTPClientImpl struct {
 
 func NewMessageServiceHTTPClient(client *http.Client) MessageServiceHTTPClient {
 	return &MessageServiceHTTPClientImpl{client}
+}
+
+// GetMessageByClientID GetMessageByClientID resolves the sender's idempotency key to the durable
+// canonical message. It repairs a lost send receipt without scanning pages.
+func (c *MessageServiceHTTPClientImpl) GetMessageByClientID(ctx context.Context, in *GetMessageByClientIDRequest, opts ...http.CallOption) (*SendMessageReply, error) {
+	var out SendMessageReply
+	pattern := "/v1/message/by-client-id"
+	path := binding.EncodeURL(pattern, in, true)
+	opts = append(opts, http.Operation(OperationMessageServiceGetMessageByClientID))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *MessageServiceHTTPClientImpl) PullMessages(ctx context.Context, in *PullRequest, opts ...http.CallOption) (*PullReply, error) {

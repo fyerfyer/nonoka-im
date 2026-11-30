@@ -22,6 +22,7 @@ import (
 	"nonoka-im/internal/im/seq"
 	mongostore "nonoka-im/internal/im/storage/mongo"
 	kafkax "nonoka-im/internal/kafka"
+	"nonoka-im/internal/logging"
 	messagingkafka "nonoka-im/internal/messaging/kafka"
 	"nonoka-im/internal/metrics"
 	"nonoka-im/internal/realtime"
@@ -34,6 +35,7 @@ import (
 	"github.com/go-kratos/kratos/v2/middleware/tracing"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var flagconf string
@@ -52,6 +54,7 @@ func main() {
 		"trace.id", tracing.TraceID(),
 		"span.id", tracing.SpanID(),
 	)
+	logger = logging.WithLevel(logger)
 	c := config.New(config.WithSource(file.NewSource(flagconf)))
 	defer c.Close()
 	if err := c.Load(); err != nil {
@@ -170,10 +173,16 @@ func main() {
 			os.Exit(1)
 		}
 		nodeID = lease.ID
-		go lease.KeepAlive(ctx, 5*time.Minute)
-		defer lease.Release(context.Background())
+		// Default 10s refresh against a 30s TTL with a 10s safety margin: the
+		// generator stops before Redis can hand this node ID to another process.
+		go lease.KeepAlive(ctx, 0)
+		defer func() {
+			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer releaseCancel()
+			lease.Release(releaseCtx)
+		}()
 	}
-	ids := seq.NewIDs(nodeID)
+	ids := seq.NewIDs(nodeID, lease)
 	conversations := imdata.NewConversationRepo(dataLayer.DB(), logger)
 	conversationFlush := 100 * time.Millisecond
 	if bc.Msgworker != nil && bc.Msgworker.GetConversationFlushInterval() != nil {
@@ -231,6 +240,9 @@ func main() {
 		if mailbox := int(bc.Msgworker.GetMailboxQueueSize()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
 			consumerCfg.MaxInflight = consumerCfg.WorkerCount * mailbox
 		}
+		if timeout := bc.Msgworker.GetGroupBatchTimeout(); timeout != nil && timeout.AsDuration() > 0 {
+			log.NewHelper(logger).Warn("group_batch_timeout is deprecated and ignored; group batching is opportunistic")
+		}
 	}
 	if bc.Data.Kafka != nil && bc.Data.Kafka.Partitions > 0 {
 		expected := int(bc.Data.Kafka.Partitions)
@@ -249,6 +261,13 @@ func main() {
 				dlq = consumerCfg.Topic + "-dlq"
 			}
 			topics = append(topics, dlq)
+			if bc.Data.Kafka.GetDlqReplayEnabled() {
+				park := bc.Data.Kafka.GetDlqParkTopic()
+				if park == "" {
+					park = dlq + "-parked"
+				}
+				topics = append(topics, park)
+			}
 			ensureCtx, ensureCancel := context.WithTimeout(ctx, 15*time.Second)
 			for i, topic := range topics {
 				if topic == "" {
@@ -290,6 +309,7 @@ func main() {
 		}
 	}
 	consumer := kafkax.NewConsumer(consumerCfg, nil, logger)
+	consumer.SetMetrics(m)
 	worker := imconsumer.NewWorker(consumer, messages, push, outbox, logger, m)
 	if bc.Msgworker != nil {
 		// Same-key batching amortizes the Mongo round trip for a hot group.
@@ -308,6 +328,18 @@ func main() {
 			}
 		}
 	}()
+	var dlqReplayer *kafkax.DLQReplayer
+	if bc.Data.Kafka.GetDlqReplayEnabled() {
+		dlqReplayer = kafkax.NewDLQReplayer(kafkax.DLQReplayerConfig{
+			Brokers:     bc.Data.Kafka.Brokers,
+			SourceTopic: consumerCfg.Topic,
+			DLQTopic:    consumerCfg.DLQTopic,
+			ParkTopic:   bc.Data.Kafka.GetDlqParkTopic(),
+			MaxReplays:  int(bc.Data.Kafka.GetDlqMaxReplays()),
+			Interval:    durationOrZeroKafka(bc.Data.Kafka.DlqReplayInterval),
+			Metrics:     m,
+		}, logger)
+	}
 	var searchRelay *search.Relay
 	if searchClient != nil && searchClient.Enabled() {
 		searchRelay = &search.Relay{
@@ -361,7 +393,8 @@ func main() {
 	application := kratos.New(
 		kratos.Name("msgworker"),
 		kratos.Logger(logger),
-		kratos.Server(worker, probe),
+		kratos.StopTimeout(30*time.Second),
+		kratos.Server(worker, probe, &dlqReplayerServer{replayer: dlqReplayer}),
 	)
 	if lease != nil {
 		// A lost lease means another process may reuse this node ID. Stop
@@ -420,6 +453,36 @@ func parseBrokerList(raw string) []string {
 	return out
 }
 
+// dlqReplayerServer makes the optional replayer a Kratos lifecycle participant
+// so Stop cancels its fetch/write loop before the process exits.
+type dlqReplayerServer struct {
+	replayer *kafkax.DLQReplayer
+}
+
+func (s *dlqReplayerServer) Start(ctx context.Context) error {
+	if s == nil || s.replayer == nil {
+		// Kratos blocks on every server's Start until Stop. A nil optional
+		// server must return instead of waiting on a context Kratos does not
+		// cancel for server Start.
+		return nil
+	}
+	return s.replayer.Start(ctx)
+}
+
+func (s *dlqReplayerServer) Stop(context.Context) error {
+	if s == nil || s.replayer == nil {
+		return nil
+	}
+	return s.replayer.Stop()
+}
+
+func durationOrZeroKafka(d *durationpb.Duration) time.Duration {
+	if d == nil {
+		return 0
+	}
+	return d.AsDuration()
+}
+
 func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 	if kc == nil {
 		return kafkax.ConsumerConfig{}
@@ -428,6 +491,8 @@ func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 		Brokers: kc.GetBrokers(), Topic: kc.GetTopic(), GroupID: kc.GetConsumerGroup(),
 		WorkerCount: int(kc.GetWorkerCount()), MinBytes: int(kc.GetMinBytes()), MaxBytes: int(kc.GetMaxBytes()),
 		MaxRetries: int(kc.GetMaxRetries()), DLQTopic: kc.GetDlqTopic(),
+		TransientMaxRetries: int(kc.GetTransientMaxRetries()),
+		TransientBackoff:    durationOrZeroKafka(kc.GetTransientBackoff()),
 	}
 	if kc.GetMaxWait() != nil {
 		cfg.MaxWait = kc.GetMaxWait().AsDuration()

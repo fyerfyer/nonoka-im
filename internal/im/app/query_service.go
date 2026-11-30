@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -30,10 +31,11 @@ type PullResult struct {
 
 // QueryService owns the authorized read side of the IM bounded context.
 type QueryService struct {
-	Reader     MessageReader
-	Search     SearchIndex
-	Authorizer TopicAuthorizer
-	Log        *log.Helper
+	Reader        MessageReader
+	Search        SearchIndex
+	Authorizer    TopicAuthorizer
+	Conversations ConversationRepository
+	Log           *log.Helper
 }
 
 func (s *QueryService) log() *log.Helper {
@@ -225,19 +227,91 @@ func (s *QueryService) AckDelivery(ctx context.Context, userID int64, topic stri
 	if userID <= 0 {
 		return ErrAuthRequired
 	}
-	return s.Reader.UpdateDeliveryStatus(ctx, userID, topic, topicSeq)
+	normalized, err := domain.NormalizeTopic(topic)
+	if err != nil {
+		return ErrInvalidTopic
+	}
+	return s.Reader.UpdateDeliveryStatus(ctx, userID, normalized, topicSeq)
 }
 
-// MarkRead updates the per-topic read position.
+// MarkRead updates the per-topic read position. The conversation unread badge
+// is decremented by the number of messages actually covered by the new cursor,
+// not by the sequence delta: the allocator leaves gaps, so seq subtraction
+// would mark unrelated future messages as read. The cursor advance is a CAS
+// loop so a concurrently flushed message cannot be lost from the badge.
 func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error {
 	if userID <= 0 {
 		return ErrAuthRequired
 	}
-	return s.Reader.UpdateReadStatus(ctx, userID, topic, upToSeq)
+	normalized, err := domain.NormalizeTopic(topic)
+	if err != nil {
+		return ErrInvalidTopic
+	}
+	// Read receipts are user-authored writes. Authorize the topic before
+	// touching read flags or the conversation counter; P2P/system topics are
+	// checked locally and group topics use the shared authorizer.
+	if _, err := s.authorize(ctx, userID, normalized); err != nil {
+		return err
+	}
+	if s.Reader == nil {
+		return errors.New("message reader unavailable")
+	}
+	if upToSeq == 0 {
+		// An omitted cursor means "everything currently durable". Resolve it
+		// against the actual message rows, not the coarse backup watermark.
+		upToSeq, err = s.Reader.GetTopicMaxSeq(ctx, normalized)
+		if err != nil {
+			return fmt.Errorf("resolve topic max seq: %w", err)
+		}
+		if upToSeq == 0 {
+			return nil
+		}
+	}
+	if s.Conversations == nil {
+		return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+	}
+	switch domain.ParseTopicType(normalized) {
+	case domain.TopicTypeP2P, domain.TopicTypeGroup:
+	default:
+		// System topics do not have conversation summaries; only their inbox
+		// read flags need updating.
+		return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+	}
+
+	// Count unread before writing the Mongo read flags: the inbox counter
+	// treats read=true rows as already consumed, so reversing the order would
+	// always count zero for P2P/system.
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		lastRead, err := s.Conversations.ReadCursor(ctx, userID, normalized)
+		if err != nil {
+			return fmt.Errorf("read conversation cursor: %w", err)
+		}
+		if upToSeq <= lastRead {
+			// Duplicate/out-of-order receipt: the watermark must never move
+			// backwards, but the Mongo flags may still need repair.
+			return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+		}
+		marked, err := s.Reader.CountUnreadMessages(ctx, userID, normalized, lastRead, upToSeq)
+		if err != nil {
+			return fmt.Errorf("count unread messages: %w", err)
+		}
+		advanced, err := s.Conversations.AdvanceRead(ctx, userID, normalized, lastRead, upToSeq, marked)
+		if err != nil {
+			return fmt.Errorf("advance conversation read position: %w", err)
+		}
+		if advanced {
+			return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
+		}
+	}
+	return fmt.Errorf("advance conversation read position: cursor changed after %d attempts", maxAttempts)
 }
 
 // MessageSender resolves the sender for a delivery/read receipt.
 func (s *QueryService) MessageSender(ctx context.Context, topic string, topicSeq uint64) (int64, error) {
+	if normalized, err := domain.NormalizeTopic(topic); err == nil {
+		topic = normalized
+	}
 	return s.Reader.GetMessageSender(ctx, topic, topicSeq)
 }
 

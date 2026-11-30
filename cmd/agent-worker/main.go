@@ -39,6 +39,7 @@ import (
 	mongostore "nonoka-im/internal/im/storage/mongo"
 	kafkax "nonoka-im/internal/kafka"
 	"nonoka-im/internal/llm"
+	"nonoka-im/internal/logging"
 	"nonoka-im/internal/messaging/httpclient"
 	messagingim "nonoka-im/internal/messaging/im"
 	messagingmongo "nonoka-im/internal/messaging/mongo"
@@ -65,7 +66,7 @@ func init() {
 func main() {
 	flag.Parse()
 	loadDotEnv(".env")
-	logger := log.NewStdLogger(os.Stdout)
+	logger := logging.WithLevel(log.NewStdLogger(os.Stdout))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -322,10 +323,26 @@ func main() {
 	consumer := kafkax.NewConsumer(kafkax.ConsumerConfig{
 		Brokers: bc.Data.Kafka.Brokers, Topic: bc.Data.Kafka.Topic, GroupID: bc.Data.Kafka.ConsumerGroup,
 		WorkerCount: int(bc.Data.Kafka.WorkerCount), MaxRetries: int(bc.Data.Kafka.MaxRetries),
-		HandlerTimeout: aw.DispatchTimeout.AsDuration(), RetryBackoff: 500 * time.Millisecond,
+		TransientMaxRetries: int(bc.Data.Kafka.GetTransientMaxRetries()),
+		TransientBackoff:    durationOrZero(bc.Data.Kafka.TransientBackoff),
+		HandlerTimeout:      aw.DispatchTimeout.AsDuration(), RetryBackoff: 500 * time.Millisecond,
 		DLQTopic: bc.Data.Kafka.DlqTopic, CommitBatchSize: int(bc.Data.Kafka.CommitBatchSize),
 		CommitFlushInterval: durationOrZero(bc.Data.Kafka.CommitFlushInterval),
 	}, nil, logger)
+	// The agent-events DLQ is shared by agent-worker and bot-worker consumer
+	// groups. One replayer group (same GroupID) shards the work across
+	// instances and never replays the same poison message twice.
+	var dlqReplayer *kafkax.DLQReplayer
+	if bc.Data.Kafka.GetDlqReplayEnabled() {
+		dlqReplayer = kafkax.NewDLQReplayer(kafkax.DLQReplayerConfig{
+			Brokers:     bc.Data.Kafka.Brokers,
+			SourceTopic: bc.Data.Kafka.Topic,
+			DLQTopic:    bc.Data.Kafka.DlqTopic,
+			ParkTopic:   bc.Data.Kafka.GetDlqParkTopic(),
+			MaxReplays:  int(bc.Data.Kafka.GetDlqMaxReplays()),
+			Interval:    durationOrZero(bc.Data.Kafka.DlqReplayInterval),
+		}, logger)
+	}
 	runner := &worker.Worker{
 		Store: store, Dispatcher: dispatcher, Executor: exec, Sweeper: sweeperRunner, Consumer: consumer,
 		Metrics: agentMetrics, Log: log.NewHelper(logger),
@@ -335,6 +352,11 @@ func main() {
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },
 			func(ctx context.Context) { mcpAdmin.HealthCheckLoop(ctx, 5*time.Minute) },
 			func(ctx context.Context) { auditRelay.Run(ctx) },
+			func(ctx context.Context) {
+				if dlqReplayer != nil {
+					_ = dlqReplayer.Start(ctx)
+				}
+			},
 			func(ctx context.Context) { ensureAgentGatewayKeys(ctx, store, modelSvc, logger) },
 			func(ctx context.Context) {
 				ticker := time.NewTicker(24 * time.Hour)
@@ -406,6 +428,7 @@ func main() {
 	application := kratos.New(
 		kratos.Name("agent-worker"),
 		kratos.Logger(logger),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(servers...),
 		kratos.BeforeStart(func(ctx context.Context) error {
 			if aw.BootstrapOwnerId > 0 && seedModelID <= 0 {

@@ -1,0 +1,202 @@
+# Single-host infrastructure for the demo topology (deploy/compose/demo.yml).
+#
+# This fragment is included, not run on its own. Relative paths are resolved
+# from this file's directory (deploy/compose/base), so repository-root assets
+# use the extra "../..".
+#
+# It is a development/demo stack: one PostgreSQL, one Redis, one Kafka broker
+# and a single-node MongoDB replica set. Do not use it for availability or
+# throughput conclusions.
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: nonoka_postgres
+    command: ["postgres", "-c", "max_connections=500"]
+    environment:
+      POSTGRES_USER: nonoka
+      POSTGRES_PASSWORD: nonoka
+      POSTGRES_DB: nonoka
+    ports:
+      - "${NONOKA_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nonoka -d nonoka"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: nonoka_redis
+    ports:
+      - "${NONOKA_REDIS_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mongodb:
+    image: mongo:7
+    container_name: nonoka_mongodb
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id: ''rs0'', members: [{_id: 0, host: ''mongodb:27017''}]}).ok }" | grep -q 1',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.12.0
+    container_name: nonoka_meilisearch
+    environment:
+      MEILI_MASTER_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports:
+      - "127.0.0.1:${NONOKA_MEILISEARCH_PORT:-7700}:7700"
+    volumes:
+      - meilisearch_data:/meili_data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7700/health | grep -q available"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: nonoka_jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${NONOKA_JAEGER_UI_PORT:-16686}:16686"
+      - "127.0.0.1:${NONOKA_JAEGER_OTLP_PORT:-4318}:4318"
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: nonoka_zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: nonoka_kafka
+    # ZooKeeper may still be initialising on first boot; restart absorbs the race.
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:19092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://127.0.0.1:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "kafka-broker-api-versions",
+          "--bootstrap-server",
+          "localhost:9092",
+        ]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+
+  # OpenFGA stores authorization tuples in its own PostgreSQL database. The
+  # backend auto-bootstraps the local `nonoka-im` store/model when the stack
+  # starts; production deployments should pin the generated IDs instead.
+  openfga-postgres:
+    image: postgres:15-alpine
+    container_name: nonoka_openfga_postgres
+    environment:
+      POSTGRES_USER: openfga
+      POSTGRES_PASSWORD: openfga
+      POSTGRES_DB: openfga
+      TZ: Asia/Shanghai
+    volumes:
+      - openfga_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openfga -d openfga"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  openfga-migrate:
+    image: openfga/openfga:v1.8.0
+    command: migrate
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@openfga-postgres:5432/openfga?sslmode=disable
+    depends_on:
+      openfga-postgres:
+        condition: service_healthy
+
+  openfga:
+    image: openfga/openfga:v1.8.0
+    command: run
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:openfga@openfga-postgres:5432/openfga?sslmode=disable
+      OPENFGA_HTTP_ADDR: 0.0.0.0:8080
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: nonoka-openfga-dev-key
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+
+  # Bifrost owns provider keys, model routing, budgets and the OpenAI-compatible
+  # inference endpoint. ModelService rows only reference a Bifrost virtual key.
+  bifrost:
+    image: maximhq/bifrost:v2.4.0
+    container_name: nonoka_bifrost
+    restart: unless-stopped
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      BIFROST_ENCRYPTION_KEY: ${BIFROST_ENCRYPTION_KEY:-nonoka-bifrost-encryption-key-32b}
+      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+      BIFROST_ADMIN_USERNAME: ${BIFROST_ADMIN_USERNAME:-admin}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-nonoka-bifrost-admin}
+    ports:
+      - "127.0.0.1:${NONOKA_BIFROST_PORT:-8088}:8080"
+    volumes:
+      - ../../../configs/bifrost/config.json:/app/data/config.json:ro
+      - bifrost_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  postgres_data:
+  mongodb_data:
+  openfga_data:
+  bifrost_data:
+  meilisearch_data:

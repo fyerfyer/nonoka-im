@@ -41,6 +41,13 @@ data:
     max_wait: 0.05s
     commit_interval: 0s
     max_retries: 3
+    # Dependency outages retry until recovery; poison messages still go to
+    # the DLQ after max_retries. DLQ replay only handles transient failures.
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: false
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
     commit_batch_size: 20
     commit_flush_interval: 1s
 dispatch:
@@ -70,10 +77,9 @@ msgworker:
   receipt_batch_size: 32
   receipt_batch_timeout: 0.01s
   group_batch_size: 16
-  group_batch_timeout: 0.005s
   persist_workers: 16
   mailbox_queue_size: 256
-  group_fanout_buckets: 16
+  group_fanout_buckets: 1
   group_fanout_queue: 256
   conversation_flush_interval: 0.1s
   conversation_queue_size: 100000

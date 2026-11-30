@@ -54,7 +54,37 @@ func (s *Service) SetCacheTTL(ttl time.Duration) {
 	}
 }
 
-func (s *Service) key(groupID string) string { return "im:group:members:" + groupID }
+func (s *Service) key(groupID string) string { return "im:group:members:{" + groupID + "}" }
+
+func (s *Service) versionKey(groupID string) string {
+	return "im:group:members:version:{" + groupID + "}"
+}
+
+// storeMembersScript writes a snapshot only if no membership invalidation
+// happened since the caller read the version. It fixes the classic cache-aside
+// race where a reader that started before a remove writes the old set back
+// with a fresh 24h TTL after InvalidateGroupMembers deleted it.
+const storeMembersScript = `
+local current = redis.call('get', KEYS[2]) or '0'
+if current ~= ARGV[1] then
+  return 0
+end
+redis.call('del', KEYS[1])
+if #ARGV > 2 then
+  redis.call('sadd', KEYS[1], unpack(ARGV, 3))
+  redis.call('expire', KEYS[1], ARGV[2])
+end
+return 1
+`
+
+// invalidateMembersScript atomically drops the shared set and advances the
+// generation. A read that captured the old generation can no longer write back.
+const invalidateMembersScript = `
+redis.call('del', KEYS[1])
+local version = redis.call('incr', KEYS[2])
+redis.call('expire', KEYS[2], ARGV[1])
+return version
+`
 
 func (s *Service) cached(groupID string) ([]int64, bool) {
 	s.cacheMu.RLock()
@@ -107,7 +137,21 @@ func (s *Service) GetGroupMembers(ctx context.Context, groupID string) ([]int64,
 	if ids, ok := s.cached(groupID); ok {
 		return ids, nil
 	}
+
+	var versionBefore string
 	if s.redis != nil {
+		version, err := s.redis.Get(ctx, s.versionKey(groupID)).Result()
+		switch {
+		case err == nil:
+			versionBefore = version
+		case err == redis.Nil:
+			versionBefore = "0"
+		default:
+			// Redis is unavailable; still serve from PostgreSQL but do not
+			// attempt a shared-cache write without a generation token.
+			s.log.Warnf("read group member cache version failed: group=%s err=%v", groupID, err)
+		}
+
 		members, err := s.redis.SMembers(ctx, s.key(groupID)).Result()
 		if err == nil && len(members) > 0 {
 			ids := parseMemberIDs(members, groupID, s.log)
@@ -115,23 +159,32 @@ func (s *Service) GetGroupMembers(ctx context.Context, groupID string) ([]int64,
 			return ids, nil
 		}
 	}
+
 	ids, err := s.repo.GetMembers(ctx, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("get group members: %w", err)
 	}
-	if len(ids) > 0 {
-		s.remember(groupID, ids)
-	}
-	if s.redis != nil && len(ids) > 0 {
-		values := make([]interface{}, len(ids))
-		for i, id := range ids {
-			values[i] = id
+	cacheSafe := s.redis == nil || versionBefore == ""
+	if s.redis != nil && versionBefore != "" && len(ids) > 0 {
+		args := make([]interface{}, 0, len(ids)+2)
+		args = append(args, versionBefore, int64(24*time.Hour/time.Second))
+		for _, id := range ids {
+			args = append(args, id)
 		}
-		if err := s.redis.SAdd(ctx, s.key(groupID), values...).Err(); err != nil {
-			s.log.Warnf("warm group member cache failed: group=%s err=%v", groupID, err)
+		stored, evalErr := s.redis.Eval(ctx, storeMembersScript, []string{s.key(groupID), s.versionKey(groupID)}, args...).Int()
+		if evalErr != nil {
+			s.log.Warnf("warm group member cache failed: group=%s err=%v", groupID, evalErr)
 		} else {
-			_ = s.redis.Expire(ctx, s.key(groupID), 24*time.Hour)
+			cacheSafe = stored == 1
+			if stored == 0 {
+				// A membership mutation won the race; do not cache the stale
+				// snapshot in L1 either.
+				s.log.Debugf("group member snapshot discarded after invalidation: group=%s", groupID)
+			}
 		}
+	}
+	if cacheSafe && len(ids) > 0 {
+		s.remember(groupID, ids)
 	}
 	return ids, nil
 }
@@ -173,7 +226,7 @@ func (s *Service) InvalidateGroupMembers(ctx context.Context, groupID string) er
 	if s.redis == nil {
 		return nil
 	}
-	if err := s.redis.Del(ctx, s.key(groupID)).Err(); err != nil {
+	if err := s.redis.Eval(ctx, invalidateMembersScript, []string{s.key(groupID), s.versionKey(groupID)}, int64(24*time.Hour/time.Second)).Err(); err != nil {
 		return fmt.Errorf("invalidate group members cache: %w", err)
 	}
 	// Best-effort notification for other processes' L1 caches. The Redis DEL

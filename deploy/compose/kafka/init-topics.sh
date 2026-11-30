@@ -15,7 +15,7 @@
 set -euo pipefail
 
 bootstrap="${KAFKA_BOOTSTRAP:-kafka:19092}"
-topics="${KAFKA_TOPICS:-im-messages im-messages-dlq agent-events agent-events-dlq}"
+topics="${KAFKA_TOPICS:-im-messages im-messages-dlq im-messages-dlq-parked agent-events agent-events-dlq agent-events-dlq-parked}"
 partitions="${KAFKA_NUM_PARTITIONS:-12}"
 replication="${KAFKA_REPLICATION_FACTOR:-1}"
 min_isr="${KAFKA_MIN_INSYNC_REPLICAS:-}"

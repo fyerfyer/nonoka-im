@@ -21,6 +21,7 @@ import (
 	imapp "nonoka-im/internal/im/app"
 	mongostore "nonoka-im/internal/im/storage/mongo"
 	kafkax "nonoka-im/internal/kafka"
+	"nonoka-im/internal/logging"
 	"nonoka-im/internal/server"
 
 	"github.com/go-kratos/kratos/v2"
@@ -48,6 +49,7 @@ func main() {
 		"trace.id", tracing.TraceID(),
 		"span.id", tracing.SpanID(),
 	)
+	logger = logging.WithLevel(logger)
 	loadDotEnv(".env")
 	c := config.New(config.WithSource(file.NewSource(flagconf)))
 	defer c.Close()
@@ -136,6 +138,7 @@ func main() {
 
 	app := kratos.New(
 		kratos.Name("bot-worker"),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(health, metricsSrv, runner),
 	)
 	if err := app.Run(); err != nil {

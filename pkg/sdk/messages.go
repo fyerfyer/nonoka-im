@@ -126,6 +126,91 @@ func (r *MessagesResource) SendMedia(ctx context.Context, topic string, typ Mess
 	return r.Send(ctx, SendRequest{Topic: topic, Type: typ, Content: content})
 }
 
+// GetByClientID resolves one of the caller's own idempotency keys to the
+// durable message. It repairs a lost send receipt without scanning history.
+func (r *MessagesResource) GetByClientID(ctx context.Context, topic, clientMessageID string) (*SendResult, error) {
+	query := url.Values{}
+	query.Set("topic", topic)
+	query.Set("clientMsgId", clientMessageID)
+	var reply v1.SendMessageReply
+	if err := r.http.doProto(ctx, http.MethodGet, "/v1/message/by-client-id", query, nil, &reply); err != nil {
+		return nil, err
+	}
+	return &SendResult{
+		ClientMessageID: reply.GetClientMsgId(), MessageID: reply.GetMsgId(),
+		Timestamp: reply.GetTimestamp(), TopicSeq: reply.GetTopicSeq(),
+		Confirmed: reply.GetMsgId() != 0,
+	}, nil
+}
+
+// SendBatch sends multiple messages through a bounded client-side pipeline.
+// Each request keeps (or is assigned) a stable ClientMessageID before it is
+// dispatched; retries always reuse it. Results are returned in request order
+// and each item carries either its SendResult or its own error. The overall
+// error is non-nil only when ctx is canceled before every request could be
+// dispatched.
+func (r *MessagesResource) SendBatch(ctx context.Context, requests []SendRequest, opts BatchOptions) ([]BatchSendResult, error) {
+	if len(requests) == 0 {
+		return []BatchSendResult{}, nil
+	}
+	limit := opts.MaxInFlight
+	if limit <= 0 {
+		limit = DefaultSendBatchInFlight
+	}
+	if limit > MaxSendBatchInFlight {
+		limit = MaxSendBatchInFlight
+	}
+	if limit > len(requests) {
+		limit = len(requests)
+	}
+
+	prepared := make([]SendRequest, len(requests))
+	copy(prepared, requests)
+	results := make([]BatchSendResult, len(requests))
+	for i := range prepared {
+		if prepared[i].ClientMessageID == "" {
+			prepared[i].ClientMessageID = NewClientMessageID()
+		}
+		results[i] = BatchSendResult{Index: i, ClientMessageID: prepared[i].ClientMessageID}
+	}
+
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	wg.Add(limit)
+	for worker := 0; worker < limit; worker++ {
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				result, err := r.Send(ctx, prepared[index])
+				results[index].Result = result
+				results[index].Err = err
+			}
+		}()
+	}
+
+	dispatched := 0
+feed:
+	for index := range prepared {
+		select {
+		case jobs <- index:
+			dispatched++
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	if dispatched < len(prepared) {
+		err := ctx.Err()
+		for index := dispatched; index < len(prepared); index++ {
+			results[index].Err = err
+		}
+		return results, err
+	}
+	return results, nil
+}
+
 // Sync pulls messages after afterSeq until the server reports no more pages or
 // maxMessages is reached. It is the client-side recovery path after a dropped
 // push: persist NextSeq locally and resume from it on reconnect.
@@ -309,29 +394,29 @@ func (r *MessagesResource) remember(clientID string, result *SendResult) {
 	r.cache[clientID] = cachedSend{result: *result, expires: time.Now().Add(30 * time.Second)}
 }
 
-// lookupSent is a fallback for a lost send receipt. The message may already be
-// durably persisted even when the realtime receipt was dropped.
+// lookupSent is a fallback for a lost send receipt. It asks the server to
+// resolve the sender's idempotency key directly instead of scanning pages. The
+// message may already be durable while a receipt is still in flight, so a few
+// short retries cover the persistence race. A failure returns nil and the
+// caller reports an unconfirmed send.
 func (r *MessagesResource) lookupSent(ctx context.Context, topic, clientID string) *SendResult {
-	// A lost receipt must not turn into dozens of sequential HTTP pulls.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	for attempt := 0; attempt < 25; attempt++ {
-		page, err := r.Pull(ctx, PullRequest{Topic: topic, Limit: 50})
-		if err == nil {
-			for _, message := range page.Messages {
-				if message.ClientMessageID == clientID && message.ID != 0 {
-					return &SendResult{
-						ClientMessageID: clientID, MessageID: message.ID,
-						TopicSeq: message.TopicSeq, Timestamp: message.Timestamp, Confirmed: true,
-					}
-				}
-			}
+	delay := 100 * time.Millisecond
+	for attempt := 0; attempt < 3; attempt++ {
+		result, err := r.GetByClientID(ctx, topic, clientID)
+		if err == nil && result != nil && result.MessageID != 0 {
+			return result
+		}
+		if attempt == 2 {
+			break
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(delay):
 		}
+		delay *= 2
 	}
 	return nil
 }

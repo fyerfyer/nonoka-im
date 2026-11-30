@@ -12,11 +12,10 @@ import (
 
 // UpdateDeliveryStatus marks a message as delivered for a user.
 // It updates inbox and mention_inbox in parallel (a message may exist in both
-// for group @mentions that are also delivered via write扩散). If neither
-// collection contains the message, it falls back to delivery_status for read扩散
-// group messages. This keeps the common case to a single parallel round-trip.
+// for group @mentions that are also delivered via write扩散). Group ACKs are
+// handled inline by the gateway and do not persist per-recipient rows; a
+// missing row for a deleted/expired inbox message is a no-op.
 func (s *Store) UpdateDeliveryStatus(ctx context.Context, userID int64, topic string, topicSeq uint64) error {
-	s.incMongoOp(CollectionDeliveryStatus, "update")
 	now := time.Now()
 	filter := bson.M{"user_id": userID, "topic": topic, "topic_seq": topicSeq}
 	update := bson.M{"$set": bson.M{"delivered_at": now}}
@@ -50,35 +49,14 @@ func (s *Store) UpdateDeliveryStatus(ctx context.Context, userID int64, topic st
 	wg.Wait()
 	close(results)
 
-	anyMatched := false
 	for r := range results {
 		if r.err != nil {
 			return fmt.Errorf("update delivery status: %w", r.err)
 		}
-		if r.matched > 0 {
-			anyMatched = true
-		}
 	}
 
-	if anyMatched {
-		return nil
-	}
-
-	// Fall back to delivery_status for read扩散 group messages.
-	ds := &deliveryStatusRow{
-		UserID:      userID,
-		Topic:       topic,
-		TopicSeq:    topicSeq,
-		DeliveredAt: now,
-	}
-	_, err := s.collection(CollectionDeliveryStatus).InsertOne(ctx, ds, options.InsertOne())
-	if err != nil {
-		if IsDuplicateError(err) {
-			return nil // already recorded, ignore
-		}
-		return fmt.Errorf("insert delivery status: %w", err)
-	}
-
+	// No inbox row means there is nothing durable to mark (for example a
+	// recalled/expired P2P message). Group ACKs never reach this method.
 	return nil
 }
 

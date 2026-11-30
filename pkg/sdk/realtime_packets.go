@@ -24,19 +24,24 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 		if !c.cfg.Realtime.DisableAutoAck {
 			c.sendAck(message.ID, message.Topic, message.TopicSeq)
 		}
+		c.stats.receivedMessages.Add(1)
 		expectedSeq, gap := c.observePushSeq(message.Topic, message.TopicSeq)
 		c.emit(RealtimeEvent{Type: RealtimeMessage, Message: message})
 		if gap {
 			// The app can recover by calling Messages.Sync(ctx, topic,
 			// expectedSeq-1, N); the SDK does not pull on its own.
-			c.emit(RealtimeEvent{
+			c.stats.gaps.Add(1)
+			event := RealtimeEvent{
 				Type: RealtimeGap, Topic: message.Topic,
 				ExpectedSeq: expectedSeq, GotSeq: message.TopicSeq,
-			})
+			}
+			c.emit(event)
+			c.callOnGap(event)
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := packet.GetSendReceipt()
 		if receipt != nil {
+			c.stats.sendReceipts.Add(1)
 			event := &SendReceipt{
 				ClientMessageID: receipt.GetClientMsgId(), MessageID: receipt.GetMsgId(),
 				Topic: receipt.GetTopic(), TopicSeq: receipt.GetTopicSeq(), Timestamp: receipt.GetTimestamp(),

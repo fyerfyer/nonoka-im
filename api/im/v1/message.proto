@@ -20,6 +20,14 @@ service MessageService {
     };
   }
 
+  // GetMessageByClientID resolves the sender's idempotency key to the durable
+  // canonical message. It repairs a lost send receipt without scanning pages.
+  rpc GetMessageByClientID (GetMessageByClientIDRequest) returns (SendMessageReply) {
+    option (google.api.http) = {
+      get: "/v1/message/by-client-id"
+    };
+  }
+
   // SearchMessages performs keyword search inside one conversation. Search is
   // optional: deployments without a search backend return SEARCH_UNAVAILABLE.
   rpc SearchMessages (SearchMessagesRequest) returns (SearchMessagesReply) {
@@ -57,6 +65,13 @@ message SendMessageReply {
   int64 msg_id = 2;
   int64 timestamp = 3;
   uint64 topic_seq = 4;
+}
+
+// GetMessageByClientIDRequest is scoped to one topic and the caller's own
+// idempotency key. Group messages are only resolvable by their sender.
+message GetMessageByClientIDRequest {
+  string topic = 1;
+  string client_msg_id = 2;
 }
 
 // Push

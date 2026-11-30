@@ -236,8 +236,11 @@ func (x *ListConversationsReply) GetHasMore() bool {
 }
 
 type MarkConversationReadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Topic string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	// Mark read through this topic seq. 0 means "all durable messages at the
+	// time of the call", resolved server-side to the topic high-water mark.
+	UpToSeq       uint64 `protobuf:"varint,2,opt,name=up_to_seq,json=upToSeq,proto3" json:"up_to_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -279,6 +282,13 @@ func (x *MarkConversationReadRequest) GetTopic() string {
 	return ""
 }
 
+func (x *MarkConversationReadRequest) GetUpToSeq() uint64 {
+	if x != nil {
+		return x.UpToSeq
+	}
+	return 0
+}
+
 var File_im_v1_conversation_proto protoreflect.FileDescriptor
 
 const file_im_v1_conversation_proto_rawDesc = "" +
@@ -299,9 +309,10 @@ const file_im_v1_conversation_proto_rawDesc = "" +
 	"\funread_count\x18\t \x01(\x05R\vunreadCount\"r\n" +
 	"\x16ListConversationsReply\x12=\n" +
 	"\rconversations\x18\x01 \x03(\v2\x17.api.im.v1.ConversationR\rconversations\x12\x19\n" +
-	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"3\n" +
+	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"O\n" +
 	"\x1bMarkConversationReadRequest\x12\x14\n" +
-	"\x05topic\x18\x01 \x01(\tR\x05topic2\x91\x02\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1a\n" +
+	"\tup_to_seq\x18\x02 \x01(\x04R\aupToSeq2\x91\x02\n" +
 	"\x13ConversationService\x12v\n" +
 	"\x11ListConversations\x12#.api.im.v1.ListConversationsRequest\x1a!.api.im.v1.ListConversationsReply\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/conversations\x12\x81\x01\n" +
 	"\x14MarkConversationRead\x12&.api.im.v1.MarkConversationReadRequest\x1a\x16.google.protobuf.Empty\")\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/conversations/{topic}/readB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"

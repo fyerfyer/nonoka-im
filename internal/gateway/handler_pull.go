@@ -10,7 +10,7 @@ import (
 
 // handlePull handles offline message pull requests through the IM query
 // service, so WebSocket and HTTP pulls share one implementation.
-func (h *Handler) handlePull(c *Connection, packet *v1.Packet) {
+func (h *Handler) handlePull(ctx context.Context, c *Connection, packet *v1.Packet) {
 	if c.State() != ConnStateAuthed {
 		h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4001, "authentication required")
 		return
@@ -20,7 +20,7 @@ func (h *Handler) handlePull(c *Connection, packet *v1.Packet) {
 		h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4006, "topic required")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	result, err := h.query.Pull(ctx, imapp.PullRequest{
 		UserID: c.UserID(), Topic: req.Topic, LastSeq: req.LastSeq, EndSeq: req.EndSeq, Limit: int(req.Limit),

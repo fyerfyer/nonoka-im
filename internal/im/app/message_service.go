@@ -15,6 +15,10 @@ import (
 
 const maxContentSize = 64 * 1024
 
+// maxMentionedUsers bounds per-message mention fan-out and mention inbox
+// writes. The Web client mentions individual members, not @all.
+const maxMentionedUsers = 100
+
 // SendRequest is the transport-neutral input for sending a client message.
 type SendRequest struct {
 	ActorID      int64
@@ -38,6 +42,10 @@ type HandleResult struct {
 	RecipientIDs []int64
 	IsGroup      bool
 	Duplicate    bool
+	// ReceiptOnly is set for a duplicate whose canonical message was repaired
+	// in storage. The message must not be fanned out again, but the sender
+	// still needs a canonical send receipt (the original may have been lost).
+	ReceiptOnly bool
 }
 
 // MessageService owns the write side of the IM bounded context: validation,
@@ -82,6 +90,9 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 	}
 	if len(req.Content) > maxContentSize {
 		return SendResult{}, ErrMessageTooLarge
+	}
+	if len(req.MentionedIDs) > maxMentionedUsers {
+		return SendResult{}, ErrTooManyMentions
 	}
 	if allowed, handled := domain.AuthorizeTopicDirect(req.ActorID, normalized); handled {
 		if !allowed {
@@ -140,7 +151,10 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		return HandleResult{}, fmt.Errorf("message service dependencies unavailable")
 	}
 
-	msgID := s.IDs.NextID()
+	msgID, err := s.IDs.NextID()
+	if err != nil {
+		return HandleResult{}, fmt.Errorf("generate message id: %w", err)
+	}
 	topicSeq, err := s.Seqs.NextSeq(ctx, in.Topic)
 	if err != nil {
 		return HandleResult{}, fmt.Errorf("generate topic seq: %w", err)
@@ -159,7 +173,11 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 	// non-member agent mentions cannot trigger a run either.
 	var groupMembers []int64
 	if topicType == domain.TopicTypeGroup {
-		groupMembers, in.MentionedUserIDs = s.groupMentions(ctx, &in)
+		var mentionsErr error
+		groupMembers, in.MentionedUserIDs, mentionsErr = s.groupMentions(ctx, &in)
+		if mentionsErr != nil {
+			return HandleResult{}, fmt.Errorf("load group membership: %w", mentionsErr)
+		}
 	}
 
 	outbox, err := s.agentOutbox(ctx, &in)
@@ -186,6 +204,10 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 				return HandleResult{}, fmt.Errorf("save mention inbox: %w", err)
 			}
 		}
+		// Reuse the membership snapshot already loaded for mention filtering.
+		// Push delivery then does not need a second GetGroupMembers call on the
+		// hot path, and delivery matches the persisted membership view.
+		recipients = groupMembers
 	case domain.TopicTypeSystem:
 		recipients, duplicate, err = s.Writer.SaveSystem(ctx, &in)
 		if err != nil {
@@ -203,14 +225,10 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		s.Attachments.ShareToTopic(ctx, in.SenderID, in.Type, in.Content, in.Topic)
 	}
 
-	// Queue the summary before the duplicate check so a P2P replay repairs a
-	// summary that was lost between persistence and enqueue. P2P's save path
-	// rewrites in.TopicSeq to the canonical row sequence; group/system
-	// duplicates do not expose a canonical seq, so they must not enqueue a
-	// newer allocation into the summary.
-	if !duplicate || topicType == domain.TopicTypeP2P {
-		s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers, duplicate)
-	}
+	// Persistence normalizes every duplicate to its canonical id/seq before
+	// returning, so a replay may safely repair a summary that was lost between
+	// persistence and enqueue. Duplicate=true suppresses the unread increment.
+	s.upsertConversations(ctx, &in, recipients, topicType == domain.TopicTypeGroup, groupMembers, duplicate)
 
 	if duplicate {
 		if s.Metrics != nil {
@@ -220,6 +238,7 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		result.Message = in
 		result.RecipientIDs = recipients
 		result.Duplicate = true
+		result.ReceiptOnly = true
 		return result, nil
 	}
 
@@ -279,7 +298,11 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 	msgs := make([]*domain.Message, len(ins))
 	for i := range ins {
 		msg := &ins[i]
-		msg.ID = s.IDs.NextID()
+		id, err := s.IDs.NextID()
+		if err != nil {
+			return nil, fmt.Errorf("generate message id: %w", err)
+		}
+		msg.ID = id
 		seq, err := s.Seqs.NextSeq(ctx, msg.Topic)
 		if err != nil {
 			return nil, fmt.Errorf("generate topic seq: %w", err)
@@ -310,12 +333,26 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 	if err != nil {
 		return nil, fmt.Errorf("save group message batch: %w", err)
 	}
-	if duplicate || inserted != len(msgs) {
-		return nil, fmt.Errorf("group batch was not fully inserted: inserted=%d duplicate=%v", inserted, duplicate)
+	insertedSet := make(map[int]struct{}, len(inserted))
+	for _, idx := range inserted {
+		if idx >= 0 && idx < len(msgs) {
+			insertedSet[idx] = struct{}{}
+		}
+	}
+	if duplicate && len(insertedSet) != 0 {
+		return nil, fmt.Errorf("group batch reported duplicate with inserted rows")
+	}
+	if !duplicate && len(inserted) == 0 {
+		return nil, fmt.Errorf("group batch was not inserted")
 	}
 
 	results := make([]HandleResult, len(msgs))
 	for i, msg := range msgs {
+		_, isNew := insertedSet[i]
+		// Duplicates are canonicalized in storage. Re-running the idempotent
+		// side effects repairs a share/mention/summary lost between the
+		// original insert and its enqueue; the Duplicate flag suppresses the
+		// unread increment.
 		if s.Attachments != nil {
 			s.Attachments.ShareToTopic(ctx, msg.SenderID, msg.Type, msg.Content, msg.Topic)
 		}
@@ -324,18 +361,26 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 				return nil, fmt.Errorf("save mention inbox: %w", err)
 			}
 		}
-		s.upsertConversations(ctx, msg, members, true, members, false)
-		if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
-			if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
-				s.log().Warnf("backup topic seq failed: %v", err)
+		s.upsertConversations(ctx, msg, members, true, members, !isNew)
+		if isNew {
+			if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
+				if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
+					s.log().Warnf("backup topic seq failed: %v", err)
+				}
 			}
+			if s.Metrics != nil {
+				s.Metrics.IncMessagesConsumed()
+				s.Metrics.IncMessagesProcessed()
+				s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
+			}
+			results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+			continue
 		}
 		if s.Metrics != nil {
-			s.Metrics.IncMessagesConsumed()
-			s.Metrics.IncMessagesProcessed()
+			s.Metrics.IncMessagesDuplicate()
 			s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
 		}
-		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true, ReceiptOnly: true}
 	}
 	return results, nil
 }
@@ -344,6 +389,12 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 // transactional outbox row with the shared messaging event contract.
 func (s *MessageService) agentOutbox(ctx context.Context, msg *domain.Message) (*domain.OutboxEvent, error) {
 	if !s.AgentEvents {
+		return nil, nil
+	}
+	// A group message with no mention cannot target an agent. Check this before
+	// the bot-index readiness gate so a not-ready index does not put every
+	// ordinary group message on the transactional agent-outbox path.
+	if domain.ParseTopicType(msg.Topic) == domain.TopicTypeGroup && len(msg.MentionedUserIDs) == 0 {
 		return nil, nil
 	}
 	if s.Bots != nil && s.Bots.Ready() {
@@ -428,25 +479,23 @@ func (s *MessageService) upsertConversations(ctx context.Context, msg *domain.Me
 // members. It fails closed: if membership cannot be resolved, no mention
 // notification is delivered. The returned member list is reused by the
 // conversation fan-out so a group message triggers only one membership read.
-func (s *MessageService) groupMentions(ctx context.Context, msg *domain.Message) ([]int64, []int64) {
+func (s *MessageService) groupMentions(ctx context.Context, msg *domain.Message) ([]int64, []int64, error) {
 	groupID, err := domain.ExtractGroupID(msg.Topic)
 	if err != nil {
-		s.log().Warnf("extract group id for mention filtering failed: %v", err)
-		return nil, nil
+		return nil, nil, fmt.Errorf("extract group id for mention filtering: %w", err)
 	}
 	if s.GroupMembers == nil {
 		// Tests and simple embedders may not provide a membership reader. The
 		// production msgworker always wires one; without it we cannot verify
 		// mentions, so preserve the legacy pass-through instead of silently
 		// dropping notifications.
-		return nil, msg.MentionedUserIDs
+		return nil, msg.MentionedUserIDs, nil
 	}
 	members, err := s.GroupMembers.GetGroupMembers(ctx, groupID)
 	if err != nil {
-		s.log().Warnf("load group members for mention filtering failed: group=%s err=%v", groupID, err)
-		return nil, nil
+		return nil, nil, fmt.Errorf("get group members for mention filtering: %w", err)
 	}
-	return members, filterMentions(members, msg.MentionedUserIDs)
+	return members, filterMentions(members, msg.MentionedUserIDs), nil
 }
 
 // filterMentions keeps only IDs present in members, preserving order and

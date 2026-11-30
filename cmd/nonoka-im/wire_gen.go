@@ -101,14 +101,14 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		cleanup()
 		return nil, nil, err
 	}
-	queryService := provideIMQueryService(store, openFGA, searchIndex, logger)
+	conversationRepo := imdata.NewConversationRepo(db, logger)
+	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, logger)
 	serviceMessageService := service.NewMessageService(messageService, queryService, logger)
 	string2 := provideNodeIDString()
 	sessionManager := gateway.NewSessionManager(universalClient, string2)
 	gatewayRegistryConfig := provideGatewayRegistryConfig(dispatch)
 	userService := provideUserService(authUsecase, sessionManager, gatewayRegistryConfig)
-	conversationRepo := imdata.NewConversationRepo(db, logger)
-	conversationService := provideIMConversationService(conversationRepo)
+	conversationService := provideIMConversationService(conversationRepo, queryService)
 	serviceConversationService := service.NewConversationService(conversationService)
 	v := provideMetricsSlice(metrics)
 	manager := gateway.NewManager(logger, v...)
@@ -389,6 +389,8 @@ func provideMongoDB(c *conf.Data) (*mongo.Database, func(), error) {
 func provideMessageStorage(db *mongo.Database, searchConf *conf.Search, logger log.Logger, m *metrics.Metrics) (*mongostore.Store, error) {
 	storage := mongostore.NewStore(db, logger, m)
 	storage.SetSearchIndexes(search.MongoBackendActive(searchConf))
+
+	storage.SetSearchEnabled(search.IsMeilisearch(searchConf))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := storage.EnsureIndexesWithRetry(ctx, logger, 6, 5*time.Second); err != nil {
@@ -412,12 +414,12 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (app.Search
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, logger log.Logger) *app.QueryService {
-	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, logger log.Logger) *app.QueryService {
+	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
 }
 
-func provideIMConversationService(repo imdata.ConversationRepo) *app.ConversationService {
-	return &app.ConversationService{Repo: repo}
+func provideIMConversationService(repo imdata.ConversationRepo, query *app.QueryService) *app.ConversationService {
+	return &app.ConversationService{Repo: repo, Query: query}
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *group.Service) *app.GroupService {

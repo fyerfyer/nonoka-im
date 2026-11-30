@@ -1,0 +1,43 @@
+Nonoka IM Load Test
+Mode: raw, ChatMode: group, BaseURL: http://127.0.0.1:18000, WS: ws://127.0.0.1:18000/ws, Users: 1000, Duration: 1m0s, MsgRate: 0.05/s, MsgSize: 128
+Scheduler: smooth=true, Shard: 0/8
+Loaded 1000 tokens from /tmp/nonoka-perf-gates/tokens-1000.csv
+Shard 0/8: 125 of 1000 users assigned to this process
+WebSocket gateways: [ws://127.0.0.1:18000/ws]
+Users: 125 assigned to this process (total 1000, shard 0/8)
+Active clients: 125/125 (assigned to this process)
+Using shared group topic: grp_01M8NQ8V0PQQXT6DTGFT2C06X7 (125 local members)
+Warming up...
+Load test running...
+Cooling down for 15s (clients stay connected so in-flight ACKs/pushes/receipts can arrive)...
+
+========== Load Test Report ==========
+Active users:        125 (assigned 125, total 1000, shard 0/8)
+Duration:            60.0s
+Cooldown:            15.0s (counters below read after drain)
+Scheduler:           smooth=true skipped_ticks=0
+Sends scheduled:     375 (deficit 0, 0.00%)
+Messages sent:       375
+Messages ACKed:      191 (50.93%)
+Messages pushed:     30171 (only client_msg_ids originated by this process)
+Send receipts:       238
+Forced reconnects:   0
+Send failures:       0
+Connect failures:    0
+Auth failures:       0
+Effective send rate: 6.25 msg/s
+
+Latency (ms):
+  ACK:      count=191  min=63.016  mean=2629.349  p50=2449.684  p95=5224.998  p99=6459.645  max=6770.006
+  Push:     count=30171  min=2436.099  mean=27102.463  p50=25382.432  p95=41616.257  p99=42950.297  max=44232.717
+  Receipt:  count=238  min=4916.785  mean=28136.183  p50=26384.342  p95=42591.910  p99=44148.878  max=44611.949
+  Sched:    count=375  min=0.037  mean=1.608  p50=0.883  p95=6.537  p99=10.858  max=12.698
+
+========== Post-Cooldown Drain (15.0s) ==========
+Counter              test end    after drain          delta
+ACKed                     186            191             +5
+Pushed                  19626          30171         +10545
+Receipts                  152            238            +86
+ACK ratio              49.60%         50.93%
+Receipt ratio          40.53%         63.47%
+Report written to test/loadtest/reports/manual-ack50k-clean/shard-0.json

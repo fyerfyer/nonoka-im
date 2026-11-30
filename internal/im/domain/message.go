@@ -59,15 +59,6 @@ type MentionMessage struct {
 	DeliveredAt time.Time
 }
 
-// DeliveryStatus records that a message reached a specific user.
-type DeliveryStatus struct {
-	UserID      int64
-	MsgID       int64
-	Topic       string
-	TopicSeq    uint64
-	DeliveredAt time.Time
-}
-
 // TopicSeqBackup is the durable fallback for the Redis topic sequence.
 type TopicSeqBackup struct {
 	Topic     string

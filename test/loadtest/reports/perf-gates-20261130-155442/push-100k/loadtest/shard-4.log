@@ -1,0 +1,43 @@
+Nonoka IM Load Test
+Mode: raw, ChatMode: group, BaseURL: http://127.0.0.1:18000, WS: ws://127.0.0.1:18000/ws, Users: 1000, Duration: 2m0s, MsgRate: 0.10/s, MsgSize: 128
+Scheduler: smooth=true, Shard: 4/8
+Loaded 1000 tokens from /tmp/nonoka-perf-gates/tokens-1000.csv
+Shard 4/8: 125 of 1000 users assigned to this process
+WebSocket gateways: [ws://127.0.0.1:18000/ws]
+Users: 125 assigned to this process (total 1000, shard 4/8)
+Active clients: 125/125 (assigned to this process)
+Using shared group topic: grp_01M8NQ8V0PQQXT6DTGFT2C06X7 (125 local members)
+Warming up...
+Load test running...
+Cooling down for 15s (clients stay connected so in-flight ACKs/pushes/receipts can arrive)...
+
+========== Load Test Report ==========
+Active users:        125 (assigned 125, total 1000, shard 4/8)
+Duration:            120.0s
+Cooldown:            15.0s (counters below read after drain)
+Scheduler:           smooth=true skipped_ticks=0
+Sends scheduled:     1500 (deficit 0, 0.00%)
+Messages sent:       1500
+Messages ACKed:      0 (0.00%)
+Messages pushed:     42180 (only client_msg_ids originated by this process)
+Send receipts:       335
+Forced reconnects:   0
+Send failures:       0
+Connect failures:    0
+Auth failures:       0
+Effective send rate: 12.50 msg/s
+
+Latency (ms):
+  ACK:      count=0  min=0.000  mean=0.000  p50=0.000  p95=0.000  p99=0.000  max=0.000
+  Push:     count=42180  min=30992.273  mean=78614.903  p50=79296.577  p95=111974.638  p99=117055.726  max=118109.132
+  Receipt:  count=335  min=33124.764  mean=79445.627  p50=80301.866  p95=111822.082  p99=117758.993  max=118053.743
+  Sched:    count=1500  min=0.019  mean=0.864  p50=0.657  p95=2.543  p99=4.265  max=9.824
+
+========== Post-Cooldown Drain (15.0s) ==========
+Counter              test end    after drain          delta
+ACKed                       0              0             +0
+Pushed                  32292          42180          +9888
+Receipts                  255            335            +80
+ACK ratio               0.00%          0.00%
+Receipt ratio          17.00%         22.33%
+Report written to /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261130-155442/push-100k/loadtest/shard-4.json

@@ -72,7 +72,7 @@ func TestPersistentGroupMemberService_BasicCRUDAndCache(t *testing.T) {
 	svc := imgroup.NewService(repo, d.Redis, testLogger)
 
 	groupID := "persistent_group_test"
-	cacheKey := "im:group:members:" + groupID
+	cacheKey := "im:group:members:{" + groupID + "}"
 
 	// 1. Add members through the service (writes to PG + Redis cache).
 	for _, uid := range []int64{100, 200, 300} {
@@ -176,7 +176,7 @@ func TestPersistentGroupMemberService_CacheMissFallsBackToPostgres(t *testing.T)
 	svc := imgroup.NewService(repo, d.Redis, testLogger)
 
 	groupID := "cache_miss_test"
-	cacheKey := "im:group:members:" + groupID
+	cacheKey := "im:group:members:{" + groupID + "}"
 
 	// Seed members directly in PostgreSQL (bypassing cache).
 	for _, uid := range []int64{10, 20} {

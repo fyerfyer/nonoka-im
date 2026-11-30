@@ -44,4 +44,7 @@ message ListConversationsReply {
 
 message MarkConversationReadRequest {
   string topic = 1;
+  // Mark read through this topic seq. 0 means "all durable messages at the
+  // time of the call", resolved server-side to the topic high-water mark.
+  uint64 up_to_seq = 2;
 }

@@ -1,7 +1,9 @@
 package mongostore
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -11,6 +13,67 @@ import (
 	"strings"
 	"time"
 )
+
+// sameMentionSet compares mention lists as sets: duplicates and ordering do
+// not change the logical payload.
+func sameMentionSet(a, b []int64) bool {
+	set := make(map[int64]struct{}, len(a))
+	for _, id := range a {
+		set[id] = struct{}{}
+	}
+	for _, id := range b {
+		if _, ok := set[id]; !ok {
+			return false
+		}
+		delete(set, id)
+	}
+	return len(set) == 0
+}
+
+func payloadMatches(msg *domain.Message, senderID int64, msgType int32, content []byte, mentions []int64, mentionsTracked bool) bool {
+	if msg.SenderID != senderID || msg.GetMsgType() != msgType || !bytes.Equal(msg.Content, content) {
+		return false
+	}
+	// Rows written before mentions were persisted have no trustworthy mention
+	// payload; only new rows participate in the set comparison.
+	return !mentionsTracked || sameMentionSet(msg.MentionedUserIDs, mentions)
+}
+
+// normalizeFromInbox rewrites msg to the canonical inbox row. A reused
+// client_msg_id with a different payload is not idempotent and must be
+// rejected instead of silently accepting a second logical message.
+func normalizeFromInbox(msg *domain.Message, row *inboxMessageRow) error {
+	if !payloadMatches(msg, row.SenderID, row.MsgType, row.Content, row.MentionedUserIDs, row.MentionsTracked) {
+		return fmt.Errorf("client_msg_id=%s topic=%s: %w", msg.GetClientMsgId(), msg.GetTopic(), domain.ErrIdempotencyConflict)
+	}
+	msg.ID = row.MsgID
+	msg.TopicSeq = row.TopicSeq
+	msg.Timestamp = row.Timestamp
+	msg.Type = domain.MessageType(row.MsgType)
+	msg.Content = row.Content
+	if row.MentionsTracked {
+		msg.MentionedUserIDs = append([]int64(nil), row.MentionedUserIDs...)
+	}
+	msg.Recalled = row.Recalled
+	return nil
+}
+
+// normalizeFromStored rewrites msg to the canonical group-message row.
+func normalizeFromStored(msg *domain.Message, row *storedMessageRow) error {
+	if !payloadMatches(msg, row.SenderID, row.MsgType, row.Content, row.MentionedUserIDs, row.MentionsTracked) {
+		return fmt.Errorf("client_msg_id=%s topic=%s: %w", msg.GetClientMsgId(), msg.GetTopic(), domain.ErrIdempotencyConflict)
+	}
+	msg.ID = row.MsgID
+	msg.TopicSeq = row.TopicSeq
+	msg.Timestamp = row.Timestamp
+	msg.Type = domain.MessageType(row.MsgType)
+	msg.Content = row.Content
+	if row.MentionsTracked {
+		msg.MentionedUserIDs = append([]int64(nil), row.MentionedUserIDs...)
+	}
+	msg.Recalled = row.Recalled
+	return nil
+}
 
 // saveP2P persists both participant copies of a P2P message.
 //
@@ -89,20 +152,44 @@ func (s *Store) saveP2PWithPrecheck(ctx context.Context, msg *domain.Message, pr
 func (s *Store) repairP2P(ctx context.Context, msg *domain.Message, recipients []int64, existing map[int64]*inboxMessageRow, now time.Time) (bool, error) {
 	// Pick the canonical row deterministically by participant order. A map
 	// iteration would make retries disagree about which seq is canonical.
-	canonicalID, canonicalSeq := msg.ID, msg.TopicSeq
+	// Only a row written by the same sender can be the canonical copy of this
+	// client_msg_id; both P2P participants may independently choose the same
+	// client id.
+	var canonical *inboxMessageRow
 	for _, userID := range recipients {
-		if row, ok := existing[userID]; ok && row.MsgID != 0 {
-			canonicalID, canonicalSeq = row.MsgID, row.TopicSeq
-			break
+		row, ok := existing[userID]
+		if !ok || row.MsgID == 0 {
+			continue
+		}
+		if row.SenderID != msg.SenderID {
+			// Both participants can independently pick the same client id;
+			// that is a different logical message, not a retry.
+			return false, fmt.Errorf("client_msg_id=%s topic=%s belongs to another sender: %w",
+				msg.GetClientMsgId(), msg.GetTopic(), domain.ErrIdempotencyConflict)
+		}
+		if canonical == nil {
+			canonical = row
 		}
 	}
-	msg.ID, msg.TopicSeq = canonicalID, canonicalSeq
+	if canonical == nil {
+		if len(existing) > 0 {
+			return false, fmt.Errorf("p2p duplicate without canonical row: topic=%s client_msg_id=%s",
+				msg.GetTopic(), msg.GetClientMsgId())
+		}
+		return false, fmt.Errorf("p2p duplicate without existing rows: topic=%s client_msg_id=%s",
+			msg.GetTopic(), msg.GetClientMsgId())
+	}
+	if err := normalizeFromInbox(msg, canonical); err != nil {
+		return false, err
+	}
+	canonicalID, canonicalSeq := msg.ID, msg.TopicSeq
 
 	allCanonical := len(existing) == len(recipients)
 	if allCanonical {
 		for _, userID := range recipients {
 			row, ok := existing[userID]
-			if !ok || row.MsgID != canonicalID || row.TopicSeq != canonicalSeq {
+			if !ok || row.MsgID != canonicalID || row.TopicSeq != canonicalSeq ||
+				!payloadMatches(msg, row.SenderID, row.MsgType, row.Content, row.MentionedUserIDs, row.MentionsTracked) {
 				allCanonical = false
 				break
 			}
@@ -154,18 +241,20 @@ func (s *Store) repairP2P(ctx context.Context, msg *domain.Message, recipients [
 
 func (s *Store) p2pInboxRow(msg *domain.Message, userID int64, now time.Time) *inboxMessageRow {
 	return &inboxMessageRow{
-		UserID:      userID,
-		MsgID:       msg.ID,
-		Topic:       msg.GetTopic(),
-		SenderID:    msg.GetSenderId(),
-		MsgType:     msg.GetMsgType(),
-		Content:     msg.GetContent(),
-		ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
-		Timestamp:   msg.GetTimestamp(),
-		TopicSeq:    msg.TopicSeq,
-		ClientMsgID: msg.GetClientMsgId(),
-		Read:        userID == msg.GetSenderId(), // sender's own copy is considered read
-		CreatedAt:   now,
+		UserID:           userID,
+		MsgID:            msg.ID,
+		Topic:            msg.GetTopic(),
+		SenderID:         msg.GetSenderId(),
+		MsgType:          msg.GetMsgType(),
+		Content:          msg.GetContent(),
+		ContentText:      search.ContentText(msg.GetMsgType(), msg.GetContent()),
+		Timestamp:        msg.GetTimestamp(),
+		TopicSeq:         msg.TopicSeq,
+		ClientMsgID:      msg.GetClientMsgId(),
+		MentionedUserIDs: append([]int64(nil), msg.MentionedUserIDs...),
+		MentionsTracked:  true,
+		Read:             userID == msg.GetSenderId(), // sender's own copy is considered read
+		CreatedAt:        now,
 	}
 }
 
@@ -197,20 +286,37 @@ func (s *Store) findP2PExisting(ctx context.Context, topic, clientMsgID string, 
 	return out, nil
 }
 
+// findGroupCanonical returns the already persisted row for a client
+// idempotency key, if any. Group messages are deduplicated per sender so one
+// member cannot claim another member's client_msg_id.
+func (s *Store) findGroupCanonical(ctx context.Context, topic string, senderID int64, clientMsgID string) (*storedMessageRow, error) {
+	if clientMsgID == "" {
+		return nil, nil
+	}
+	var row storedMessageRow
+	err := s.collection(CollectionMessages).FindOne(ctx, bson.M{
+		"topic": topic, "sender_id": senderID, "client_msg_id": clientMsgID,
+	}).Decode(&row)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find canonical group message: %w", err)
+	}
+	return &row, nil
+}
+
 // saveGroupPrechecked is the transactional-path variant. Mongo aborts a
 // transaction on a duplicate-key insert, so the client_msg_id lookup must run
 // before the insert.
 func (s *Store) saveGroupPrechecked(ctx context.Context, msg *domain.Message) (bool, error) {
-	if msg.GetClientMsgId() != "" {
-		n, err := s.collection(CollectionMessages).CountDocuments(ctx, bson.M{
-			"topic": msg.GetTopic(), "sender_id": msg.GetSenderId(), "client_msg_id": msg.GetClientMsgId(),
-		})
-		if err != nil {
-			return false, fmt.Errorf("precheck group duplicate: %w", err)
+	if canonical, err := s.findGroupCanonical(ctx, msg.GetTopic(), msg.GetSenderId(), msg.GetClientMsgId()); err != nil {
+		return false, err
+	} else if canonical != nil {
+		if err := normalizeFromStored(msg, canonical); err != nil {
+			return false, err
 		}
-		if n > 0 {
-			return true, nil
-		}
+		return true, nil
 	}
 	return s.saveGroup(ctx, msg)
 }
@@ -223,16 +329,18 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 	s.incMongoOp(CollectionMessages, "insert")
 	now := time.Now()
 	stored := &storedMessageRow{
-		MsgID:       msgID,
-		Topic:       msg.GetTopic(),
-		SenderID:    msg.GetSenderId(),
-		MsgType:     msg.GetMsgType(),
-		Content:     msg.GetContent(),
-		ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
-		Timestamp:   msg.GetTimestamp(),
-		TopicSeq:    topicSeq,
-		ClientMsgID: msg.GetClientMsgId(),
-		CreatedAt:   now,
+		MsgID:            msgID,
+		Topic:            msg.GetTopic(),
+		SenderID:         msg.GetSenderId(),
+		MsgType:          msg.GetMsgType(),
+		Content:          msg.GetContent(),
+		ContentText:      search.ContentText(msg.GetMsgType(), msg.GetContent()),
+		Timestamp:        msg.GetTimestamp(),
+		TopicSeq:         topicSeq,
+		ClientMsgID:      msg.GetClientMsgId(),
+		MentionedUserIDs: append([]int64(nil), msg.MentionedUserIDs...),
+		MentionsTracked:  true,
+		CreatedAt:        now,
 	}
 
 	_, err := s.collection(CollectionMessages).InsertOne(ctx, stored, options.InsertOne())
@@ -241,20 +349,35 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 			// A duplicate can be either the idempotent client_msg_id retry or
 			// a colliding topic_seq from a lost Redis sequence. Only the
 			// former is safe to swallow; otherwise the message was dropped and
-			// must be surfaced/retried.
-			exists, countErr := s.collection(CollectionMessages).CountDocuments(ctx, bson.M{
-				"topic": msg.GetTopic(), "sender_id": msg.GetSenderId(), "client_msg_id": msg.GetClientMsgId(),
-			})
-			if countErr != nil {
-				return false, fmt.Errorf("verify duplicate group message: %w", countErr)
+			// must be surfaced/retried. Repair the caller's message to the
+			// canonical id/seq so its send receipt points at the durable row.
+			canonical, findErr := s.findGroupCanonical(ctx, msg.GetTopic(), msg.GetSenderId(), msg.GetClientMsgId())
+			if findErr != nil {
+				return false, findErr
 			}
-			if exists == 0 {
-				return false, fmt.Errorf("duplicate topic seq without matching client_msg_id: topic=%s seq=%d client_msg_id=%s",
-					msg.GetTopic(), msg.TopicSeq, msg.GetClientMsgId())
+			if canonical != nil {
+				if normErr := normalizeFromStored(msg, canonical); normErr != nil {
+					return false, normErr
+				}
+				s.log.Debugf("duplicate group message repaired: client_msg_id=%s, sender=%d, msg_id=%d, seq=%d",
+					msg.GetClientMsgId(), msg.GetSenderId(), msg.ID, msg.TopicSeq)
+				return true, nil
 			}
-			s.log.Debugf("duplicate group message ignored: client_msg_id=%s, sender=%d",
-				msg.GetClientMsgId(), msg.GetSenderId())
-			return true, nil
+			// No client-id row means this was a topic_seq collision. A row with
+			// the exact same msg_id is still the same logical write (for
+			// messages persisted without a client id).
+			var bySeq storedMessageRow
+			seqErr := s.collection(CollectionMessages).FindOne(ctx, bson.M{
+				"topic": msg.GetTopic(), "topic_seq": topicSeq,
+			}).Decode(&bySeq)
+			if seqErr == nil && bySeq.MsgID == msgID {
+				if normErr := normalizeFromStored(msg, &bySeq); normErr != nil {
+					return false, normErr
+				}
+				return true, nil
+			}
+			return false, fmt.Errorf("duplicate topic seq without matching client_msg_id: topic=%s seq=%d client_msg_id=%s",
+				msg.GetTopic(), msg.TopicSeq, msg.GetClientMsgId())
 		}
 		return false, fmt.Errorf("insert group message: %w", err)
 	}
@@ -266,20 +389,85 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 // SaveGroupMessagesBatch inserts multiple group messages in one unordered
 // InsertMany call. Duplicate key errors are ignored. This is used by the
 // group message batcher to amortize MongoDB round-trip cost.
-func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (int, bool, error) {
+func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	inserted, duplicate, err := s.saveGroupBatch(ctx, msgs)
-	if err != nil || duplicate {
+	if duplicate {
 		return inserted, duplicate, err
 	}
-	for _, msg := range msgs {
-		s.enqueueSearchBestEffort(ctx, msg)
+	if len(inserted) > 0 {
+		batch := make([]*domain.Message, 0, len(inserted))
+		for _, idx := range inserted {
+			if idx >= 0 && idx < len(msgs) {
+				batch = append(batch, msgs[idx])
+			}
+		}
+		// One InsertMany for the whole committed subset instead of one
+		// round-trip per message. Search remains best-effort derived data, so
+		// it is safe to enqueue even when the batch reports a partial failure.
+		s.enqueueSearchTasksBestEffort(ctx, batch)
 	}
-	return inserted, false, nil
+	return inserted, false, err
 }
 
-func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) (int, bool, error) {
+// canonicalizeGroupBatchDuplicates repairs every duplicate row in a mixed
+// batch to its canonical id/seq/timestamp. One query resolves all duplicate
+// indexes instead of one round-trip per row.
+func (s *Store) canonicalizeGroupBatchDuplicates(ctx context.Context, msgs []*domain.Message, duplicateIndexes []int) error {
+	if len(duplicateIndexes) == 0 {
+		return nil
+	}
+	pairs := make([]bson.M, 0, len(duplicateIndexes))
+	for _, idx := range duplicateIndexes {
+		msg := msgs[idx]
+		if msg.GetClientMsgId() == "" {
+			return fmt.Errorf("duplicate group batch row without client_msg_id: topic=%s seq=%d msg_id=%d",
+				msg.GetTopic(), msg.TopicSeq, msg.ID)
+		}
+		pairs = append(pairs, bson.M{
+			"sender_id": msg.GetSenderId(), "client_msg_id": msg.GetClientMsgId(),
+		})
+	}
+	cursor, err := s.collection(CollectionMessages).Find(ctx, bson.M{
+		"topic": msgs[0].GetTopic(), "$or": pairs,
+	})
+	if err != nil {
+		return fmt.Errorf("find canonical group batch rows: %w", err)
+	}
+	defer cursor.Close(ctx)
+	canonical := make(map[string]*storedMessageRow, len(duplicateIndexes))
+	for cursor.Next(ctx) {
+		var row storedMessageRow
+		if err := cursor.Decode(&row); err != nil {
+			return fmt.Errorf("decode canonical group batch row: %w", err)
+		}
+		key := fmt.Sprintf("%d\x00%s", row.SenderID, row.ClientMsgID)
+		canonical[key] = &row
+	}
+	if err := cursor.Err(); err != nil {
+		return fmt.Errorf("iterate canonical group batch rows: %w", err)
+	}
+	for _, idx := range duplicateIndexes {
+		msg := msgs[idx]
+		row, ok := canonical[fmt.Sprintf("%d\x00%s", msg.GetSenderId(), msg.GetClientMsgId())]
+		if !ok {
+			return fmt.Errorf("duplicate group batch row without canonical message: topic=%s sender=%d client_msg_id=%s",
+				msg.GetTopic(), msg.GetSenderId(), msg.GetClientMsgId())
+		}
+		if err := normalizeFromStored(msg, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// saveGroupBatch returns the indexes actually inserted. A mixed batch of
+// duplicates and new rows is not "all duplicate": the caller must run side
+// effects and push the inserted subset instead of falling back and silently
+// dropping it. Duplicate indexes are normalized in place to their canonical
+// rows so receipts and summaries use the durable id/seq.
+func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	if len(msgs) == 0 {
-		return 0, false, nil
+		return nil, false, nil
 	}
 
 	s.incMongoOp(CollectionMessages, "insertMany")
@@ -287,45 +475,61 @@ func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) (int
 	docs := make([]interface{}, len(msgs))
 	for i, msg := range msgs {
 		docs[i] = &storedMessageRow{
-			MsgID:       msg.ID,
-			Topic:       msg.GetTopic(),
-			SenderID:    msg.GetSenderId(),
-			MsgType:     msg.GetMsgType(),
-			Content:     msg.GetContent(),
-			ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
-			Timestamp:   msg.GetTimestamp(),
-			TopicSeq:    msg.TopicSeq,
-			ClientMsgID: msg.GetClientMsgId(),
-			CreatedAt:   now,
+			MsgID:            msg.ID,
+			Topic:            msg.GetTopic(),
+			SenderID:         msg.GetSenderId(),
+			MsgType:          msg.GetMsgType(),
+			Content:          msg.GetContent(),
+			ContentText:      search.ContentText(msg.GetMsgType(), msg.GetContent()),
+			Timestamp:        msg.GetTimestamp(),
+			TopicSeq:         msg.TopicSeq,
+			ClientMsgID:      msg.GetClientMsgId(),
+			MentionedUserIDs: append([]int64(nil), msg.MentionedUserIDs...),
+			MentionsTracked:  true,
+			CreatedAt:        now,
 		}
 	}
 
-	res, err := s.collection(CollectionMessages).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
+	_, err := s.collection(CollectionMessages).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
 	if err != nil {
-		if bulkErr, ok := err.(mongo.BulkWriteException); ok {
+		var bulkErr mongo.BulkWriteException
+		if errors.As(err, &bulkErr) {
+			failed := make(map[int]struct{}, len(bulkErr.WriteErrors))
 			allDuplicate := len(bulkErr.WriteErrors) > 0
+			duplicateIndexes := make([]int, 0, len(bulkErr.WriteErrors))
 			for _, we := range bulkErr.WriteErrors {
-				if !IsDuplicateError(we) {
+				failed[we.Index] = struct{}{}
+				if IsDuplicateError(we) {
+					duplicateIndexes = append(duplicateIndexes, we.Index)
+				} else {
 					allDuplicate = false
-					break
 				}
 			}
-			if allDuplicate {
-				s.log.Debugf("duplicate group message batch ignored: count=%d", len(msgs))
-				return 0, true, nil
+			inserted := make([]int, 0, len(msgs)-len(failed))
+			for i := range msgs {
+				if _, bad := failed[i]; !bad {
+					inserted = append(inserted, i)
+				}
 			}
-			// Partial success: some documents were inserted. Return inserted count
-			// and mark the operation as not fully duplicate so the caller can
-			// continue with per-message fallback if needed.
-			inserted := len(res.InsertedIDs)
-			s.log.Debugf("partial duplicate group message batch: count=%d inserted=%d", len(msgs), inserted)
-			return inserted, false, nil
+			if err := s.canonicalizeGroupBatchDuplicates(ctx, msgs, duplicateIndexes); err != nil {
+				return nil, false, err
+			}
+			if allDuplicate {
+				s.log.Debugf("group message batch duplicates: count=%d inserted=%d", len(msgs), len(inserted))
+				return inserted, len(inserted) == 0, nil
+			}
+			s.log.Warnf("partial group message batch write: count=%d inserted=%d err=%v", len(msgs), len(inserted), err)
+			return inserted, false, err
 		}
-		return 0, false, fmt.Errorf("insert group message batch: %w", err)
+		return nil, false, fmt.Errorf("insert group message batch: %w", err)
 	}
 
+	inserted := make([]int, len(msgs))
+	for i := range inserted {
+		inserted[i] = i
+	}
 	s.log.Debugf("group message batch saved: count=%d", len(msgs))
-	return len(msgs), false, nil
+	return inserted, false, nil
 }
 
 // SaveSystemMessage saves a system notification using write扩散.
@@ -344,44 +548,57 @@ func (s *Store) SaveSystem(ctx context.Context, msg *domain.Message) ([]int64, b
 
 	now := time.Now()
 	inbox := &inboxMessageRow{
-		UserID:      targetUID,
-		MsgID:       msgID,
-		Topic:       msg.GetTopic(),
-		SenderID:    msg.GetSenderId(),
-		MsgType:     msg.GetMsgType(),
-		Content:     msg.GetContent(),
-		ContentText: search.ContentText(msg.GetMsgType(), msg.GetContent()),
-		Timestamp:   msg.GetTimestamp(),
-		TopicSeq:    topicSeq,
-		ClientMsgID: msg.GetClientMsgId(),
-		Read:        false,
-		CreatedAt:   now,
+		UserID:           targetUID,
+		MsgID:            msgID,
+		Topic:            msg.GetTopic(),
+		SenderID:         msg.GetSenderId(),
+		MsgType:          msg.GetMsgType(),
+		Content:          msg.GetContent(),
+		ContentText:      search.ContentText(msg.GetMsgType(), msg.GetContent()),
+		Timestamp:        msg.GetTimestamp(),
+		TopicSeq:         topicSeq,
+		ClientMsgID:      msg.GetClientMsgId(),
+		MentionedUserIDs: append([]int64(nil), msg.MentionedUserIDs...),
+		MentionsTracked:  true,
+		Read:             false,
+		CreatedAt:        now,
 	}
 
 	if _, err := s.collection(CollectionInboxes).InsertOne(ctx, inbox, options.InsertOne()); err != nil {
 		if IsDuplicateError(err) {
-			// A duplicate on (user_id, topic, topic_seq) can also be a seq
-			// collision rather than a retry. Only treat it as idempotent when
-			// the stored row is the same message.
-			var existing inboxMessageRow
-			check := s.collection(CollectionInboxes).FindOne(ctx, bson.M{
-				"user_id": targetUID, "topic": msg.GetTopic(), "topic_seq": topicSeq,
-			}).Decode(&existing)
+			// A duplicate can be the idempotent client_msg_id retry or a seq
+			// collision. Only the former is safe to swallow; look up the
+			// canonical row scoped to this user AND topic, then rewrite the
+			// caller's message so its receipt points at the durable row.
 			clientID := msg.GetClientMsgId()
-			if check == nil && (existing.MsgID == msgID || (clientID != "" && existing.ClientMsgID == clientID)) {
-				s.log.Debugf("duplicate system message ignored: client_msg_id=%s, sender=%d",
-					clientID, msg.GetSenderId())
-				return []int64{targetUID}, true, nil
-			}
 			if clientID != "" {
-				var byClient inboxMessageRow
-				if err := s.collection(CollectionInboxes).FindOne(ctx, bson.M{
-					"user_id": targetUID, "client_msg_id": clientID,
-				}).Decode(&byClient); err == nil && byClient.ClientMsgID == clientID {
-					s.log.Debugf("duplicate system message ignored: client_msg_id=%s, sender=%d",
-						clientID, msg.GetSenderId())
+				var canonical inboxMessageRow
+				findErr := s.collection(CollectionInboxes).FindOne(ctx, bson.M{
+					"user_id": targetUID, "topic": msg.GetTopic(), "client_msg_id": clientID,
+				}).Decode(&canonical)
+				if findErr == nil {
+					if normErr := normalizeFromInbox(msg, &canonical); normErr != nil {
+						return nil, false, normErr
+					}
+					s.log.Debugf("duplicate system message repaired: client_msg_id=%s, msg_id=%d, seq=%d",
+						clientID, msg.ID, msg.TopicSeq)
 					return []int64{targetUID}, true, nil
 				}
+				if !errors.Is(findErr, mongo.ErrNoDocuments) {
+					return nil, false, fmt.Errorf("find canonical system message: %w", findErr)
+				}
+			}
+			// Messages persisted without a client id can still be identified by
+			// the exact same (user_id, topic, topic_seq, msg_id) row.
+			var bySeq inboxMessageRow
+			check := s.collection(CollectionInboxes).FindOne(ctx, bson.M{
+				"user_id": targetUID, "topic": msg.GetTopic(), "topic_seq": topicSeq,
+			}).Decode(&bySeq)
+			if check == nil && bySeq.MsgID == msgID {
+				if normErr := normalizeFromInbox(msg, &bySeq); normErr != nil {
+					return nil, false, normErr
+				}
+				return []int64{targetUID}, true, nil
 			}
 			return nil, false, fmt.Errorf("insert system inbox message: conflicting duplicate topic=%s seq=%d msg_id=%d: %w",
 				msg.GetTopic(), topicSeq, msgID, err)

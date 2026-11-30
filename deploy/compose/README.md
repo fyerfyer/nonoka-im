@@ -1,20 +1,30 @@
 # Deployment and sizing guide
 
-This directory contains deployment assets for running Nonoka IM beyond a single
-`docker compose` process. The Go application is unchanged by these files: they
-only shape infrastructure, topic creation, connection budgets and resource
-limits.
+This directory contains the Compose topologies and deployment references for
+running Nonoka IM beyond a single `docker compose` process. The Go application
+is unchanged by these files: they only shape infrastructure, topic creation,
+connection budgets and resource limits.
 
-> The compose files are development / load-test references, not a production
+> These compose files are development / lab references, not a production
 > orchestrator. A production deployment should translate the same topology into
 > Kubernetes, Nomad or your cloud's managed services.
 
-## Files
+## File layout
 
 | File | Purpose |
 | --- | --- |
-| `../../docker-compose.yml` | Minimal single-host demo: one gateway, one msgworker, one agent/bot worker, single-node MongoDB replica set. |
-| `../../docker-compose.scale.yml` | Scale demo: nginx → 2 gateways, N msgworkers, 3-node MongoDB replica set, explicit Kafka topics via `kafka-init`, optional PgBouncer. |
+| `demo.yml` | Minimal single-host demo: one gateway, one msgworker, one agent/bot worker, single-node MongoDB replica set. |
+| `scale.yml` | Scale demo: nginx → 2 gateways, N msgworkers, 3-node MongoDB replica set, explicit Kafka topics via `kafka-init`, optional PgBouncer. |
+| `cluster.yml` | Self-contained cluster benchmark: Redis Cluster, 3-node MongoDB replica set, 3 msgworkers. See `CLUSTER_BENCH.md`. |
+| `test.yml` | Integration-test dependencies: PostgreSQL, OpenFGA, Redis, MongoDB, Meilisearch and KRaft Kafka. |
+| `kafka-ha.yml` | Standalone 3-broker KRaft Kafka lab (RF=3, min ISR=2) for broker fault drills; not included by any app topology. See `KAFKA_HA.md`. |
+| `base/infra-single.yml` | Include fragment with the single-host infrastructure used by `demo.yml`. |
+| `base/infra-scale.yml` | Include fragment with the replica-set infrastructure used by `scale.yml`. |
+| `base/app-env.yml` | `extends` fragment for environment values every app process must share (OpenFGA, internal push, worker secrets, pprof). |
+| `../../docker-compose.yml` | Thin `include:` wrapper for `demo.yml`; primary entrypoint for `make demo`. |
+| `../../docker-compose.scale.yml` | Thin `include:` wrapper for `scale.yml`; primary entrypoint for `make demo-scale`. |
+| `../../docker-compose.cluster.yml` | Thin `include:` wrapper for `cluster.yml`; primary entrypoint for `make demo-cluster`. |
+| `../../docker-compose.test.yml` | Thin `include:` wrapper for `test.yml`; used by CI and `make test-deps-*`. |
 | `kafka/init-topics.sh` | Idempotent topic creation: partitions, replication factor, `min.insync.replicas`. |
 | `pgbouncer/pgbouncer.ini` | Reference transaction-pooling config; the `pgbouncer` profile renders equivalent settings from env. |
 | `postgres/postgresql.conf` | Tuning checklist for a dedicated 4 vCPU / 16 GB PostgreSQL host. |
@@ -24,11 +34,35 @@ limits.
 | `.env.example` | Documented, env-overridable compose values. |
 | `../observability/alerts.yml` | Prometheus alert rules for the services. |
 
+The root `docker-compose*.yml` files are deliberately thin: they only pin the
+Compose project name and `include:` the real topology under this directory.
+Existing `docker compose -f docker-compose*.yml ...` commands, the Makefile and
+CI keep working unchanged. Paths inside the topology files are relative to
+`deploy/compose/` (and fragments to `deploy/compose/base/`).
+
+Each topology has an explicit repo-specific project name, so containers,
+networks and volumes never collide with each other or with unrelated Compose
+projects on the same developer machine:
+
+| Topology | Compose project | Primary command |
+| --- | --- | --- |
+| Demo | `nonoka-im-demo` | `make demo` |
+| Scale | `nonoka-im-scale` | `make demo-scale` |
+| Cluster benchmark | `nonoka-im-cluster` | `make demo-cluster` |
+| Test dependencies | `nonoka-im-test` | `make test-deps-up` / `make test-deps-down` |
+
+Because `include:` ignores the included file's `name:`, the project name lives
+in both the root wrapper and the topology file (same value) so either entrypoint
+is safe. Running a topology file directly (`docker compose -f
+deploy/compose/demo.yml ...`) reads `.env` from `deploy/compose/`; use the root
+wrapper or the Makefile targets when you want the repository-root `.env`.
+
 ## Topologies
 
 ### Minimal (`make demo`)
 
-- `docker-compose.yml`, one host, one process per role.
+- `deploy/compose/demo.yml` (via the root wrapper), one host, one process per
+  role plus a one-shot `migrate` service.
 - Single-node MongoDB replica set (compose initialises it; majority writes become
   meaningful only with three members), single Kafka broker, single PostgreSQL
   and Redis.
@@ -69,6 +103,26 @@ arguments, not `.env` values:
 ```bash
 MSG_WORKERS=6 AGENT_WORKER_REPLICAS=2 make demo-scale
 ```
+
+### Cluster benchmark (`make demo-cluster`)
+
+- `deploy/compose/cluster.yml`; Redis Cluster, 3-node MongoDB replica set,
+  3 msgworkers and 2 gateways behind nginx on `:18000`.
+- Self-contained on purpose: its Redis/durability/resource settings differ from
+  the scale topology. See `CLUSTER_BENCH.md` for ports, limits and measured
+  results.
+- It publishes the same `18000` / `8001` / `8002` ports as scale; run
+  `make demo-down` before switching.
+
+### Kafka HA fault lab (`deploy/compose/kafka-ha.yml`)
+
+- A standalone 3-broker KRaft cluster with RF=3 and `min.insync.replicas=2`,
+  used by `scripts/fault-kafka.sh`. It is not part of demo, scale or cluster.
+- Host listeners are loopback-only on `39092`–`39094`; containers on the lab
+  network use `<broker>:19092`.
+- See `KAFKA_HA.md` for wiring the IM stack to the lab, running the broker-kill
+  drill, checking consumer lag and metrics, and the limits of a single-host
+  fault test.
 
 ### HA (production reference)
 
@@ -156,9 +210,10 @@ Rules of thumb:
   rotation window so stale connections drain.
 - Do not route schema migrations through a transaction-mode pooler. The
   migration runner takes a session-level `pg_advisory_lock`, which transaction
-  pooling cannot pin to one backend. Set `DB_MIGRATE=off` on all app processes
-  and apply migrations through a direct connection (the default stack does this
-  automatically when `DB_MIGRATE` is unset/`on`).
+  pooling cannot pin to one backend. Every compose topology starts a one-shot
+  `migrate` service that connects directly to PostgreSQL and exits; all app
+  replicas run with `DB_MIGRATE=off`. This also prevents concurrent goose /
+  `CREATE INDEX CONCURRENTLY` races during a cold start or rolling deploy.
 
 ### Optional PgBouncer
 
@@ -169,7 +224,8 @@ connections onto a small server pool. Its settings are exposed as
 standalone configuration.
 
 1. Apply migrations once with the default direct configuration:
-   `make demo-scale` (or any normal startup with `DB_MIGRATE=on`).
+   `make demo-scale` runs the one-shot `migrate` service before the gateways
+   and workers. The app replicas already run with `DB_MIGRATE=off`.
 2. Point the gateway/msgworker config at the pooler by editing
    `configs/config.scale.yaml`:
    ```yaml
@@ -183,7 +239,6 @@ standalone configuration.
    `PGBOUNCER_MAX_CLIENT_CONN`.
 3. Point agent/bot workers at it without editing compose:
    ```bash
-   DB_MIGRATE=off \
    WORKER_POSTGRES_DSN='host=pgbouncer user=nonoka password=nonoka dbname=nonoka port=6432 sslmode=disable' \
      docker compose -f docker-compose.scale.yml --profile pgbouncer up -d --build \
        --scale msgworker=3
@@ -318,7 +373,7 @@ The dev template in this directory is intentionally much smaller:
 ```bash
 docker compose -f deploy/compose/mongo-sharded.yml up -d
 # mongos is published on 127.0.0.1:${MONGO_SHARDED_PORT:-27019}
-# (27018 is left free for docker-compose.test.yml)
+# (27018 is left free for deploy/compose/test.yml)
 mongosh "mongodb://127.0.0.1:27019/?directConnection=true"
 docker compose -f deploy/compose/mongo-sharded.yml down -v
 ```
@@ -367,12 +422,45 @@ Operational notes:
 
 ## Validation and operations
 
+### Logging
+
+All four long-running app processes (gateway, msgworker, agent-worker,
+bot-worker) read `LOG_LEVEL` (`debug`, `info`, `warn`, `error`); unset or invalid
+values fall back to `info`. `deploy/compose/.env.example` documents the default.
+Keep `info` for normal runs: `debug` logs per-message/per-RPC work and is
+expensive at fan-out (especially on gateways and msgworkers), so enable it only
+for short local troubleshooting and revert afterwards.
+
 Validate compose files without starting containers:
 
 ```bash
+make compose-config   # all four root wrappers + standalone topologies
 docker compose -f docker-compose.scale.yml config --quiet
 docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
 docker compose -f deploy/compose/mongo-sharded.yml config --quiet
+```
+
+The root wrappers validate the same model that `make demo*` runs. The
+standalone commands are useful when editing a topology before wiring it into a
+wrapper:
+
+```bash
+docker compose -f deploy/compose/demo.yml config --quiet
+docker compose -f deploy/compose/scale.yml config --quiet
+docker compose -f deploy/compose/cluster.yml config --quiet
+docker compose -f deploy/compose/test.yml config --quiet
+```
+
+Demo, scale and test now use repo-specific names instead of the original
+directory-derived `nonoka-im` project; the cluster project keeps its existing
+`nonoka-im-cluster` name. If containers from an older checkout are still
+present, remove them once before starting the new stack; otherwise the fixed
+`container_name` values conflict:
+
+```bash
+docker compose -p nonoka-im -f docker-compose.scale.yml down -v
+docker compose -p nonoka-im -f docker-compose.yml down -v
+docker compose -p nonoka-im -f docker-compose.test.yml down -v  # test deps only
 ```
 
 Before a load test or release:
@@ -386,6 +474,6 @@ Before a load test or release:
   `SHOW POOLS` has no long `query_wait_time` queue.
 - MongoDB `db.serverStatus().connections` and replica lag are healthy.
 
-`make demo-down` removes the scale and minimal stacks, including volumes. Use
-it before switching between `make demo` and `make demo-scale`, because both
-publish overlapping host ports.
+`make demo-down` removes the demo, scale and cluster stacks, including volumes.
+Use it before switching between `make demo`, `make demo-scale` and
+`make demo-cluster`, because they publish overlapping host ports.

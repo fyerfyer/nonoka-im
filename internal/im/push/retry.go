@@ -23,6 +23,9 @@ const (
 	retryScanInterval = 5 * time.Second
 	retryWorkerCount  = 8
 	maxRetryBatchSize = 100
+	// maxRetryQueueTTL bounds stale entries when no process is draining the
+	// queue (for example a worker crash during an outage). Schedule refreshes it.
+	maxRetryQueueTTL = time.Hour
 )
 
 func nextRetryAt(retryCount int) int64 {
@@ -95,6 +98,7 @@ func (q *RetryQueue) ScheduleRetries(ctx context.Context, userIDs []int64, msg *
 		member := fmt.Sprintf("%d:%d:%d|%s", item.UserID, item.MsgID, item.RetryCount, data)
 		pipe.ZAdd(ctx, pushRetryKey, redis.Z{Score: float64(item.RetryAt), Member: member})
 	}
+	pipe.Expire(ctx, pushRetryKey, maxRetryQueueTTL)
 	_, err := pipe.Exec(ctx)
 	return err
 }
@@ -105,7 +109,11 @@ func (q *RetryQueue) enqueue(ctx context.Context, item RetryItem) error {
 		return fmt.Errorf("marshal retry item: %w", err)
 	}
 	member := fmt.Sprintf("%d:%d:%d|%s", item.UserID, item.MsgID, item.RetryCount, data)
-	return q.redis.ZAdd(ctx, pushRetryKey, redis.Z{Score: float64(item.RetryAt), Member: member}).Err()
+	pipe := q.redis.Pipeline()
+	pipe.ZAdd(ctx, pushRetryKey, redis.Z{Score: float64(item.RetryAt), Member: member})
+	pipe.Expire(ctx, pushRetryKey, maxRetryQueueTTL)
+	_, err = pipe.Exec(ctx)
+	return err
 }
 
 func (q *RetryQueue) Start(ctx context.Context) {

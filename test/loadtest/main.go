@@ -8,11 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,7 +30,7 @@ var (
 	baseURL        = flag.String("base-url", "http://127.0.0.1:8000", "HTTP API base URL")
 	wsURL          = flag.String("ws-url", "ws://127.0.0.1:8000/ws", "WebSocket gateway URL")
 	gateways       = flag.String("gateways", "", "Comma-separated list of WebSocket gateway URLs; overrides -ws-url")
-	users          = flag.Int("users", 100, "Number of concurrent users")
+	users          = flag.Int("users", 100, "Total number of users in the run (across all shards when -shard-count > 1)")
 	duration       = flag.Duration("duration", 30*time.Second, "Load test duration")
 	msgRate        = flag.Float64("msg-rate", 1.0, "Messages per second per user")
 	msgSize        = flag.Int("msg-size", 128, "Message content size in bytes")
@@ -48,6 +46,16 @@ var (
 	sdkPipeline    = flag.Bool("sdk-pipeline", false, "SDK mode: allow multiple in-flight sends per user")
 	sdkInflight    = flag.Int("sdk-inflight", 0, "SDK mode: max in-flight sends per user (0 = auto from msg-rate)")
 	reconnectUsers = flag.Int("reconnect-users", 1, "SDK mode: users reconnected per storm interval")
+
+	smooth  = flag.Bool("smooth", true, "Spread sends with absolute deadlines and a global phase (false = legacy per-user ticker)")
+	autoAck = flag.Bool("auto-ack", false, "Raw mode: send CMD_ACK for every CMD_NOTIFY, matching SDK/Web auto-ack behavior")
+
+	shardIndex = flag.Int("shard-index", 0, "This process's shard index [0, shard-count); selects tokens where original index % shard-count == shard-index")
+	shardCount = flag.Int("shard-count", 1, "Number of load-generator shards sharing the token pool and group topic")
+
+	groupTopic    = flag.String("group-topic", "", "Existing group topic to send into; skips group creation (required for multi-process group runs)")
+	groupSetup    = flag.Bool("group-setup", false, "Create one group from every user in -tokens-file, write -group-topic-out, then exit without WebSockets")
+	groupTopicOut = flag.String("group-topic-out", "", "Optional file to write the created (or shared) group topic to")
 )
 
 var loadStarts = &sync.Map{}
@@ -55,17 +63,24 @@ var loadStarts = &sync.Map{}
 type tokenRecord struct {
 	userID int64
 	token  string
+	// index is the original position in the full token pool. Sharding and the
+	// smooth scheduler phase use this value, never the local shard position.
+	index int
 }
 
 type client struct {
-	userID  int64
-	token   string
-	conn    *websocket.Conn
-	seq     uint64
-	writeMu sync.Mutex
+	userID      int64
+	token       string
+	globalIndex int
+	conn        *websocket.Conn
+	seq         atomic.Uint64
+	writeMu     sync.Mutex
 
 	// packetCh decouples raw WebSocket reads from protobuf parsing/statistics.
 	packetCh chan []byte
+
+	// scheduler is the measured-window scheduler (nil during warmup).
+	scheduler *sendScheduler
 
 	// Latency slices are only touched by processLoop and main after shutdown.
 	ackLatencies     []float64
@@ -76,57 +91,12 @@ type client struct {
 	doneCh chan struct{}
 }
 
-// counterSnapshot is a thread-safe read of the atomic counters at a point in
-// time. It is used to compare the measured window with the post-test drain.
-type counterSnapshot struct {
-	Sent         int64 `json:"sent"`
-	Acked        int64 `json:"acked"`
-	Pushed       int64 `json:"pushed"`
-	Receipts     int64 `json:"receipts"`
-	SendFailures int64 `json:"send_failures"`
-}
-
-type cooldownReport struct {
-	DurationSec float64         `json:"duration_sec"`
-	Measured    counterSnapshot `json:"measured_at_test_end"`
-	After       counterSnapshot `json:"after_cooldown"`
-}
-
-type summary struct {
-	Users           int             `json:"users"`
-	DurationSec     float64         `json:"duration_sec"`
-	MsgRatePerUser  float64         `json:"msg_rate_per_user"`
-	MsgSize         int             `json:"msg_size"`
-	TotalSent       int64           `json:"total_sent"`
-	TotalAcked      int64           `json:"total_acked"`
-	TotalPushed     int64           `json:"total_pushed"`
-	TotalReceipts   int64           `json:"total_receipts"`
-	Reconnects      int64           `json:"reconnects"`
-	SendFailures    int64           `json:"send_failures"`
-	AuthFailures    int64           `json:"auth_failures"`
-	ConnectFailures int64           `json:"connect_failures"`
-	AckLatency      latencies       `json:"ack_latency_ms"`
-	PushLatency     latencies       `json:"push_latency_ms"`
-	ReceiptLatency  latencies       `json:"receipt_latency_ms"`
-	CooldownSec     float64         `json:"cooldown_sec,omitempty"`
-	CooldownDrain   *cooldownReport `json:"cooldown_drain,omitempty"`
-}
-
-type latencies struct {
-	Count int     `json:"count"`
-	Min   float64 `json:"min_ms"`
-	Max   float64 `json:"max_ms"`
-	Mean  float64 `json:"mean_ms"`
-	P50   float64 `json:"p50_ms"`
-	P95   float64 `json:"p95_ms"`
-	P99   float64 `json:"p99_ms"`
-}
-
 func main() {
 	flag.Parse()
 	fmt.Printf("Nonoka IM Load Test\n")
 	fmt.Printf("Mode: %s, ChatMode: %s, BaseURL: %s, WS: %s, Users: %d, Duration: %s, MsgRate: %.2f/s, MsgSize: %d\n",
 		*mode, *chatMode, *baseURL, *wsURL, *users, *duration, *msgRate, *msgSize)
+	fmt.Printf("Scheduler: smooth=%t, Shard: %d/%d\n", *smooth, *shardIndex, *shardCount)
 
 	if *users < 1 {
 		fmt.Println("need at least 1 user")
@@ -135,6 +105,23 @@ func main() {
 	if *setupConc < 1 {
 		fmt.Println("-setup-concurrency must be >= 1")
 		os.Exit(2)
+	}
+	if *msgRate <= 0 {
+		fmt.Println("-msg-rate must be > 0")
+		os.Exit(2)
+	}
+	if *shardCount < 1 {
+		fmt.Println("-shard-count must be >= 1")
+		os.Exit(2)
+	}
+	if *shardIndex < 0 || *shardIndex >= *shardCount {
+		fmt.Printf("-shard-index must be in [0, %d) for -shard-count %d\n", *shardCount, *shardCount)
+		os.Exit(2)
+	}
+
+	if *groupSetup {
+		runGroupSetup()
+		return
 	}
 
 	if *setupOnly {
@@ -147,14 +134,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	if *chatMode != "p2p" && *chatMode != "group" {
+		fmt.Printf("unknown -chat-mode %q (want p2p or group)\n", *chatMode)
+		os.Exit(2)
+	}
+	if *shardCount > 1 && *chatMode == "p2p" {
+		fmt.Println("-chat-mode p2p does not support -shard-count > 1; use -chat-mode group with -group-topic")
+		os.Exit(2)
+	}
+	if *groupTopic != "" && *chatMode != "group" {
+		fmt.Println("-group-topic requires -chat-mode group")
+		os.Exit(2)
+	}
+	if *shardCount > 1 && *chatMode == "group" && *groupTopic == "" {
+		fmt.Println("multi-process group mode requires -group-topic; create one group first with -group-setup")
+		os.Exit(2)
+	}
+
 	wsURLs := parseGatewayURLs(*wsURL, *gateways)
 	if len(wsURLs) == 0 {
 		fmt.Println("no WebSocket gateway URLs provided")
 		os.Exit(1)
-	}
-	if *chatMode != "p2p" && *chatMode != "group" {
-		fmt.Printf("unknown -chat-mode %q (want p2p or group)\n", *chatMode)
-		os.Exit(2)
 	}
 	switch *mode {
 	case "sdk":
@@ -190,43 +190,82 @@ func runSetupOnly() {
 	}
 }
 
-// loadCredentials returns userID/token pairs either from -tokens-file or by
-// registering/logging in fresh users. Generated tokens are also written to
-// -tokens-out when requested so the expensive setup can be reused.
-func loadCredentials() ([]tokenRecord, int64) {
+// loadCredentials returns the token subset assigned to this process. Generated
+// tokens are also written to -tokens-out when requested so the expensive setup
+// can be reused. totalUsers is the logical run size used by the shard selector
+// and the smooth scheduler phase.
+func loadCredentials() (creds []tokenRecord, authFailures int64, totalUsers int) {
+	var pool []tokenRecord
 	if *tokensFile != "" {
-		creds, err := readTokensFile(*tokensFile)
+		var err error
+		pool, err = readTokensFile(*tokensFile)
 		if err != nil {
 			fmt.Printf("read tokens file: %v\n", err)
 			os.Exit(1)
 		}
-		if len(creds) == 0 {
+		if len(pool) == 0 {
 			fmt.Printf("tokens file %s contains no userID,token pairs\n", *tokensFile)
 			os.Exit(1)
 		}
-		if len(creds) < *users {
+		if len(pool) < *users {
 			fmt.Printf("warning: tokens file %s has %d usable tokens, %d users requested; extra users will be inactive\n",
-				*tokensFile, len(creds), *users)
+				*tokensFile, len(pool), *users)
 		}
-		fmt.Printf("Loaded %d tokens from %s\n", len(creds), *tokensFile)
-		if *tokensOut != "" {
-			if err := writeTokensFile(*tokensOut, creds); err != nil {
-				fmt.Printf("write tokens file: %v\n", err)
-				os.Exit(1)
-			}
-		}
-		return creds, 0
+		fmt.Printf("Loaded %d tokens from %s\n", len(pool), *tokensFile)
+	} else {
+		fmt.Println("Registering and logging in users...")
+		pool, authFailures = setupUsers(*users)
 	}
 
-	fmt.Println("Registering and logging in users...")
-	creds, authFailures := setupUsers(*users)
 	if *tokensOut != "" {
-		if err := writeTokensFile(*tokensOut, creds); err != nil {
+		if err := writeTokensFile(*tokensOut, pool); err != nil {
 			fmt.Printf("write tokens file: %v\n", err)
 			os.Exit(1)
 		}
 	}
-	return creds, authFailures
+
+	totalUsers = *users
+	if totalUsers > len(pool) {
+		totalUsers = len(pool)
+	}
+	if totalUsers < 1 {
+		fmt.Println("no usable tokens")
+		os.Exit(1)
+	}
+
+	creds = selectShardTokens(pool, totalUsers, *shardIndex, *shardCount)
+	if len(creds) == 0 {
+		fmt.Printf("shard %d/%d has no tokens (total users %d); reduce -shard-count or add tokens\n",
+			*shardIndex, *shardCount, totalUsers)
+		os.Exit(1)
+	}
+	if *shardCount > 1 {
+		fmt.Printf("Shard %d/%d: %d of %d users assigned to this process\n",
+			*shardIndex, *shardCount, len(creds), totalUsers)
+	}
+	return creds, authFailures, totalUsers
+}
+
+// selectShardTokens keeps the tokens whose original pool index belongs to this
+// shard. The global index is preserved for scheduler phasing and client_msg_id
+// uniqueness.
+func selectShardTokens(pool []tokenRecord, totalUsers, idx, count int) []tokenRecord {
+	if count < 1 {
+		count = 1
+	}
+	out := make([]tokenRecord, 0, (totalUsers+count-1)/count)
+	for i := 0; i < totalUsers; i++ {
+		if i%count != idx {
+			continue
+		}
+		rec := pool[i]
+		if rec.token == "" {
+			continue
+		}
+		rec.index = i
+		out = append(out, rec)
+	}
+	return out
 }
 
 func setupUsers(n int) ([]tokenRecord, int64) {
@@ -253,7 +292,7 @@ func setupUsers(n int) ([]tokenRecord, int64) {
 			} else {
 				// Each goroutine writes a unique index; no further
 				// synchronization is required.
-				creds[idx] = tokenRecord{userID: c.userID, token: c.token}
+				creds[idx] = tokenRecord{userID: c.userID, token: c.token, index: idx}
 			}
 			if done := atomic.AddInt64(&finished, 1); n >= 100 && done%100 == 0 {
 				fmt.Printf("  setup progress: %d/%d\n", done, n)
@@ -300,7 +339,7 @@ func readTokensFile(path string) ([]tokenRecord, error) {
 		if err != nil || uid <= 0 || token == "" {
 			continue
 		}
-		creds = append(creds, tokenRecord{userID: uid, token: token})
+		creds = append(creds, tokenRecord{userID: uid, token: token, index: len(creds)})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -357,29 +396,28 @@ func writeTokensFile(path string, creds []tokenRecord) error {
 }
 
 func runRawLoad(wsURLs []string) {
-	creds, authFailures := loadCredentials()
+	creds, authFailures, totalUsers := loadCredentials()
+	assigned := len(creds)
 	fmt.Printf("WebSocket gateways: %v\n", wsURLs)
+	fmt.Printf("Users: %d assigned to this process (total %d, shard %d/%d)\n",
+		assigned, totalUsers, *shardIndex, *shardCount)
 
-	clients := make([]*client, *users)
+	clients := make([]*client, assigned)
 	var connectFailures int64
 	connectSem := make(chan struct{}, *setupConc)
 	var connectWg sync.WaitGroup
-	for i := 0; i < *users && i < len(creds); i++ {
-		rec := creds[i]
-		if rec.token == "" {
-			continue
-		}
+	for i, rec := range creds {
 		connectWg.Add(1)
 		go func(idx int, rec tokenRecord) {
 			defer connectWg.Done()
 			connectSem <- struct{}{}
 			defer func() { <-connectSem }()
 
-			c := &client{userID: rec.userID, token: rec.token}
+			c := &client{userID: rec.userID, token: rec.token, globalIndex: rec.index}
 			c.packetCh = make(chan []byte, 4096)
 			c.doneCh = make(chan struct{})
-			if err := c.connectAndAuth(wsURLs[idx%len(wsURLs)]); err != nil {
-				fmt.Printf("user %d connect/auth failed: %v\n", idx, err)
+			if err := c.connectAndAuth(wsURLs[rec.index%len(wsURLs)]); err != nil {
+				fmt.Printf("user %d connect/auth failed: %v\n", rec.index, err)
 				atomic.AddInt64(&connectFailures, 1)
 				return
 			}
@@ -394,12 +432,13 @@ func runRawLoad(wsURLs []string) {
 			active++
 		}
 	}
-	fmt.Printf("Active clients: %d/%d\n", active, *users)
-	if active < 2 {
+	fmt.Printf("Active clients: %d/%d (assigned to this process)\n", active, assigned)
+	if active < 1 || (*chatMode == "p2p" && active < 2) {
 		fmt.Println("not enough active clients")
 		os.Exit(1)
 	}
-	groupTopic := ""
+
+	groupTopicResolved := ""
 	if *chatMode == "group" {
 		memberIDs := make([]int64, 0, active)
 		token := ""
@@ -412,12 +451,11 @@ func runRawLoad(wsURLs []string) {
 			}
 		}
 		var err error
-		groupTopic, err = createGroupTopic(context.Background(), token, memberIDs)
+		groupTopicResolved, err = resolveGroupTopic(context.Background(), token, memberIDs)
 		if err != nil {
 			fmt.Printf("create loadtest group: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Group topic: %s (%d members)\n", groupTopic, len(memberIDs))
 	}
 
 	// Start readers and processors for all clients.
@@ -435,19 +473,23 @@ func runRawLoad(wsURLs []string) {
 		}
 	}
 
+	interval := sendInterval(*msgRate)
+
 	// Warmup: send messages without measuring.
 	fmt.Println("Warming up...")
+	warmupStart := time.Now()
 	warmupCtx, warmupCancel := context.WithTimeout(ctx, *warmup)
 	var warmupWg sync.WaitGroup
 	for i, c := range clients {
 		if c == nil {
 			continue
 		}
+		sched := newSendScheduler(warmupStart, *warmup, interval, c.globalIndex, totalUsers, *smooth)
 		warmupWg.Add(1)
-		go func(idx int, cl *client) {
+		go func(idx int, cl *client, s *sendScheduler) {
 			defer warmupWg.Done()
-			cl.sendLoop(warmupCtx, idx, clients, groupTopic, true, &totalSent, &sendFailures)
-		}(i, c)
+			cl.sendLoop(warmupCtx, s, idx, clients, groupTopicResolved, true, &totalSent, &sendFailures)
+		}(i, c, sched)
 	}
 	warmupWg.Wait()
 	warmupCancel()
@@ -469,17 +511,20 @@ func runRawLoad(wsURLs []string) {
 	}
 
 	fmt.Println("Load test running...")
+	testStart := time.Now()
 	testCtx, testCancel := context.WithTimeout(ctx, *duration)
 	var testWg sync.WaitGroup
 	for i, c := range clients {
 		if c == nil {
 			continue
 		}
+		sched := newSendScheduler(testStart, *duration, interval, c.globalIndex, totalUsers, *smooth)
+		c.scheduler = sched
 		testWg.Add(1)
-		go func(idx int, cl *client) {
+		go func(idx int, cl *client, s *sendScheduler) {
 			defer testWg.Done()
-			cl.sendLoop(testCtx, idx, clients, groupTopic, false, &totalSent, &sendFailures)
-		}(i, c)
+			cl.sendLoop(testCtx, s, idx, clients, groupTopicResolved, false, &totalSent, &sendFailures)
+		}(i, c, sched)
 	}
 	testWg.Wait()
 	testCancel()
@@ -504,8 +549,9 @@ func runRawLoad(wsURLs []string) {
 	// Wait for process loops to drain pending packets before collecting stats.
 	processWg.Wait()
 
-	// Collect latencies.
+	// Collect latencies and scheduler outcomes.
 	var ack, push, receipt []float64
+	var schedulers []*sendScheduler
 	for _, c := range clients {
 		if c == nil {
 			continue
@@ -513,25 +559,12 @@ func runRawLoad(wsURLs []string) {
 		ack = append(ack, c.ackLatencies...)
 		push = append(push, c.pushLatencies...)
 		receipt = append(receipt, c.receiptLatencies...)
+		schedulers = append(schedulers, c.scheduler)
 	}
 	final := takeCounters(&totalSent, &totalAcked, &totalPushed, &totalReceipts, &sendFailures)
 
-	report := summary{
-		Users:           active,
-		DurationSec:     duration.Seconds(),
-		MsgRatePerUser:  *msgRate,
-		MsgSize:         *msgSize,
-		TotalSent:       final.Sent,
-		TotalAcked:      final.Acked,
-		TotalPushed:     final.Pushed,
-		TotalReceipts:   final.Receipts,
-		SendFailures:    final.SendFailures,
-		AuthFailures:    authFailures,
-		ConnectFailures: connectFailures,
-		AckLatency:      computeLatencies(ack),
-		PushLatency:     computeLatencies(push),
-		ReceiptLatency:  computeLatencies(receipt),
-	}
+	report := newSummary(active, totalUsers, assigned, 0, authFailures, connectFailures,
+		final, ack, push, receipt, collectSchedulerStats(schedulers))
 	if *cooldown > 0 {
 		report.CooldownSec = (*cooldown).Seconds()
 		report.CooldownDrain = &cooldownReport{
@@ -548,16 +581,6 @@ func runRawLoad(wsURLs []string) {
 		data, _ := json.MarshalIndent(report, "", "  ")
 		_ = os.WriteFile(*outFile, data, 0644)
 		fmt.Printf("Report written to %s\n", *outFile)
-	}
-}
-
-func takeCounters(sent, acked, pushed, receipts, sendFailures *int64) counterSnapshot {
-	return counterSnapshot{
-		Sent:         atomic.LoadInt64(sent),
-		Acked:        atomic.LoadInt64(acked),
-		Pushed:       atomic.LoadInt64(pushed),
-		Receipts:     atomic.LoadInt64(receipts),
-		SendFailures: atomic.LoadInt64(sendFailures),
 	}
 }
 
@@ -674,13 +697,8 @@ func (c *client) connectAndAuth(wsURL string) error {
 	}
 }
 
-func (c *client) sendLoop(ctx context.Context, idx int, clients []*client, groupTopic string, warmup bool, totalSent, sendFailures *int64) {
-	interval := time.Duration(float64(time.Second) / *msgRate)
-	if interval <= 0 {
-		interval = time.Millisecond
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+func (c *client) sendLoop(ctx context.Context, sched *sendScheduler, idx int, clients []*client, groupTopic string, warmup bool, totalSent, sendFailures *int64) {
+	defer sched.Close()
 
 	content := make([]byte, *msgSize)
 	for i := range content {
@@ -688,10 +706,11 @@ func (c *client) sendLoop(ctx context.Context, idx int, clients []*client, group
 	}
 
 	for {
-		select {
-		case <-ctx.Done():
+		if !sched.Wait(ctx) {
 			return
-		case <-ticker.C:
+		}
+		if ctx.Err() != nil {
+			return
 		}
 
 		receiver := c.pickReceiver(idx, clients)
@@ -699,8 +718,8 @@ func (c *client) sendLoop(ctx context.Context, idx int, clients []*client, group
 			continue
 		}
 
-		clientMsgID := fmt.Sprintf("load-%d-%d-%d", idx, time.Now().UnixNano(), c.nextSeq())
 		seq := c.nextSeq()
+		clientMsgID := fmt.Sprintf("load-%d-%d-%d", c.globalIndex, time.Now().UnixNano(), seq)
 		topic := groupTopic
 		if topic == "" {
 			topic = fmt.Sprintf("p2p_%d_%d", min(c.userID, receiver.userID), max(c.userID, receiver.userID))
@@ -719,8 +738,9 @@ func (c *client) sendLoop(ctx context.Context, idx int, clients []*client, group
 			},
 		}
 
+		start := time.Now()
 		if !warmup {
-			loadStarts.Store(clientMsgID, time.Now())
+			loadStarts.Store(clientMsgID, start)
 		}
 		if err := c.writePacket(pkt); err != nil {
 			atomic.AddInt64(sendFailures, 1)
@@ -800,12 +820,14 @@ func (c *client) handlePacket(data []byte, totalAcked, totalPushed, totalReceipt
 				c.recordPush(time.Since(start.(time.Time)).Seconds())
 				atomic.AddInt64(totalPushed, 1)
 			}
+			if *autoAck {
+				c.sendAck(push)
+			}
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := pkt.GetSendReceipt()
 		if receipt != nil {
 			if start, ok := loadStarts.Load(receipt.ClientMsgId); ok {
-
 				c.recordReceipt(time.Since(start.(time.Time)).Seconds())
 				atomic.AddInt64(totalReceipts, 1)
 			}
@@ -824,8 +846,26 @@ func (c *client) writePacket(pkt *v1.Packet) error {
 }
 
 func (c *client) nextSeq() uint64 {
-	c.seq++
-	return c.seq
+	return c.seq.Add(1)
+}
+
+// sendAck mirrors SDK/Web auto-ack: every delivered notification is
+// acknowledged to the gateway. It is opt-in so raw throughput runs can be
+// compared with and without the ACK/backfill load.
+func (c *client) sendAck(push *v1.MessagePush) {
+	if push == nil {
+		return
+	}
+	pkt := &v1.Packet{
+		Cmd: v1.Command_CMD_ACK,
+		Seq: c.nextSeq(),
+		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+			MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
+		}},
+	}
+	if err := c.writePacket(pkt); err != nil {
+		return
+	}
 }
 
 func (c *client) pickReceiver(idx int, clients []*client) *client {
@@ -856,103 +896,6 @@ func (c *client) resetLatencies() {
 	c.ackLatencies = c.ackLatencies[:0]
 	c.pushLatencies = c.pushLatencies[:0]
 	c.receiptLatencies = c.receiptLatencies[:0]
-}
-
-func computeLatencies(values []float64) latencies {
-	if len(values) == 0 {
-		return latencies{}
-	}
-	sort.Float64s(values)
-	sum := 0.0
-	min := values[0]
-	max := values[0]
-	for _, v := range values {
-		sum += v
-		if v < min {
-			min = v
-		}
-		if v > max {
-			max = v
-		}
-	}
-	return latencies{
-		Count: len(values),
-		Min:   round(min),
-		Max:   round(max),
-		Mean:  round(sum / float64(len(values))),
-		P50:   round(percentile(values, 0.5)),
-		P95:   round(percentile(values, 0.95)),
-		P99:   round(percentile(values, 0.99)),
-	}
-}
-
-func percentile(sorted []float64, p float64) float64 {
-	if len(sorted) == 0 {
-		return 0
-	}
-	idx := int(math.Ceil(p * float64(len(sorted)-1)))
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(sorted) {
-		idx = len(sorted) - 1
-	}
-	return sorted[idx]
-}
-
-func round(v float64) float64 {
-	return math.Round(v*1000) / 1000
-}
-
-func printReport(r summary) {
-	fmt.Println("\n========== Load Test Report ==========")
-	fmt.Printf("Active users:        %d\n", r.Users)
-	fmt.Printf("Duration:            %.1fs\n", r.DurationSec)
-	if r.CooldownSec > 0 {
-		fmt.Printf("Cooldown:            %.1fs (counters below read after drain)\n", r.CooldownSec)
-	}
-	fmt.Printf("Messages sent:       %d\n", r.TotalSent)
-	fmt.Printf("Messages ACKed:      %d (%.2f%%)\n", r.TotalAcked, percent(r.TotalAcked, r.TotalSent))
-	fmt.Printf("Messages pushed:     %d\n", r.TotalPushed)
-	fmt.Printf("Send receipts:       %d\n", r.TotalReceipts)
-	fmt.Printf("Forced reconnects:   %d\n", r.Reconnects)
-	fmt.Printf("Send failures:       %d\n", r.SendFailures)
-	fmt.Printf("Connect failures:    %d\n", r.ConnectFailures)
-	fmt.Printf("Auth failures:       %d\n", r.AuthFailures)
-	fmt.Printf("Effective send rate: %.2f msg/s\n", float64(r.TotalSent)/r.DurationSec)
-	fmt.Println("\nLatency (ms):")
-	fmt.Printf("  ACK:      count=%d  min=%.3f  mean=%.3f  p50=%.3f  p95=%.3f  p99=%.3f  max=%.3f\n",
-		r.AckLatency.Count, r.AckLatency.Min, r.AckLatency.Mean, r.AckLatency.P50, r.AckLatency.P95, r.AckLatency.P99, r.AckLatency.Max)
-	fmt.Printf("  Push:     count=%d  min=%.3f  mean=%.3f  p50=%.3f  p95=%.3f  p99=%.3f  max=%.3f\n",
-		r.PushLatency.Count, r.PushLatency.Min, r.PushLatency.Mean, r.PushLatency.P50, r.PushLatency.P95, r.PushLatency.P99, r.PushLatency.Max)
-	fmt.Printf("  Receipt:  count=%d  min=%.3f  mean=%.3f  p50=%.3f  p95=%.3f  p99=%.3f  max=%.3f\n",
-		r.ReceiptLatency.Count, r.ReceiptLatency.Min, r.ReceiptLatency.Mean, r.ReceiptLatency.P50, r.ReceiptLatency.P95, r.ReceiptLatency.P99, r.ReceiptLatency.Max)
-}
-
-// printCooldownDrain prints what arrived after the measured window ended. A
-// large delta usually means the client or pipeline was still draining when
-// the timer stopped; it is not extra load, just late delivery.
-func printCooldownDrain(r summary) {
-	d := r.CooldownDrain
-	if d == nil {
-		return
-	}
-	fmt.Printf("\n========== Post-Cooldown Drain (%.1fs) ==========\n", d.DurationSec)
-	fmt.Printf("%-14s %14s %14s %14s\n", "Counter", "test end", "after drain", "delta")
-	fmt.Printf("%-14s %14d %14d %+14d\n", "ACKed", d.Measured.Acked, d.After.Acked, d.After.Acked-d.Measured.Acked)
-	fmt.Printf("%-14s %14d %14d %+14d\n", "Pushed", d.Measured.Pushed, d.After.Pushed, d.After.Pushed-d.Measured.Pushed)
-	fmt.Printf("%-14s %14d %14d %+14d\n", "Receipts", d.Measured.Receipts, d.After.Receipts, d.After.Receipts-d.Measured.Receipts)
-	fmt.Printf("%-14s %13.2f%% %13.2f%%\n", "ACK ratio",
-		percent(d.Measured.Acked, d.Measured.Sent), percent(d.After.Acked, d.After.Sent))
-	fmt.Printf("%-14s %13.2f%% %13.2f%%\n", "Receipt ratio",
-		percent(d.Measured.Receipts, d.Measured.Sent), percent(d.After.Receipts, d.After.Sent))
-}
-
-func percent(part, total int64) float64 {
-	if total == 0 {
-		return 0
-	}
-	return float64(part) / float64(total) * 100
 }
 
 func min(a, b int64) int64 {

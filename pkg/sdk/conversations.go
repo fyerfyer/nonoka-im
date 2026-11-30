@@ -45,6 +45,13 @@ func (r *ConversationsResource) List(ctx context.Context, limit int32, offset in
 }
 
 func (r *ConversationsResource) MarkRead(ctx context.Context, topic string) error {
-	body := &v1.MarkConversationReadRequest{Topic: topic}
+	return r.MarkReadUpTo(ctx, topic, 0)
+}
+
+// MarkReadUpTo advances the read cursor through upToSeq. Zero means "all
+// durable messages at the time of the call". Partial cursors are accounted
+// against actual stored messages, not sequence gaps.
+func (r *ConversationsResource) MarkReadUpTo(ctx context.Context, topic string, upToSeq uint64) error {
+	body := &v1.MarkConversationReadRequest{Topic: topic, UpToSeq: upToSeq}
 	return r.http.doProto(ctx, http.MethodPost, fmt.Sprintf("/v1/conversations/%s/read", topic), nil, body, &emptypb.Empty{})
 }

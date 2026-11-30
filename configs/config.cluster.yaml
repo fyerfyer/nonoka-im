@@ -61,6 +61,13 @@ data:
     max_wait: 0.05s
     commit_interval: 0s
     max_retries: 3
+    # Dependency outages retry until recovery; poison messages still go to
+    # the DLQ after max_retries. DLQ replay only handles transient failures.
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
     commit_batch_size: 20
     commit_flush_interval: 1s
 dispatch:
@@ -110,9 +117,8 @@ msgworker:
   # and written with one Mongo InsertMany. 16 was enough to hold Kafka lag at 0
   # for a 100-member group at 2 msg/s in the cluster lab.
   group_batch_size: 16
-  # Reserved for a fill-wait window. The dispatcher currently batches whatever
-  # is already queued; it does not delay a message to fill a batch.
-  group_batch_timeout: 0.005s
+  # Group batching is opportunistic: the keyed dispatcher drains whatever is
+  # already queued, with no fill-wait delay.
   # 3 msgworkers × 16 persistence workers = 48 concurrent keyed handlers.
   # The cluster stack uses MongoDB `majority`, which waits for the journal
   # group commit. A direct write benchmark against this replica set peaked at

@@ -241,3 +241,133 @@ P99 varies by roughly 20–30% on the shared single-host lab environment (the
 earlier run measured 218 ms for both scenarios). The important comparison is
 against the pre-P1/P2 baseline: P2P 1000 × 1 msg/s was 22.9 s with only 13% of
 receipts completed, and the 100-member group was 2.5 s at half the message rate.
+
+## Generator correction and internal BatchPushMessages (2026-11-29)
+
+The earlier 1000-member `0.05 msg/s/user` row is **not a capacity result**. The
+legacy generator used one `time.Ticker` per client: at a 20 s interval every
+client fired at the end of a 20 s window, so a 20 s run sent only 1 message
+instead of ~1000. The measured `6.6 msg/s` was ticker phase plus queue drain,
+not gateway throughput. The 100-member rows were also affected by synchronized
+ticker bursts (all users firing on the same 0.5 s boundary).
+
+The generator now has a smooth absolute-deadline scheduler with a global phase,
+multi-process sharding, a shared group-setup mode, and a `scripts/loadtest-group.sh`
+runner that gates on Kafka lag 0. A production change in the same round adds
+the internal `PushService/BatchPushMessages` RPC and opportunistic push-queue
+draining; it does not change the client protocol.
+
+Environment: 12 vCPU / 16 GB shared host, one gateway, one msgworker, test
+dependencies (`configs/loadtest/config.yaml`: Mongo `w1`, Kafka `acks=one`).
+Push latency is client-measured for messages originated by that shard; the
+aggregate p99 is the maximum across shards (conservative). Repeat runs vary by
+20–30% because the load generator and services share the host.
+
+| Scenario | Offered | Sent | ACK P99 | Push P99 | Receipts | Drops |
+|---|---:|---:|---:|---:|---:|---:|
+| Group 100 × 2 msg/s, 2 shards, 20s | 200.1/s | 4001 | 20.2 ms | **51.6 ms** | 100% | 0 |
+| Group 1000 × 0.05 msg/s, 4 shards, 20s | 50.1/s | 1001 | 61.5 ms | **168.3 ms** | 100% | 0 |
+| Group 1000 × 0.05 msg/s, 4 shards, 60s (run 1) | 50.0/s | 3000 | 70.9 ms | **732.5 ms** | 100% | 0 |
+| Group 1000 × 0.05 msg/s, 4 shards, 60s (run 2) | 50.0/s | 3000 | 44.5 ms | **176.8 ms** | 100% | 0 |
+
+Notes:
+
+- The 1000-member runs delivered 1.0M (20 s) and 3.0M (60 s) pushes with
+  `nonoka_gateway_push_dropped_total=0`, `nonoka_msgworker_push_dropped_total=0`
+  and Kafka lag 0 after the run.
+- In the first 60 s run, `nonoka_msgworker_push_batch_total=789` for ~3.3k
+  consumed messages (≈4.2 messages/RPC), with
+  `nonoka_msgworker_push_batch_fallbacks_total=0`. This is the internal batch
+  path working as intended.
+- The old 100 × 2 result (P99 1.0–4.8 s) was dominated by a single generator
+  process and synchronized bursts. With two smooth shards the same 200 msg/s /
+  20k push/s load completed at P99 ≈52 ms.
+- `group_fanout_buckets` is now 1 by default for a hot group. The gateway
+  already parallelizes recipients inside one batch call; 16 buckets multiplied
+  gRPC/routing calls per message and produced worse tails.
+- `group_batch_timeout` is removed from configs and marked deprecated in the
+  config proto. Group batching is opportunistic: the keyed dispatcher drains
+  whatever is already queued, with no fill-wait.
+
+Next capacity gate: run the same 1000 × 0.05 × 60s matrix through the scale
+stack (two gateways) and record per-gateway CPU/queue depth. Only if that still
+misses the target should protocol-level `CMD_NOTIFY_BATCH` be considered.
+
+### Two-gateway scale-out smoke (2026-11-29)
+
+Two gateway processes shared the same Redis session registry, one msgworker and
+the test dependencies. The generator connected half of each shard's users to
+`ws://127.0.0.1:18000/ws` and half to `ws://127.0.0.1:18002/ws`; group pushes
+were routed by the Redis session index.
+
+| Scenario | Offered | Push P99 | ACK P99 | Receipts | Drops |
+|---|---:|---:|---:|---:|---:|
+| Group 100 × 2 msg/s, 2 shards, 20s | 200/s | 73.4 ms | 22.1 ms | 100% | 0 |
+| Group 1000 × 0.05 msg/s, 4 shards, 20s | 50/s | 137.7 ms | 51.4 ms | 100% | 0 |
+
+Both gateways reported the same push count (805k over the two runs, including
+warmup), so routing split the fan-out evenly. The single-gateway 1000-member
+P99 was 168 ms; 137 ms here is a modest improvement rather than a doubling,
+because 50k push/s is still within one gateway's measured capacity. The
+experiment validates cross-node routing and batch delivery, not the maximum
+two-gateway throughput. A 1000 × 0.1 msg/s (100k push/s) run is the next
+scale-out measurement.
+
+### 1000-member group at 0.1 msg/s/user, two gateways (100k push/s)
+
+The same two-gateway setup was pushed to 1000 users × 0.1 msg/s/user = 100
+msg/s offered, i.e. 100k deliveries/s. Eight generator shards (125 users each)
+kept the client process from becoming the throughput bottleneck.
+
+| Metric | Result |
+|---|---:|
+| Sent / ACKed / receipts | 2000 / 2000 / 2000 |
+| Effective send rate | 100.0 msg/s |
+| Delivery volume | 2.0M in 20s = **100k push/s** |
+| ACK P99 | 35.0 ms |
+| Push P99 | **134.3 ms** |
+| Receipt P99 | 193.2 ms |
+| Gateway push drops / control drops | 0 / 0 |
+| Msgworker batch fallbacks / failures / retries | 0 / 0 / 0 |
+| Kafka lag after | 0 |
+| Scheduler deficit / skipped ticks | 0 / 0 |
+
+Both gateways received exactly 500 connections, 1250 publishes and 1.25M push
+frames (including 5s warmup). Gateway-internal enqueue latency was ~9 µs mean
+(P99 ≤0.1 ms), while client-observed P99 was 134 ms; the run is generator-side
+latency-bound, not gateway- or msgworker-throughput-bound. This is the current
+demonstrated single-hot-group ceiling on the shared 12 vCPU / 16 GB lab host.
+A separate generator host or more gateways would be needed to find the true
+two-gateway ceiling above 100k push/s.
+
+## Auto-ACK load: the hidden group fan-out amplifier (2026-11-30)
+
+Every real Web/SDK client auto-ACKs each `CMD_NOTIFY`. The load generator did
+not, so the earlier push numbers were missing the ACK path. A dedicated
+`-auto-ack` mode exposed a real IM bug:
+
+- Group ACKs were persisted one `delivery_status` row per recipient per
+  message (the collection has no read path), and each ACK pushed one delivery
+  receipt to the sender.
+- At 100 users × 2 msg/s (20k ACKs/s), a single gateway dropped **451,547**
+  receipt tasks in ~25s, wrote an **88 MB** log of queue-full warnings, and
+  Push P99 rose from ~52 ms to **218/220 ms**.
+- At 1000 users × 0.05 msg/s (50k ACKs/s), the same pattern dropped 53,346
+  receipt tasks and drove Push P99 to ~350 ms.
+
+Fix: group ACKs are now handled inline (no Mongo write and no per-recipient
+delivery-status row), and at most one delivery receipt is emitted per
+`(topic, topic_seq)` per gateway. P2P/system ACKs still use the bounded async
+worker and inbox updates. Receipt-drop logging is sampled and counted with
+`nonoka_gateway_receipt_dropped_total`.
+
+| Scenario (auto-ack) | Before | After |
+|---|---:|---:|
+| Group 100 × 2 msg/s, 20s | Push P99 218–220 ms; receipt drops 451,547; 88 MB log | **Push P99 28.7–30.3 ms; drops 0; no log growth** |
+| Group 1000 × 0.05 msg/s, 20s | Push P99 ~350 ms; receipt drops 53,346 | **Push P99 233–255 ms; drops 0; no log growth** |
+
+The 1000-member auto-ack run still carries 50k inbound ACK packets/s and
+measures ~85–96 ms mean push latency; that is client-protocol traffic cost, not
+Mongo/receipt amplification. A future client-side ACK coalescer can reduce the
+inbound packet rate, but the server no longer amplifies it into O(N²) writes
+and receipts.

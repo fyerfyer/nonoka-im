@@ -1,0 +1,321 @@
+# Perf gates and hardening drills — runbook (2026-12)
+
+Status: tooling and runbooks added. No benchmark numbers in this file were
+measured as part of the change that added the tooling; the result tables are
+deliberately left as `<...>` placeholders. Fill them from `summary.json` after a
+real run. Do not copy numbers from a different host or durability profile.
+
+This runbook covers:
+
+1. `scripts/perf-gates.sh` — 1000-member group fan-out / ACK gates.
+2. `deploy/compose/kafka-ha.yml` + `scripts/fault-kafka.sh` — 3-broker Kafka
+   failure drill.
+3. `cmd/mongo-bench` — P2P inbox write benchmark with majority writes.
+
+All three are lab tools. They do not change the application, the default demo
+topology, or production configuration.
+
+## 1. Reference fan-out gates
+
+The gate matrix uses one group containing `USERS=1000` users and eight
+load-generator shards. Each shard connects its own token slice and sends into
+the same group topic, so the gateway and msgworker see one 1000-member group.
+
+| Scenario | Rate | AUTO_ACK | Expected group fan-out | What it proves |
+| --- | ---: | --- | ---: | --- |
+| `push-100k` | 0.1 msg/s/user | 0 | 100 msg/s × 1000 = **100k push/s** | fan-out and gateway notify lane |
+| `ack-100k` | 0.1 msg/s/user | 1 | 100k notify ACKs/s | ACK/receipt control lane at 100k/s |
+| `ack-50k` | 0.05 msg/s/user | 1 | 50k notify ACKs/s | lower-rate soak with ACKs |
+
+**ACK accounting caveat:** Nonoka exposes `gateway_messages_pushed_total`,
+`gateway_receipt_dropped_total`, `gateway_control_dropped_total` and
+`gateway_receipt_dropped_total`, but no dedicated inbound-notify-ACK counter.
+With `AUTO_ACK=1`, the load generator sends exactly one `CMD_ACK` per notify, so
+the scheduled fan-out rate is the ACK-ingress estimate. The gate checks:
+
+- the generator actually scheduled the target fan-out rate;
+- the gateway's push counter reflects that fan-out;
+- publish ACKs observed by clients stay above 99%;
+- receipt/control drops stay at zero;
+- Kafka lag returns to zero.
+
+Do not present the ACK number as a server-side counter measurement. It is
+"ACK ingress implied by delivered notifies + zero dropped receipt/control
+frames", and the raw snapshots are kept so the claim can be audited.
+
+### Prerequisites
+
+- Running `make demo-scale`, `make demo-cluster`, or an equivalent 2-gateway
+  stack with `msgworker-group`.
+- `/metrics` on both gateways (`8001`, `8002`) and on each msgworker. The
+  script discovers gateway/msgworker containers; otherwise set
+  `METRICS_URLS`.
+- Kafka container discoverable by Docker for the lag gate. Set
+  `KAFKA_CONTAINER` / `KAFKA_BOOTSTRAP` (container-local, usually
+  `localhost:19092`) if auto-discovery picks the wrong one.
+- 1000 tokens. Token setup runs outside the measured window; JWT TTL is about
+  one hour, so the script regenerates tokens older than 55 minutes by default.
+- Enough host CPU for eight load-generator processes. The load generator runs
+  outside the service CPU limits.
+
+### Run
+
+```bash
+make loadtest   # optional; perf-gates builds bin/loadtest if stale
+
+./scripts/perf-gates.sh
+
+# Focused run with cached tokens:
+SCENARIOS=push-100k SKIP_SETUP=1 ./scripts/perf-gates.sh
+
+# Direct dual-gateway targets (bypassing nginx) and explicit metrics:
+GATEWAYS='ws://127.0.0.1:8001/ws,ws://127.0.0.1:8002/ws' \
+BASE_URL='http://127.0.0.1:8001' \
+METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metrics' \
+./scripts/perf-gates.sh
+
+# Print the plan without building, connecting, or running load:
+DRY_RUN=1 ./scripts/perf-gates.sh
+```
+
+`BASE_URL`/`WS_URL` default to nginx on `:18000`; this exercises both gateways
+while keeping token/group setup on one HTTP endpoint. The script creates one
+group before the first scenario and reuses its topic for all scenarios.
+
+### Outputs
+
+`test/loadtest/reports/perf-gates-<timestamp>/`:
+
+```text
+summary.json                    overall pass/fail + per-scenario summaries
+summary.md                      human-readable matrix
+push-100k/
+  loadtest.log                  loadtest-group.sh stdout/stderr
+  loadtest/shard-*.json         per-shard reports
+  loadtest/aggregate.json       summed sends/ACKs/latencies
+  metrics/before/*.prom         gateway + msgworker snapshots
+  metrics/after/*.prom
+  summary.json / summary.md     gates, deltas, failures
+ack-100k/...
+ack-50k/...
+metrics/probe/                  preflight endpoint capture
+```
+
+### Gate thresholds
+
+Defaults are in `scripts/perf-gates.sh`; override with environment variables.
+
+| Gate | Default | Source |
+| --- | --- | --- |
+| Scheduled fan-out rate | `target × 0.98` | aggregate `total_sent × active_users / duration` |
+| Sent deficit | ≤ 1.0% | aggregate `sent_deficit_pct` |
+| Publish ACK ratio | ≥ 99.0% | aggregate `ack_ratio_pct` |
+| Active users | ≥ 99% of 1000 | aggregate `active_users` |
+| Client failures | 0 | aggregate send/connect/auth failures |
+| Gateway push delta | ≥ expected × 0.98 | `nonoka_gateway_messages_pushed_total` |
+| Gateway publish/ACK delta | ≥ sent × 0.98 | `nonoka_gateway_messages_published_total` |
+| Msgworker consumed/processed | ≥ sent × 0.98 | `nonoka_msgworker_messages_*_total` |
+| Gateway push/control/receipt drops | 0 | gateway drop counters |
+| Msgworker push drops | 0 | `nonoka_msgworker_push_dropped_total` |
+| DLQ | 0 | `nonoka_msgworker_kafka_dlq_total` |
+| Kafka lag | 0 | `kafka-consumer-groups --describe` |
+
+The script exits non-zero if any selected scenario fails; all selected
+scenarios still run so one run produces a comparable matrix.
+
+### Result template
+
+Fill after a run on the same host/durability profile. Keep the raw report paths.
+
+| Scenario | Offered msg/s | Expected push/s | Gateway push/s | Sent | Publish ACK % | Push P99 | ACK P99 | Drops | DLQ | Lag after | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `push-100k` | `<...>` | 100000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
+| `ack-100k` | `<...>` | 100000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
+| `ack-50k` | `<...>` | 50000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
+
+Host, CPU, memory, storage, kernel, Docker limits, commit SHA, config files and
+raw report directory:
+
+```text
+host: <...>
+commit: <...>
+config: <...>
+duration: <...>
+report: test/loadtest/reports/perf-gates-<...>/
+```
+
+## 2. Kafka broker fault drill
+
+The lab topology and app wiring are documented in
+`deploy/compose/KAFKA_HA.md`. Short version:
+
+```bash
+docker compose -p nonoka-im-kafka-ha -f deploy/compose/kafka-ha.yml up -d
+
+# Start the IM stack pointed at kafka-ha-*:19092 (see KAFKA_HA.md).
+# Then, while load is running or with REUSE_LOADTEST=1:
+REUSE_LOADTEST=1 \
+METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metrics' \
+./scripts/fault-kafka.sh
+```
+
+The script fails unless:
+
+- the topic has RF=3 and `min.insync.replicas>=2`;
+- the loaded topic/group shows activity before the kill;
+- the target container is actually down;
+- the consumer group reaches `Stable` with lag 0 (and a rebalance is observed
+  when `REQUIRE_REBALANCE=1`);
+- gateway/msgworker drop and DLQ deltas are zero;
+- core publish/push/processed counters increased;
+- required `/metrics` endpoints were captured.
+
+The broker kill is a `docker kill` (SIGKILL). The script temporarily suspends
+the container restart policy so Docker does not silently bring the broker back
+before recovery, then restarts the container and restores the policy.
+
+### Fault result template
+
+| Field | Value |
+| --- | --- |
+| Date / commit | `<...>` |
+| Topic / partitions / RF / min ISR | `<...>` |
+| Consumer group / members | `<...>` |
+| Killed broker | `<...>` |
+| Rebalance observed | `<...>` |
+| Recovery time to Stable + lag 0 | `<...>` |
+| Gateway published (ACK proxy) delta | `<...>` |
+| Gateway pushed delta | `<...>` |
+| Msgworker processed delta | `<...>` |
+| Gateway push/control/receipt drops | `<...>/<...>/<...>` |
+| Msgworker push drops / DLQ | `<...>/<...>` |
+| Final status | `<pass/fail>` |
+
+Raw: `test/loadtest/reports/fault-kafka-<...>/summary.json`, `metrics/`.
+
+Limits: three brokers on one host survive a broker process kill, not a host
+loss. A single drill does not prove multi-AZ behavior or disk-loss recovery.
+
+## 3. Mongo P2P inbox write benchmark
+
+`cmd/mongo-bench` isolates the storage shape used by `saveP2P`: one message
+becomes two inbox documents in one unordered `InsertMany`, with the production
+inbox indexes:
+
+- `inbox_unique` — `(user_id, topic, topic_seq)`, unique;
+- `inbox_topic_seq` — `(topic, topic_seq desc)`;
+- `inbox_client_msg_id_dedup` — `(user_id, client_msg_id)`, unique partial;
+- optional `inbox_topic_time` with `-search-index`.
+
+It creates a `nonoka_mongo_bench_*` database, writes synthetic users/topics,
+prints JSON on stdout and drops the database. It never writes real users and
+refuses to drop an explicit `-db` name unless it has the benchmark prefix or
+`-force-cleanup` is set.
+
+```bash
+# 48 and 96 concurrent writers, production majority write concern:
+MONGO_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' \
+  go run ./cmd/mongo-bench -writers 48 -duration 30s -write-concern majority \
+  -out /tmp/mongo-bench-48.json
+
+MONGO_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' \
+  go run ./cmd/mongo-bench -writers 96 -duration 30s -write-concern majority \
+  -out /tmp/mongo-bench-96.json
+
+# Compare the latency/durability trade-off (not a production recommendation):
+go run ./cmd/mongo-bench -writers 96 -duration 30s -write-concern majority_jfalse
+go run ./cmd/mongo-bench -writers 96 -duration 30s -write-concern w1
+```
+
+Flags: `-uri`, `-db`, `-collection`, `-writers`, `-duration`, `-warmup`,
+`-write-concern`, `-msg-size`, `-user-base`, `-cleanup`, `-search-index`,
+`-max-pool-size`, `-op-timeout`, `-out`. `MONGO_URI` supplies the default URI.
+The default pool is `max(100, writers+16)`.
+
+Output fields include `messages_per_sec`, `documents_per_sec`, `errors`,
+`error_rate_pct`, and `latency_ms.{p50,p95,p99,p99_9,max,mean}`. Percentiles
+are the upper bounds of 2%-wide latency buckets, so they are conservative by at
+most 2%; `latency_ms.bucket_relative_error` records this. The process exits
+non-zero on write errors, an interrupted run, or a failed cleanup.
+
+### Mongo result template
+
+| Config | Writers | Write concern | Messages/s | Documents/s | P50 ms | P95 ms | P99 ms | Errors | Report |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 3-node RS, majority | 48 | majority | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
+| 3-node RS, majority | 96 | majority | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
+| 3-node RS, j=false | 96 | majority_jfalse | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
+| 3-node RS, w1 | 96 | w1 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
+
+Record MongoDB version, replica-set topology, journal commit interval, storage
+type, CPU quota and whether the load generator or MongoDB shared the host.
+
+## Measured results (2026-11-30)
+
+Environment: one 12 vCPU / 15 GiB host running the scale stack: nginx :18000,
+two gateways, three msgworkers, 3-node MongoDB `rs0` with `write_concern:
+majority`, PostgreSQL, OpenFGA, Meilisearch and Kafka (12 partitions, single
+broker `acks=all`). The load generators shared the same host. This is the
+production-durability topology, not the earlier `w1`/`acks=one` ceiling run.
+
+| Scenario | Offered | Sent | Publish ACK | Send receipts | Push P99 | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Group 100 × 1 msg/s, auto-ACK (~10k push/s) | 100 msg/s | 3000/3000 | 3000 (100%) | 3000 (100%) | 652 ms | **pass** |
+| Group 1000 × 0.05 msg/s, auto-ACK (~50k push/s) | 50 msg/s | 3000/3000 | 49.2% | 62.9% | 43.0 s | **fail** |
+| Group 1000 × 0.1 msg/s, no auto-ACK (target 100k push/s) | 100 msg/s | 12000/12000 | 0% in window | 22.4% | 117 s | **fail** |
+
+All runs had zero gateway push/control/receipt drops and zero msgworker push
+drops/DLQ. Kafka lag returned to 0 after draining. The failures are therefore
+backlog/latency failures, not silent loss.
+
+Observed bottleneck for the 1000-member runs:
+
+- The msgworker consumed 8,447 of 12,000 messages during the 120 s window
+  (~70 msg/s) while the generator offered 100 msg/s.
+- Conversation summary flushes for the 1000-member topic averaged ~309 ms per
+  1000-row flush; the coalescer ran on the same msgworker CPU as persistence
+  and push dispatch.
+- The hot group is one Kafka key and one push shard. Gateway-internal fan-out
+  remained fast (gateway push enqueue average well below 1 ms), but the
+  msgworker→gateway batch calls and per-member conversation writes could not
+  sustain the offered rate on the shared host.
+- A bounded group-batch fill window was prototyped to increase batch size; it
+  did **not** improve the 50k gate and was reverted rather than shipping an
+  unmeasured latency trade-off.
+
+Mongo P2P inbox write benchmark (same 3-node majority topology, temporary
+database, 15 s per run):
+
+| Writers | Messages/s | Documents/s | P50 | P95 | P99 | Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 | 287.9 | 575.7 | 161 ms | 304 ms | 489 ms | 0 |
+| 96 | 342.5 | 684.9 | 287 ms | 489 ms | 713 ms | 0 |
+
+These numbers confirm that P2P majority+journal writes remain a hard capacity
+point on this host; adding writer concurrency above 48 mostly increases queueing
+latency rather than throughput.
+
+Recommended next steps, in order:
+
+1. Remove the O(group-members) PostgreSQL conversation write from the per-message
+   path (topic-level summary + lazy per-user unread/read watermark), or shard
+   that fan-out independently.
+2. Add hot-group delivery lanes or protocol-level notify batching so one topic
+   is not serialized through one push shard and per-user frame writes.
+3. Move P2P durability to a dedicated MongoDB replica set/shard and re-run the
+   48/96 benchmark before claiming higher P2P rates.
+4. Re-run the 100k push and 100k ACK gates on that topology; compare against the
+   earlier `w1`/relaxed-durability ceiling rather than mixing the two.
+
+## Verification performed when adding the tooling
+
+The scale stack was started for the measurements above; the Kafka HA drill was
+not run. Static checks:
+
+```bash
+go build ./cmd/mongo-bench
+bash -n scripts/fault-kafka.sh scripts/perf-gates.sh scripts/lib/benchlib.sh
+docker compose -f deploy/compose/kafka-ha.yml config --quiet
+DRY_RUN=1 ./scripts/fault-kafka.sh
+DRY_RUN=1 ./scripts/perf-gates.sh
+```

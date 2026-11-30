@@ -8,7 +8,7 @@ import (
 )
 
 // handleAuth validates JWT token and binds the connection to a user.
-func (h *Handler) handleAuth(c *Connection, packet *v1.Packet) {
+func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Packet) {
 	if c.State() != ConnStateConnected {
 		h.log.Warnf("auth rejected: conn %s already authenticated", c.ConnID())
 		return
@@ -63,7 +63,7 @@ func (h *Handler) handleAuth(c *Connection, packet *v1.Packet) {
 
 	// Register to distributed session index
 	if h.sessionManager != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if err := h.sessionManager.SetSession(ctx, c.UserID(), deviceID, c.ConnID(), h.heartbeatTimeout*2); err != nil {
 			h.log.Warnf("set session failed: user_id=%d, err=%v", c.UserID(), err)

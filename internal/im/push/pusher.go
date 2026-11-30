@@ -20,6 +20,28 @@ func (p *Pusher) BatchPushToUsers(ctx context.Context, userIDs []int64, msg *dom
 	return p.Impl.BatchPushToUsers(ctx, userIDs, toProtoPush(msg))
 }
 
+// protoBatchPusher is the optional transport extension implemented by
+// GatewayPusher. Keeping it separate from realtime.Pusher lets tests and
+// older adapters omit it without breaking the core contract.
+type protoBatchPusher interface {
+	BatchPushMessages(ctx context.Context, topic string, msgs []*pb.MessagePush, userIDs []int64) (int32, []int64, error)
+}
+
+// BatchPushMessages forwards a same-topic ordered batch to the realtime
+// transport. It returns ErrBatchPushUnsupported when the configured pusher
+// predates the batch RPC so PushService can fall back to per-message delivery.
+func (p *Pusher) BatchPushMessages(ctx context.Context, topic string, msgs []*domain.PushMessage, userIDs []int64) (int32, []int64, error) {
+	impl, ok := p.Impl.(protoBatchPusher)
+	if !ok {
+		return 0, userIDs, app.ErrBatchPushUnsupported
+	}
+	protoMsgs := make([]*pb.MessagePush, len(msgs))
+	for i := range msgs {
+		protoMsgs[i] = toProtoPush(msgs[i])
+	}
+	return impl.BatchPushMessages(ctx, topic, protoMsgs, userIDs)
+}
+
 func (p *Pusher) PushReceiptToUser(ctx context.Context, userID int64, receipt *domain.SendReceipt) (int32, error) {
 	return p.Impl.PushReceiptToUser(ctx, userID, toProtoReceipt(receipt))
 }
@@ -66,4 +88,7 @@ func toProtoReceipt(receipt *domain.SendReceipt) *pb.SendReceipt {
 	}
 }
 
-var _ app.Pusher = (*Pusher)(nil)
+var (
+	_ app.Pusher             = (*Pusher)(nil)
+	_ app.BatchMessagePusher = (*Pusher)(nil)
+)

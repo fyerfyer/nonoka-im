@@ -10,6 +10,12 @@
 - Topic-scoped keyword search and run-source lookup for citations.
 - Search stays backend-agnostic: the SDK calls `/v1/message/search`; MongoDB,
   Meilisearch and custom server adapters are implementation details.
+- Live application callbacks stay off the WebSocket read path and are ordered
+  per topic by a keyed worker pool.
+- Delivery is observable: counters and hooks expose reconnects, gaps, drops,
+  received messages and send receipts.
+- Batch sends use a bounded client-side pipeline without changing the single
+  per-connection write lock.
 
 ## Layers
 
@@ -20,7 +26,8 @@ Client
   Auth/Users/Conversations/Messages/Groups/Files
   Agents/Models/Quotas/Audit/MCP/Skills/Runs
   internal/realtime (connection state machine)
-      Realtime (typed event fan-out)
+      Realtime (typed event fan-out + stats/hooks)
+          ├── eventDispatcher (keyed per-topic workers)
           └── RunStream (replay + live + polling fallback)
 ```
 
@@ -35,13 +42,32 @@ exposes `api/im/v1` types. The WebSocket implementation lives in
 server's send receipt (msg_id/topic_seq) completes the `SendResult`. If the
 WebSocket is unavailable it falls back to `POST /v1/message/send`, which only
 acknowledges acceptance after Kafka. A short result cache keyed by
-`ClientMessageID` makes explicit retries idempotent.
+`ClientMessageID` makes explicit retries idempotent. A lost receipt is repaired
+with `GET /v1/message/by-client-id` (three bounded attempts) instead of
+scanning pull pages.
+
+`Messages.SendBatch` is a client-side pipeline over the same `Send` path. It
+assigns each item a stable client message ID up front, runs at most
+`BatchOptions.MaxInFlight` sends concurrently (default 8, capped at 32) and
+returns per-item results/errors in request order. The single WebSocket write
+lock is unchanged.
 
 ## Realtime fan-out
 
 The WebSocket read loop is the only reader. It decodes packets and publishes
-typed events to subscriber channels. Slow subscribers drop events; consumers
-that need durability use the run replay endpoint.
+typed events to bounded subscriber channels. `emit` never blocks: a full
+subscriber buffer drops the event for that subscriber and increments
+`DroppedSubscriptions`. Consumers that need durability use `Messages.Sync` /
+`SyncAndMark`, the run replay endpoint, or their own store.
+
+Conversation callbacks are delivered by an `eventDispatcher`: events hash by
+topic to one of `DispatcherWorkers` workers, and each worker owns a bounded
+queue (`DispatcherQueue`). This preserves per-topic order while allowing
+different topics to run concurrently. A full dispatcher queue increments
+`DroppedEvents` and invokes the drop hook. `InlineDispatch` bypasses the pool
+for tests. `RealtimeStats` snapshots reconnects, gaps, drops, received messages,
+send receipts and connection state; `ResetStats` clears the counters.
+`OnReconnect` / `OnGap` / `OnDrop` hooks run on SDK goroutines and must be fast.
 
 `RealtimeConfig` uses `DisableAutoReconnect` / `DisableAutoAck` instead of
 zero-value booleans, so an explicit false is representable. The internal

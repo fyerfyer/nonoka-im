@@ -4,8 +4,11 @@ import (
 	"context"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	pb "nonoka-im/api/im/v1"
 )
@@ -16,6 +19,13 @@ const (
 	// to different hardware while avoiding excessive gRPC overhead (#21).
 	pushWorkerCountMin = 4
 	pushWorkerCountMax = 64
+
+	// maxBatchPushMessages bounds one internal batch-push RPC. The producer
+	// splits larger queues; rejecting here is preferable to silently dropping.
+	maxBatchPushMessages = 64
+	// maxBatchPushBytes approximates the marshaled payload to keep one gRPC
+	// message well below the default receive limit.
+	maxBatchPushBytes = 1 << 20
 )
 
 // getPushWorkerCount returns a dynamic worker count based on CPU cores.
@@ -105,6 +115,152 @@ func (s *PushService) BatchPushToUsers(ctx context.Context, req *pb.BatchPushToU
 		TotalDelivered: int32(totalDelivered),
 		FailedUserIds:  failedUserIDs,
 	}, nil
+}
+
+// BatchPushMessages delivers an ordered batch of messages from one topic to a
+// shared recipient set. Each recipient's devices receive the frames in slice
+// order, which preserves topic_seq order without any per-user locking.
+func (s *PushService) BatchPushMessages(ctx context.Context, req *pb.BatchPushMessagesRequest) (*pb.BatchPushMessagesReply, error) {
+	msgs := req.GetMessages()
+	userIDs := req.GetUserIds()
+	if len(msgs) == 0 || len(userIDs) == 0 {
+		return &pb.BatchPushMessagesReply{}, nil
+	}
+	if len(msgs) > maxBatchPushMessages {
+		return nil, status.Errorf(codes.InvalidArgument, "batch push has %d messages, limit is %d", len(msgs), maxBatchPushMessages)
+	}
+
+	topic := req.GetTopic()
+	frames := make([][]byte, len(msgs))
+	totalBytes := 0
+	for i, msg := range msgs {
+		if msg == nil {
+			return nil, status.Error(codes.InvalidArgument, "batch push contains a nil message")
+		}
+		if topic == "" {
+			topic = msg.GetTopic()
+		}
+		if msg.GetTopic() != topic {
+			return nil, status.Errorf(codes.InvalidArgument, "batch push mixes topics %q and %q", topic, msg.GetTopic())
+		}
+		totalBytes += len(msg.GetContent()) + 256
+		if totalBytes > maxBatchPushBytes {
+			return nil, status.Errorf(codes.InvalidArgument, "batch push payload exceeds %d bytes", maxBatchPushBytes)
+		}
+
+		frame, err := proto.Marshal(&pb.Packet{
+			Cmd:     pb.Command_CMD_NOTIFY,
+			Payload: &pb.Packet_Notify{Notify: msg},
+		})
+		if err != nil {
+			s.log.Errorf("marshal batch push frame failed: %v", err)
+			return nil, status.Error(codes.Internal, "marshal batch push frame")
+		}
+		frames[i] = frame
+	}
+
+	totalDelivered, failedUserIDs := s.batchPushMessagesConcurrent(ctx, userIDs, frames)
+	if m := s.manager.metrics; m != nil {
+		m.AddMessagesPushed(float64(totalDelivered))
+	}
+	s.log.Debugf("batch push messages: topic=%s messages=%d users=%d delivered=%d failed=%d",
+		topic, len(msgs), len(userIDs), totalDelivered, len(failedUserIDs))
+
+	return &pb.BatchPushMessagesReply{
+		TotalDelivered: int32(totalDelivered),
+		FailedUserIds:  failedUserIDs,
+	}, nil
+}
+
+// batchPushMessagesConcurrent fans one ordered frame batch out to users. A user
+// is reported failed only when at least one device was online but no device
+// accepted the complete batch; offline users are durable-pull clients.
+func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs []int64, frames [][]byte) (int, []int64) {
+	workerCount := min(len(userIDs), getPushWorkerCount())
+	if workerCount < 1 {
+		workerCount = 1
+	}
+
+	type result struct {
+		userID    int64
+		delivered int
+		complete  bool
+		attempted bool
+	}
+
+	var wg sync.WaitGroup
+	resultCh := make(chan result, len(userIDs))
+	chunkSize := (len(userIDs) + workerCount - 1) / workerCount
+
+	for i := range workerCount {
+		start := i * chunkSize
+		end := start + chunkSize
+		if start >= len(userIDs) {
+			break
+		}
+		if end > len(userIDs) {
+			end = len(userIDs)
+		}
+
+		wg.Add(1)
+		go func(ids []int64) {
+			defer wg.Done()
+			for idx, userID := range ids {
+				select {
+				case <-ctx.Done():
+					for _, uid := range ids[idx:] {
+						resultCh <- result{userID: uid, attempted: true}
+					}
+					return
+				default:
+				}
+
+				userStart := time.Now()
+				conns := s.manager.GetAll(userID)
+				if len(conns) == 0 {
+					s.manager.metrics.ObservePushLatency(time.Since(userStart).Seconds())
+					resultCh <- result{userID: userID}
+					continue
+				}
+
+				delivered := 0
+				complete := false
+				for _, c := range conns {
+					connComplete := true
+					for _, frame := range frames {
+						if err := c.SendRawBytesUnsafe(frame); err != nil {
+							connComplete = false
+							if err == ErrSendChannelFull {
+								s.manager.metrics.IncGatewayPushDropped()
+							}
+							break
+						}
+						delivered++
+					}
+					if connComplete {
+						complete = true
+					}
+				}
+				s.manager.metrics.ObservePushLatency(time.Since(userStart).Seconds())
+				resultCh <- result{userID: userID, delivered: delivered, complete: complete, attempted: true}
+			}
+		}(userIDs[start:end])
+	}
+
+	go func() {
+		wg.Wait()
+		close(resultCh)
+	}()
+
+	totalDelivered := 0
+	var failedUserIDs []int64
+	for r := range resultCh {
+		totalDelivered += r.delivered
+		if r.attempted && !r.complete {
+			failedUserIDs = append(failedUserIDs, r.userID)
+		}
+	}
+	return totalDelivered, failedUserIDs
 }
 
 // PushRunEventToUser delivers one transient agent run event to all online

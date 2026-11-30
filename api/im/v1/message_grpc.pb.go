@@ -19,9 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MessageService_SendMessage_FullMethodName    = "/api.im.v1.MessageService/SendMessage"
-	MessageService_PullMessages_FullMethodName   = "/api.im.v1.MessageService/PullMessages"
-	MessageService_SearchMessages_FullMethodName = "/api.im.v1.MessageService/SearchMessages"
+	MessageService_SendMessage_FullMethodName          = "/api.im.v1.MessageService/SendMessage"
+	MessageService_PullMessages_FullMethodName         = "/api.im.v1.MessageService/PullMessages"
+	MessageService_GetMessageByClientID_FullMethodName = "/api.im.v1.MessageService/GetMessageByClientID"
+	MessageService_SearchMessages_FullMethodName       = "/api.im.v1.MessageService/SearchMessages"
 )
 
 // MessageServiceClient is the client API for MessageService service.
@@ -30,6 +31,9 @@ const (
 type MessageServiceClient interface {
 	SendMessage(ctx context.Context, in *SendMessageRequest, opts ...grpc.CallOption) (*SendMessageReply, error)
 	PullMessages(ctx context.Context, in *PullRequest, opts ...grpc.CallOption) (*PullReply, error)
+	// GetMessageByClientID resolves the sender's idempotency key to the durable
+	// canonical message. It repairs a lost send receipt without scanning pages.
+	GetMessageByClientID(ctx context.Context, in *GetMessageByClientIDRequest, opts ...grpc.CallOption) (*SendMessageReply, error)
 	// SearchMessages performs keyword search inside one conversation. Search is
 	// optional: deployments without a search backend return SEARCH_UNAVAILABLE.
 	SearchMessages(ctx context.Context, in *SearchMessagesRequest, opts ...grpc.CallOption) (*SearchMessagesReply, error)
@@ -63,6 +67,16 @@ func (c *messageServiceClient) PullMessages(ctx context.Context, in *PullRequest
 	return out, nil
 }
 
+func (c *messageServiceClient) GetMessageByClientID(ctx context.Context, in *GetMessageByClientIDRequest, opts ...grpc.CallOption) (*SendMessageReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendMessageReply)
+	err := c.cc.Invoke(ctx, MessageService_GetMessageByClientID_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *messageServiceClient) SearchMessages(ctx context.Context, in *SearchMessagesRequest, opts ...grpc.CallOption) (*SearchMessagesReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SearchMessagesReply)
@@ -79,6 +93,9 @@ func (c *messageServiceClient) SearchMessages(ctx context.Context, in *SearchMes
 type MessageServiceServer interface {
 	SendMessage(context.Context, *SendMessageRequest) (*SendMessageReply, error)
 	PullMessages(context.Context, *PullRequest) (*PullReply, error)
+	// GetMessageByClientID resolves the sender's idempotency key to the durable
+	// canonical message. It repairs a lost send receipt without scanning pages.
+	GetMessageByClientID(context.Context, *GetMessageByClientIDRequest) (*SendMessageReply, error)
 	// SearchMessages performs keyword search inside one conversation. Search is
 	// optional: deployments without a search backend return SEARCH_UNAVAILABLE.
 	SearchMessages(context.Context, *SearchMessagesRequest) (*SearchMessagesReply, error)
@@ -97,6 +114,9 @@ func (UnimplementedMessageServiceServer) SendMessage(context.Context, *SendMessa
 }
 func (UnimplementedMessageServiceServer) PullMessages(context.Context, *PullRequest) (*PullReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method PullMessages not implemented")
+}
+func (UnimplementedMessageServiceServer) GetMessageByClientID(context.Context, *GetMessageByClientIDRequest) (*SendMessageReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMessageByClientID not implemented")
 }
 func (UnimplementedMessageServiceServer) SearchMessages(context.Context, *SearchMessagesRequest) (*SearchMessagesReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method SearchMessages not implemented")
@@ -158,6 +178,24 @@ func _MessageService_PullMessages_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MessageService_GetMessageByClientID_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMessageByClientIDRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MessageServiceServer).GetMessageByClientID(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MessageService_GetMessageByClientID_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MessageServiceServer).GetMessageByClientID(ctx, req.(*GetMessageByClientIDRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MessageService_SearchMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SearchMessagesRequest)
 	if err := dec(in); err != nil {
@@ -190,6 +228,10 @@ var MessageService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PullMessages",
 			Handler:    _MessageService_PullMessages_Handler,
+		},
+		{
+			MethodName: "GetMessageByClientID",
+			Handler:    _MessageService_GetMessageByClientID_Handler,
 		},
 		{
 			MethodName: "SearchMessages",

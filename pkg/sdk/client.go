@@ -10,9 +10,10 @@ import (
 // Client is the single entry point of the SDK. Resources are grouped by
 // domain; Realtime is optional and only needed for live events.
 type Client struct {
-	mu   sync.RWMutex
-	cfg  Config
-	http *apiTransport
+	mu         sync.RWMutex
+	cfg        Config
+	http       *apiTransport
+	dispatcher *eventDispatcher
 
 	Auth          *AuthResource
 	Users         *UsersResource
@@ -60,6 +61,14 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	client.Skills = &SkillsResource{http: client.http}
 	client.Runs = &RunsResource{http: client.http, client: client}
 	client.Realtime = newRealtimeClient(cfg, client.http)
+	if !cfg.Realtime.InlineDispatch {
+		client.dispatcher = newEventDispatcher(
+			cfg.Realtime.DispatcherWorkers,
+			cfg.Realtime.DispatcherQueue,
+			client.dispatchConversationEvent,
+			client.Realtime.noteDispatcherDrop,
+		)
+	}
 	go client.dispatchLoop()
 	return client, nil
 }
@@ -80,6 +89,9 @@ func (c *Client) Close() error {
 		if err := c.Realtime.Close(); err != nil {
 			firstErr = err
 		}
+	}
+	if c.dispatcher != nil {
+		c.dispatcher.close()
 	}
 	if c.http != nil {
 		// The SDK does not own a custom transport's lifecycle, but releasing

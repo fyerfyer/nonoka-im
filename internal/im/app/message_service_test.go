@@ -99,7 +99,7 @@ func (m memberReaderStub) GetGroupMembers(context.Context, string) ([]int64, err
 
 type fixedIDStub struct{}
 
-func (fixedIDStub) NextID() int64 { return 99 }
+func (fixedIDStub) NextID() (int64, error) { return 99, nil }
 
 type fixedSeqStub struct{}
 
@@ -142,7 +142,7 @@ func TestFilterMentionsDropsNonMembersAndDuplicates(t *testing.T) {
 
 type countingIDStub struct{ n int64 }
 
-func (s *countingIDStub) NextID() int64 { s.n++; return s.n }
+func (s *countingIDStub) NextID() (int64, error) { s.n++; return s.n, nil }
 
 type countingSeqStub struct{ n uint64 }
 
@@ -169,17 +169,25 @@ type batchWriterStub struct {
 	batchErr  error
 }
 
-func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) (int, bool, error) {
+func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	if w.batchErr != nil {
-		return 0, false, w.batchErr
+		return nil, false, w.batchErr
 	}
 	cp := make([]*domain.Message, len(msgs))
 	copy(cp, msgs)
 	w.batches = append(w.batches, cp)
-	if w.inserted > 0 {
-		return w.inserted, w.duplicate, nil
+	n := w.inserted
+	if n <= 0 {
+		n = len(msgs)
 	}
-	return len(msgs), w.duplicate, nil
+	if n > len(msgs) {
+		n = len(msgs)
+	}
+	inserted := make([]int, n)
+	for i := range inserted {
+		inserted[i] = i
+	}
+	return inserted, w.duplicate, nil
 }
 
 func (w *batchWriterStub) SaveMentionInbox(_ context.Context, _ *domain.Message, ids []int64) error {
@@ -228,18 +236,27 @@ func TestHandleIncomingGroupBatchUsesOneInsertMany(t *testing.T) {
 	}
 }
 
-func TestHandleIncomingGroupBatchFallsBackOnPartialWrite(t *testing.T) {
+func TestHandleIncomingGroupBatchKeepsInsertedSubsetOfMixedBatch(t *testing.T) {
 	writer := &batchWriterStub{inserted: 1}
 	svc := &MessageService{
 		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
 		GroupMembers: memberReaderStub{members: []int64{1}},
 	}
-	_, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
 		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
 		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "b"},
 	})
-	if err == nil {
-		t.Fatal("partial batch insert should return an error so the consumer can fall back")
+	if err != nil {
+		t.Fatalf("mixed batch should keep the inserted subset: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %d, want 2", len(results))
+	}
+	if results[0].Duplicate {
+		t.Fatal("first message was inserted and must be pushed")
+	}
+	if !results[1].Duplicate {
+		t.Fatal("second message was a duplicate and must not be pushed")
 	}
 }
 
@@ -251,5 +268,155 @@ func TestHandleIncomingGroupBatchRejectsMixedTopics(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("mixed-topic batch should be rejected")
+	}
+}
+
+func TestMessageServiceRejectsTooManyMentions(t *testing.T) {
+	svc := &MessageService{Authorizer: testAuthorizer{}}
+	_, err := svc.Send(context.Background(), SendRequest{
+		ActorID: 1, Topic: "p2p_1_2", ClientMsgID: "too-many-mentions",
+		Type: domain.MessageTypeText, Content: []byte("x"),
+		MentionedIDs: make([]int64, maxMentionedUsers+1),
+	})
+	if !errors.Is(err, ErrTooManyMentions) {
+		t.Fatalf("Send error = %v, want ErrTooManyMentions", err)
+	}
+}
+
+type canonicalP2PWriter struct {
+	MessageWriter
+	canonicalID  int64
+	canonicalSeq uint64
+	duplicate    bool
+	err          error
+}
+
+func (w *canonicalP2PWriter) SaveP2P(_ context.Context, msg *domain.Message, _ *domain.OutboxEvent) ([]int64, bool, error) {
+	if w.err != nil {
+		return nil, false, w.err
+	}
+	msg.ID = w.canonicalID
+	msg.TopicSeq = w.canonicalSeq
+	return []int64{msg.SenderID, 2}, w.duplicate, nil
+}
+
+func TestHandleIncomingDuplicateUsesCanonicalMessageAndReceiptOnly(t *testing.T) {
+	writer := &canonicalP2PWriter{canonicalID: 501, canonicalSeq: 42, duplicate: true}
+	svc := &MessageService{Writer: writer, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}}
+	result, err := svc.HandleIncoming(context.Background(), domain.Message{
+		Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("hello"), ClientMsgID: "dup-1",
+	})
+	if err != nil {
+		t.Fatalf("handle duplicate: %v", err)
+	}
+	if !result.Duplicate || !result.ReceiptOnly {
+		t.Fatalf("result = %+v, want duplicate receipt-only", result)
+	}
+	if result.Message.ID != 501 || result.Message.TopicSeq != 42 {
+		t.Fatalf("canonical message = %+v, want id/seq 501/42", result.Message)
+	}
+}
+
+type conflictWriter struct{ MessageWriter }
+
+func (w *conflictWriter) SaveP2P(context.Context, *domain.Message, *domain.OutboxEvent) ([]int64, bool, error) {
+	return nil, false, domain.ErrIdempotencyConflict
+}
+
+func TestHandleIncomingWrapsIdempotencyConflict(t *testing.T) {
+	svc := &MessageService{Writer: &conflictWriter{}, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}}
+	_, err := svc.HandleIncoming(context.Background(), domain.Message{
+		Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("x"), ClientMsgID: "c",
+	})
+	if !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("error = %v, want ErrIdempotencyConflict", err)
+	}
+}
+
+type canonicalBatchWriter struct {
+	MessageWriter
+	inserted []int
+}
+
+func (w *canonicalBatchWriter) SaveGroupBatch(_ context.Context, msgs []*domain.Message) ([]int, bool, error) {
+	if len(msgs) > 1 {
+		msgs[1].ID = 900
+		msgs[1].TopicSeq = 5
+	}
+	return w.inserted, false, nil
+}
+
+func (w *canonicalBatchWriter) BackupTopicSeq(context.Context, string, uint64) error { return nil }
+
+func TestHandleIncomingGroupBatchDuplicateIsReceiptOnlyAndCanonical(t *testing.T) {
+	writer := &canonicalBatchWriter{inserted: []int{0}}
+	svc := &MessageService{
+		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}},
+	}
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
+		{Topic: "grp_7", SenderID: 2, Type: domain.MessageTypeText, ClientMsgID: "b"},
+	})
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if results[0].Duplicate || results[0].ReceiptOnly {
+		t.Fatalf("new result = %+v, want push", results[0])
+	}
+	if !results[1].Duplicate || !results[1].ReceiptOnly {
+		t.Fatalf("duplicate result = %+v, want receipt-only", results[1])
+	}
+	if results[1].Message.ID != 900 || results[1].Message.TopicSeq != 5 {
+		t.Fatalf("duplicate message = %+v, want canonical 900/5", results[1].Message)
+	}
+}
+
+type recordingReadStatusReader struct {
+	MessageReader
+	topic string
+}
+
+func (r *recordingReadStatusReader) UpdateReadStatus(_ context.Context, _ int64, topic string, _ uint64) error {
+	r.topic = topic
+	return nil
+}
+
+func (r *recordingReadStatusReader) CountUnreadMessages(context.Context, int64, string, uint64, uint64) (int32, error) {
+	return 0, nil
+}
+
+type recordingConversationRepo struct {
+	ConversationRepository
+	topic string
+}
+
+func (r *recordingConversationRepo) MarkRead(_ context.Context, _ int64, topic string, _ uint64) error {
+	r.topic = topic
+	return nil
+}
+
+func (r *recordingConversationRepo) ReadCursor(context.Context, int64, string) (uint64, error) {
+	return 0, nil
+}
+
+func (r *recordingConversationRepo) AdvanceRead(_ context.Context, _ int64, topic string, _, _ uint64, _ int32) (bool, error) {
+	r.topic = topic
+	return true, nil
+}
+
+func TestQueryServiceMarkReadNormalizesAndUpdatesConversation(t *testing.T) {
+	reader := &recordingReadStatusReader{}
+	conversations := &recordingConversationRepo{}
+	svc := &QueryService{Reader: reader, Conversations: conversations}
+	if err := svc.MarkRead(context.Background(), 2, "p2p_2_1", 7); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	if reader.topic != "p2p_1_2" {
+		t.Fatalf("reader topic = %q, want normalized p2p_1_2", reader.topic)
+	}
+	if conversations.topic != "p2p_1_2" {
+		t.Fatalf("conversation topic = %q, want normalized p2p_1_2", conversations.topic)
 	}
 }

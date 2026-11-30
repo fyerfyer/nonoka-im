@@ -252,6 +252,9 @@ func provideMongoDB(c *conf.Data) (*mongo.Database, func(), error) {
 func provideMessageStorage(db *mongo.Database, searchConf *conf.Search, logger log.Logger, m *metrics.Metrics) (*mongostore.Store, error) {
 	storage := mongostore.NewStore(db, logger, m)
 	storage.SetSearchIndexes(search.MongoBackendActive(searchConf))
+	// Recall is served by the gateway; it must be able to enqueue a Meili
+	// delete task even though the relay runs in msgworker.
+	storage.SetSearchEnabled(search.IsMeilisearch(searchConf))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := storage.EnsureIndexesWithRetry(ctx, logger, 6, 5*time.Second); err != nil {
@@ -275,12 +278,12 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (imapp.Sear
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, logger log.Logger) *imapp.QueryService {
-	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, logger log.Logger) *imapp.QueryService {
+	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
 }
 
-func provideIMConversationService(repo imdata.ConversationRepo) *imapp.ConversationService {
-	return &imapp.ConversationService{Repo: repo}
+func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.QueryService) *imapp.ConversationService {
+	return &imapp.ConversationService{Repo: repo, Query: query}
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *imgroup.Service) *imapp.GroupService {

@@ -5,6 +5,20 @@ import (
 	"sync"
 )
 
+// conversationEvent reports whether an event is handled by ConversationClient
+// callbacks. Lifecycle, receipt and agent-run events are not enqueued on the
+// conversation dispatcher, so high-volume deltas cannot crowd out messages.
+func conversationEvent(event RealtimeEvent) bool {
+	switch event.Type {
+	case RealtimeMessage:
+		return event.Message != nil
+	case RealtimeReadReceipt:
+		return event.ReadReceipt != nil
+	default:
+		return false
+	}
+}
+
 // ConversationClient is a lightweight, stateless convenience wrapper around a
 // topic. It does not keep a message cache; callers own their store.
 type ConversationClient struct {
@@ -62,13 +76,45 @@ func (c *ConversationClient) LoadHistory(ctx context.Context, limit int32) ([]*M
 	return page.Messages, nil
 }
 
+// SendBatch sends multiple messages through the bounded client-side pipeline.
+// Every request uses this conversation's topic.
+func (c *ConversationClient) SendBatch(ctx context.Context, requests []SendRequest, opts BatchOptions) ([]BatchSendResult, error) {
+	prepared := make([]SendRequest, len(requests))
+	copy(prepared, requests)
+	for i := range prepared {
+		prepared[i].Topic = c.Topic
+	}
+	return c.messages.SendBatch(ctx, prepared, opts)
+}
+
 // Sync pulls messages after afterSeq to recover from a dropped/reordered push.
 func (c *ConversationClient) Sync(ctx context.Context, afterSeq uint64, maxMessages int32) ([]*Message, uint64, error) {
 	return c.messages.Sync(ctx, c.Topic, afterSeq, maxMessages)
 }
 
+// SyncAndMark pulls and then advances the realtime gap tracker in one step.
+// The tracker is advanced only after Sync succeeds; use the returned cursor to
+// persist your own resume position. Most gap-recovery code should prefer this
+// over calling Messages.Sync and Realtime.MarkSynced separately.
+func (c *ConversationClient) SyncAndMark(ctx context.Context, afterSeq uint64, maxMessages int32) ([]*Message, uint64, error) {
+	messages, cursor, err := c.messages.Sync(ctx, c.Topic, afterSeq, maxMessages)
+	if err != nil {
+		return messages, cursor, err
+	}
+	if c.messages != nil && c.messages.client != nil && c.messages.client.Realtime != nil {
+		c.messages.client.Realtime.MarkSynced(c.Topic, cursor)
+	}
+	return messages, cursor, nil
+}
+
 func (c *ConversationClient) MarkRead(ctx context.Context) error {
 	return c.api.MarkRead(ctx, c.Topic)
+}
+
+// MarkReadUpTo advances the server read cursor through upToSeq. Use it when
+// the app knows the highest message it actually displayed.
+func (c *ConversationClient) MarkReadUpTo(ctx context.Context, upToSeq uint64) error {
+	return c.api.MarkReadUpTo(ctx, c.Topic, upToSeq)
 }
 
 // Get returns the lightweight client for a topic.
@@ -84,12 +130,34 @@ func (r *ConversationsResource) Get(topic string) *ConversationClient {
 }
 
 // dispatchLoop consumes the realtime event stream for conversation callbacks.
+// It only enqueues conversation events: application callbacks never run on the
+// WebSocket read path. InlineDispatch executes them on this loop instead.
 func (c *Client) dispatchLoop() {
+	if c.Realtime == nil {
+		return
+	}
+	defer func() {
+		if c.dispatcher != nil {
+			c.dispatcher.close()
+		}
+	}()
 	events := c.Realtime.Events()
 	for event := range events {
-		if c.Conversations != nil {
-			c.Conversations.dispatch(event)
+		if c.Conversations == nil || !conversationEvent(event) {
+			continue
 		}
+		if c.dispatcher == nil {
+			c.Conversations.dispatch(event)
+			continue
+		}
+		c.dispatcher.enqueue(event)
+	}
+}
+
+// dispatchConversationEvent is the dispatcher worker entry point.
+func (c *Client) dispatchConversationEvent(event RealtimeEvent) {
+	if c.Conversations != nil {
+		c.Conversations.dispatch(event)
 	}
 }
 
