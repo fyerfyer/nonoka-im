@@ -47,6 +47,13 @@ func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.
 	if req == nil || len(req.GetAcks()) == 0 {
 		return
 	}
+	// One notify batch carries at most 64 messages. Bound the ACK batch to
+	// keep a malicious frame from monopolizing the connection read loop.
+	const maxAckBatch = 256
+	if len(req.GetAcks()) > maxAckBatch {
+		h.log.Warnf("ack batch too large ignored: user_id=%d count=%d", c.UserID(), len(req.GetAcks()))
+		return
+	}
 
 	groupAcks := make(map[string][]*v1.AckRequest)
 	var otherAcks []*v1.AckRequest

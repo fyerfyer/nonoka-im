@@ -236,7 +236,7 @@ func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs [
 					if err := c.SendRawBytesUnsafe(frame); err != nil {
 						if err == ErrSendChannelFull {
 							if s.manager.metrics != nil {
-								s.manager.metrics.IncGatewayPushDropped()
+								s.manager.metrics.AddGatewayPushDropped(float64(messagesPerUser))
 							}
 						}
 						continue

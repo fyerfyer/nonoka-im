@@ -165,7 +165,7 @@ func (c *Connection) readLoop(handler func(*v1.Packet)) {
 // writeLoop sends pre-marshaled packets to the client.
 // Control frames have priority over notification frames: when both lanes hold
 // data the control lane is drained first, so a publish ACK cannot sit behind
-// hundreds of queued CMD_NOTIFY frames. The nested select is deliberate; a
+// hundreds of queued CMD_NOTIFY_BATCH frames. The nested select is deliberate; a
 // single select over both channels would pick randomly.
 // Note: we do NOT defer c.Close() here because readLoop already does it.
 // Both loops exiting will trigger Close via readLoop's defer.

@@ -48,7 +48,7 @@ var (
 	reconnectUsers = flag.Int("reconnect-users", 1, "SDK mode: users reconnected per storm interval")
 
 	smooth  = flag.Bool("smooth", true, "Spread sends with absolute deadlines and a global phase (false = legacy per-user ticker)")
-	autoAck = flag.Bool("auto-ack", false, "Raw mode: send CMD_ACK for every CMD_NOTIFY, matching SDK/Web auto-ack behavior")
+	autoAck = flag.Bool("auto-ack", false, "Raw mode: send CMD_ACK_BATCH per CMD_NOTIFY_BATCH, matching SDK/Web auto-ack behavior")
 
 	shardIndex = flag.Int("shard-index", 0, "This process's shard index [0, shard-count); selects tokens where original index % shard-count == shard-index")
 	shardCount = flag.Int("shard-count", 1, "Number of load-generator shards sharing the token pool and group topic")
@@ -865,22 +865,6 @@ func (c *client) nextSeq() uint64 {
 // sendAck mirrors SDK/Web auto-ack: every delivered notification is
 // acknowledged to the gateway. It is opt-in so raw throughput runs can be
 // compared with and without the ACK/backfill load.
-func (c *client) sendAck(push *v1.MessagePush) {
-	if push == nil {
-		return
-	}
-	pkt := &v1.Packet{
-		Cmd: v1.Command_CMD_ACK,
-		Seq: c.nextSeq(),
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
-			MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
-		}},
-	}
-	if err := c.writePacket(pkt); err != nil {
-		return
-	}
-}
-
 func (c *client) sendAckBatch(acks []*v1.AckRequest) {
 	if len(acks) == 0 {
 		return

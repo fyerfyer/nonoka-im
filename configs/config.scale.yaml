@@ -88,12 +88,11 @@ msgworker:
   session_cache_ttl: 5s
   receipt_batch_size: 32
   receipt_batch_timeout: 0.01s
-  group_batch_size: 16
-  persist_workers: 16
+  group_batch_size: 32  persist_workers: 16
   mailbox_queue_size: 256
   group_fanout_lanes: 4
   group_fanout_min_users: 250
-  conversation_flush_interval: 0.1s
+  conversation_flush_interval: 1s
   conversation_queue_size: 100000
   conversation_workers: 4
 

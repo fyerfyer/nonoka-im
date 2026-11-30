@@ -116,8 +116,7 @@ msgworker:
   # Same-topic group messages are drained from the keyed mailbox in batches
   # and written with one Mongo InsertMany. 16 was enough to hold Kafka lag at 0
   # for a 100-member group at 2 msg/s in the cluster lab.
-  group_batch_size: 16
-  # Group batching is opportunistic: the keyed dispatcher drains whatever is
+  group_batch_size: 32  # Group batching is opportunistic: the keyed dispatcher drains whatever is
   # already queued, with no fill-wait delay.
   # 3 msgworkers × 16 persistence workers = 48 concurrent keyed handlers.
   # The cluster stack uses MongoDB `majority`, which waits for the journal
@@ -134,7 +133,7 @@ msgworker:
   # BatchPushToUsers already parallelizes inside one call, so keep one bucket.
   group_fanout_lanes: 4
   group_fanout_min_users: 250
-  conversation_flush_interval: 0.1s
+  conversation_flush_interval: 1s
   conversation_queue_size: 100000
   conversation_workers: 4
 

@@ -295,16 +295,6 @@ export class RealtimeClient extends EventTarget {
     this.send(Packet.create({ cmd: Command.CMD_RECALL, seq: this.nextSeq(), recallReq: { topic, topicSeq, msgId } }));
   }
 
-  sendAck(msgId: number, topic: string, topicSeq: number) {
-    this.send(
-      Packet.create({
-        cmd: Command.CMD_ACK,
-        seq: this.nextSeq(),
-        ackReq: { msgId, topic, topicSeq },
-      })
-    );
-  }
-
   sendAckBatch(acks: Array<{ msgId: number; topic: string; topicSeq: number }>) {
     if (acks.length === 0) return;
     this.send(

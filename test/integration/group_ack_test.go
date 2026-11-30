@@ -56,16 +56,16 @@ func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
 	pushC := wsReadFirstNotify(t, wsC, 3*time.Second)
 
 	wsSendPacket(t, wsB, &v1.Packet{
-		Cmd: v1.Command_CMD_ACK, Seq: 2,
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: 2,
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: []*v1.AckRequest{{
 			MsgId: pushB.GetMsgId(), Topic: topic, TopicSeq: pushB.GetTopicSeq(),
-		}},
+		}}}},
 	})
 	wsSendPacket(t, wsC, &v1.Packet{
-		Cmd: v1.Command_CMD_ACK, Seq: 2,
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: 2,
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: []*v1.AckRequest{{
 			MsgId: pushC.GetMsgId(), Topic: topic, TopicSeq: pushC.GetTopicSeq(),
-		}},
+		}}}},
 	})
 
 	var receipts int

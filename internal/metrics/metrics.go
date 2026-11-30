@@ -595,6 +595,14 @@ func (m *Metrics) IncGatewayPushDropped() {
 	}
 }
 
+// AddGatewayPushDropped counts the logical messages dropped with one notify
+// frame. A CMD_NOTIFY_BATCH frame can carry several messages.
+func (m *Metrics) AddGatewayPushDropped(v float64) {
+	if m != nil && m.GatewayPushDropped != nil {
+		m.GatewayPushDropped.Add(v)
+	}
+}
+
 // IncGatewayReceiptDropped counts an inbound receipt task dropped because the
 // bounded receipt worker pool was full.
 func (m *Metrics) IncGatewayReceiptDropped() {

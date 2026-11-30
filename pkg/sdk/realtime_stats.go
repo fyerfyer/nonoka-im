@@ -15,7 +15,7 @@ type RealtimeStats struct {
 	// DroppedSubscriptions counts events that could not be delivered to a
 	// subscriber channel because its buffer was full.
 	DroppedSubscriptions uint64
-	// ReceivedMessages counts CMD_NOTIFY message pushes received.
+	// ReceivedMessages counts CMD_NOTIFY_BATCH messages received.
 	ReceivedMessages uint64
 	// SendReceipts counts CMD_SEND_RECEIPT packets received.
 	SendReceipts uint64
