@@ -261,7 +261,10 @@ services:
               ]
             })
           }'
-        until mongosh --host mongo-1 --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; do sleep 1; done
+        # Wait for any replica-set member to become primary. After a host or
+        # container restart the primary can move to mongo-2/mongo-3; pinning
+        # this check to mongo-1 deadlocks the whole compose stack.
+        until mongosh --host mongo-1 --quiet --eval 'rs.status().members.some(m => m.stateStr === "PRIMARY")' | grep -q true; do sleep 1; done
     networks: [nonoka]
   openfga-postgres:
     image: postgres:15-alpine

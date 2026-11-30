@@ -178,8 +178,10 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	//     stored tail and the stored read cursor. A duplicate flush of the same
 	//     seq therefore adds nothing, and a delayed coalescer write cannot
 	//     resurrect unread after a read receipt.
-	//   - last_read_seq never moves backwards: the sender carries topicSeq,
-	//     every other row carries 0, and GREATEST keeps the current value.
+	//   - last_read_seq never moves backwards: the read-through array carries
+	//     each sender's own highest seq (0 for non-senders), and GREATEST keeps
+	//     the current value. A sender with unread messages from other senders
+	//     carries 0 so those messages are not marked read by this flush.
 	const upsertConversationsSQL = `
 		INSERT INTO conversations
 			(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)

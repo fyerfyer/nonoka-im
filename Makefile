@@ -224,12 +224,12 @@ demo-scale:
 # Uses configs/config.perf.yaml; every resource limit stays env-overridable.
 demo-perf:
 	KAFKA_CPUS="$${KAFKA_CPUS:-4}" \
-	GATEWAY_CPUS="$${GATEWAY_CPUS:-1.5}" \
+	GATEWAY_CPUS="$${GATEWAY_CPUS:-2}" \
 	MSGWORKER_CPUS="$${MSGWORKER_CPUS:-2}" \
-	MONGO_CPUS="$${MONGO_CPUS:-1}" \
+	MONGO_CPUS="$${MONGO_CPUS:-1.5}" \
 	POSTGRES_CPUS="$${POSTGRES_CPUS:-1.5}" \
 	REDIS_CPUS="$${REDIS_CPUS:-0.5}" \
-	NGINX_CPUS="$${NGINX_CPUS:-0.5}" \
+	NGINX_CPUS="$${NGINX_CPUS:-1}" \
 	IM_CONFIG="$${IM_CONFIG:-/data/conf/config.perf.yaml}" \
 	docker compose -f docker-compose.scale.yml up -d --build \
 		--scale msgworker=$${MSG_WORKERS:-3} \
