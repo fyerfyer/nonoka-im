@@ -428,6 +428,7 @@ func main() {
 	application := kratos.New(
 		kratos.Name("agent-worker"),
 		kratos.Logger(logger),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(servers...),
 		kratos.BeforeStart(func(ctx context.Context) error {
 			if aw.BootstrapOwnerId > 0 && seedModelID <= 0 {

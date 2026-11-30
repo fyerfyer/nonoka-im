@@ -138,6 +138,7 @@ func main() {
 
 	app := kratos.New(
 		kratos.Name("bot-worker"),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(health, metricsSrv, runner),
 	)
 	if err := app.Run(); err != nil {
