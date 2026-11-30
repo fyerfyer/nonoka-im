@@ -257,6 +257,13 @@ func main() {
 				dlq = consumerCfg.Topic + "-dlq"
 			}
 			topics = append(topics, dlq)
+			if bc.Data.Kafka.GetDlqReplayEnabled() {
+				park := bc.Data.Kafka.GetDlqParkTopic()
+				if park == "" {
+					park = dlq + "-parked"
+				}
+				topics = append(topics, park)
+			}
 			ensureCtx, ensureCancel := context.WithTimeout(ctx, 15*time.Second)
 			for i, topic := range topics {
 				if topic == "" {

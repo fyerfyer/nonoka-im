@@ -96,7 +96,7 @@ services:
       kafka: {condition: service_healthy}
     environment:
       KAFKA_BOOTSTRAP: kafka:19092
-      KAFKA_TOPICS: ${KAFKA_TOPICS:-im-messages im-messages-dlq agent-events agent-events-dlq}
+      KAFKA_TOPICS: ${KAFKA_TOPICS:-im-messages im-messages-dlq im-messages-dlq-parked agent-events agent-events-dlq agent-events-dlq-parked}
       KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
       KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
       # Unset means: 2 when RF >= 2, otherwise 1. Override explicitly in HA.
