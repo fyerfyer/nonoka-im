@@ -55,6 +55,14 @@ type Handler struct {
 	receiptDrops   atomic.Uint64
 	receiptDedup   map[string]time.Time
 	receiptDedupMu sync.Mutex
+
+	// baseCtx is the parent of every handler-side operation. Shutdown cancels
+	// it so in-flight publishes, pulls and receipts stop promptly.
+	ctxMu      sync.Mutex
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+	draining   bool
+	tasks      sync.WaitGroup
 }
 
 // HeartbeatConfig holds heartbeat-related configuration.
@@ -134,6 +142,86 @@ func (h *Handler) SetPeerBus(bus *PeerBus) {
 	h.peerBus = bus
 }
 
+// Start installs the parent context used by all handler operations. It is
+// called before the gateway starts serving; a handler without Start lazily
+// uses context.Background for unit tests and embedders.
+func (h *Handler) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.ctxMu.Lock()
+	defer h.ctxMu.Unlock()
+	if h.baseCtx != nil {
+		return
+	}
+	h.baseCtx, h.baseCancel = context.WithCancel(ctx)
+}
+
+// baseContext returns the parent context for handler operations, creating a
+// background one if Start was never called.
+func (h *Handler) baseContext() context.Context {
+	h.ctxMu.Lock()
+	defer h.ctxMu.Unlock()
+	if h.baseCtx == nil {
+		h.baseCtx, h.baseCancel = context.WithCancel(context.Background())
+	}
+	return h.baseCtx
+}
+
+// beginTask admits one handler task. It returns false after shutdown started,
+// so no new work is accepted while Shutdown drains. The Add and the draining
+// check share ctxMu, which keeps WaitGroup Add/Wait ordering safe.
+func (h *Handler) beginTask() (context.Context, bool) {
+	h.ctxMu.Lock()
+	defer h.ctxMu.Unlock()
+	if h.draining {
+		return nil, false
+	}
+	if h.baseCtx == nil {
+		h.baseCtx, h.baseCancel = context.WithCancel(context.Background())
+	}
+	h.tasks.Add(1)
+	return h.baseCtx, true
+}
+
+func (h *Handler) endTask() {
+	h.tasks.Done()
+}
+
+// BeginShutdown stops admitting new handler tasks and cancels in-flight work.
+// Call Wait (or Shutdown) afterwards to drain accepted tasks.
+func (h *Handler) BeginShutdown() {
+	h.ctxMu.Lock()
+	h.draining = true
+	cancel := h.baseCancel
+	h.ctxMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Wait blocks until every accepted handler task returns or ctx expires.
+func (h *Handler) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		h.tasks.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Shutdown stops admitting tasks, cancels their base context and waits for
+// them to finish. It is used by WebSocketServer when the gateway drains.
+func (h *Handler) Shutdown(ctx context.Context) error {
+	h.BeginShutdown()
+	return h.Wait(ctx)
+}
+
 // fanoutToUsers delivers a packet to all devices of the listed users. With a
 // peer bus it publishes once and lets every gateway deliver to its local
 // sessions; without Redis it falls back to the local connection manager.
@@ -167,21 +255,28 @@ func (h *Handler) fanoutToUsers(ctx context.Context, userIDs []int64, packet *v1
 
 // HandlePacket processes an incoming packet from a connection.
 func (h *Handler) HandlePacket(c *Connection, packet *v1.Packet) {
+	ctx, ok := h.beginTask()
+	if !ok {
+		h.log.Debugf("packet dropped during gateway shutdown: conn %s cmd %d", c.ConnID(), packet.Cmd)
+		return
+	}
+	defer h.endTask()
+
 	switch packet.Cmd {
 	case v1.Command_CMD_HEARTBEAT:
-		h.handleHeartbeat(c, packet)
+		h.handleHeartbeat(ctx, c, packet)
 	case v1.Command_CMD_AUTH:
-		h.handleAuth(c, packet)
+		h.handleAuth(ctx, c, packet)
 	case v1.Command_CMD_PUBLISH:
-		h.handlePublish(c, packet)
+		h.handlePublish(ctx, c, packet)
 	case v1.Command_CMD_PULL:
-		h.handlePull(c, packet)
+		h.handlePull(ctx, c, packet)
 	case v1.Command_CMD_ACK:
-		h.handleAck(c, packet)
+		h.handleAck(ctx, c, packet)
 	case v1.Command_CMD_READ_RECEIPT:
-		h.handleReadReceipt(c, packet)
+		h.handleReadReceipt(ctx, c, packet)
 	case v1.Command_CMD_RECALL:
-		h.handleRecall(c, packet)
+		h.handleRecall(ctx, c, packet)
 	default:
 		h.log.Warnf("unknown command from conn %s: %d", c.ConnID(), packet.Cmd)
 	}
@@ -210,9 +305,11 @@ func (h *Handler) OnConnectionClose(c *Connection) {
 		// Remove from local connection manager
 		h.manager.Remove(c)
 
-		// Remove from distributed session index
+		// Remove from distributed session index. Shutdown cancels the handler
+		// base context before connections finish closing, so detach cleanup
+		// from that cancellation; otherwise stale session keys survive to TTL.
 		if h.sessionManager != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(h.baseContext()), 2*time.Second)
 			defer cancel()
 			if err := h.sessionManager.DelSession(ctx, c.UserID(), c.DeviceID(), c.ConnID()); err != nil {
 				h.log.Warnf("del session failed: user_id=%d, err=%v", c.UserID(), err)

@@ -1,14 +1,17 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	v1 "nonoka-im/api/im/v1"
+	"nonoka-im/internal/metrics"
 )
 
 // WebSocketServer is the gateway WebSocket server.
@@ -20,6 +23,19 @@ type WebSocketServer struct {
 
 	readTimeout  time.Duration
 	writeTimeout time.Duration
+
+	// connMu guards draining and conns. Upgrades register their connection
+	// under the same lock that Shutdown uses to stop admission, so no
+	// connection can be added after the drain starts waiting.
+	connMu   sync.Mutex
+	conns    map[string]*Connection
+	draining bool
+	connWG   sync.WaitGroup
+
+	idleStop     chan struct{}
+	idleStopOnce sync.Once
+	idleStart    sync.Once
+	idleWG       sync.WaitGroup
 }
 
 // NewWebSocketServer creates a new WebSocket server.
@@ -39,6 +55,8 @@ func NewWebSocketServer(handler *Handler, logger log.Logger, readTimeout time.Du
 		log:          log.NewHelper(logger),
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
+		conns:        make(map[string]*Connection),
+		idleStop:     make(chan struct{}),
 	}
 
 	s.upgrader = websocket.Upgrader{
@@ -52,6 +70,25 @@ func NewWebSocketServer(handler *Handler, logger log.Logger, readTimeout time.Du
 	}
 
 	return s
+}
+
+// Start installs the WebSocket handler's base context. Call it from
+// BeforeStart so Shutdown can cancel publishes, pulls and receipts.
+func (s *WebSocketServer) Start(ctx context.Context) {
+	if s == nil || s.handler == nil {
+		return
+	}
+	s.handler.Start(ctx)
+}
+
+// IsDraining reports whether the server has stopped accepting upgrades.
+func (s *WebSocketServer) IsDraining() bool {
+	if s == nil {
+		return true
+	}
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	return s.draining
 }
 
 // buildCheckOrigin returns an Origin validation function.
@@ -91,6 +128,11 @@ func (s *WebSocketServer) buildCheckOrigin(allowedOrigins []string) func(r *http
 
 // ServeHTTP implements http.Handler for WebSocket upgrade.
 func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.IsDraining() {
+		http.Error(w, "gateway is draining", http.StatusServiceUnavailable)
+		return
+	}
+
 	wsConn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		s.log.Warnf("websocket upgrade failed: %v", err)
@@ -99,7 +141,23 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	wsConn.SetReadLimit(maxWebSocketFrameBytes)
 	connID := uuid.New().String()
-	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose, s.handler.metrics)
+	var m *metrics.Metrics
+	if s.handler != nil {
+		m = s.handler.metrics
+	}
+	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose, m)
+
+	// Re-check draining under connMu. An upgrade can race with Shutdown
+	// between the fast check above and the registration below.
+	s.connMu.Lock()
+	if s.draining {
+		s.connMu.Unlock()
+		conn.CloseWithReason(websocket.CloseGoingAway, "gateway is draining")
+		return
+	}
+	s.conns[connID] = conn
+	s.connWG.Add(1)
+	s.connMu.Unlock()
 
 	// Start handling packets. A handler panic must not crash the whole
 	// gateway process; close only the offending connection.
@@ -110,31 +168,157 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				conn.Close()
 			}
 		}()
-		s.handler.HandlePacket(conn, packet)
+		if s.handler != nil {
+			s.handler.HandlePacket(conn, packet)
+		}
 	})
 
 	s.log.Infof("websocket connected: conn_id=%s, remote=%s", connID, wsConn.RemoteAddr().String())
 }
 
+// Shutdown drains the WebSocket server:
+//  1. stop accepting upgrades (new handshakes get 503),
+//  2. reject new handler tasks and cancel their base context,
+//  3. send a Going Away close frame to every live connection,
+//  4. wait for connections and handler tasks to finish,
+//  5. force-close remaining sockets when ctx expires.
+//
+// The caller should pass a deadline; the gateway itself does not impose one.
+func (s *WebSocketServer) Shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.connMu.Lock()
+	alreadyDraining := s.draining
+	s.draining = true
+	conns := make([]*Connection, 0, len(s.conns))
+	for _, c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.connMu.Unlock()
+
+	if s.handler != nil {
+		s.handler.BeginShutdown()
+	}
+	s.stopIdleChecker()
+
+	if !alreadyDraining {
+		for _, c := range conns {
+			c.SendCloseFrame(websocket.CloseGoingAway, "gateway shutting down")
+		}
+	}
+	s.log.Infof("websocket draining: connections=%d", len(conns))
+
+	// Handler tasks first: their contexts were just canceled, so publishes,
+	// pulls and receipts should return quickly. Then wait for each connection's
+	// read loop to observe the close frame and exit.
+	if s.handler != nil {
+		if err := s.handler.Wait(ctx); err != nil {
+			s.forceCloseAll()
+			s.incShutdownTimeout()
+			return err
+		}
+	}
+	if err := waitGroupContext(ctx, &s.connWG); err != nil {
+		s.forceCloseAll()
+		s.incShutdownTimeout()
+		return err
+	}
+	return nil
+}
+
+func (s *WebSocketServer) incShutdownTimeout() {
+	if s.handler != nil && s.handler.metrics != nil {
+		s.handler.metrics.IncGatewayShutdownTimeout()
+	}
+}
+
+// forceCloseAll closes every remaining connection. Close itself is idempotent;
+// cleanup callbacks run concurrently so one slow Redis session delete cannot
+// serialize the whole drain past its deadline.
+func (s *WebSocketServer) forceCloseAll() {
+	s.connMu.Lock()
+	conns := make([]*Connection, 0, len(s.conns))
+	for _, c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.connMu.Unlock()
+	for _, c := range conns {
+		go c.Close()
+	}
+}
+
+func waitGroupContext(ctx context.Context, wg *sync.WaitGroup) error {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // onConnectionClose is called when a connection is closed.
 func (s *WebSocketServer) onConnectionClose(c *Connection) {
-	s.handler.OnConnectionClose(c)
+	if s == nil {
+		return
+	}
+	s.connMu.Lock()
+	_, tracked := s.conns[c.ConnID()]
+	if tracked {
+		delete(s.conns, c.ConnID())
+	}
+	s.connMu.Unlock()
+	if tracked {
+		// Release the drain before slower per-connection cleanup (session
+		// deletion) so the shutdown deadline covers socket closure, not Redis.
+		s.connWG.Done()
+	}
+	if s.handler != nil {
+		s.handler.OnConnectionClose(c)
+	}
 }
 
 // StartIdleChecker starts a background goroutine to close idle connections.
+// Shutdown stops it.
 func (s *WebSocketServer) StartIdleChecker(idleTimeout time.Duration, interval time.Duration) {
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+	if s == nil || s.handler == nil || s.handler.manager == nil || interval <= 0 {
+		return
+	}
+	s.idleStart.Do(func() {
+		s.idleWG.Add(1)
+		go func() {
+			defer s.idleWG.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
 
-		for range ticker.C {
-			s.handler.manager.Range(func(c *Connection) bool {
-				if c.IsIdle(idleTimeout) {
-					s.log.Infof("closing idle connection: conn_id=%s, user_id=%d", c.ConnID(), c.UserID())
-					c.Close()
+			for {
+				select {
+				case <-ticker.C:
+					s.handler.manager.Range(func(c *Connection) bool {
+						if c.IsIdle(idleTimeout) {
+							s.log.Infof("closing idle connection: conn_id=%s, user_id=%d", c.ConnID(), c.UserID())
+							c.Close()
+						}
+						return true
+					})
+				case <-s.idleStop:
+					return
 				}
-				return true
-			})
-		}
-	}()
+			}
+		}()
+	})
+}
+
+func (s *WebSocketServer) stopIdleChecker() {
+	s.idleStopOnce.Do(func() { close(s.idleStop) })
+	s.idleWG.Wait()
 }

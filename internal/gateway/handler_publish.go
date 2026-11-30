@@ -11,7 +11,7 @@ import (
 
 // handlePublish validates a client publish, forwards it through the IM
 // application service and ACKs the client.
-func (h *Handler) handlePublish(c *Connection, packet *v1.Packet) {
+func (h *Handler) handlePublish(ctx context.Context, c *Connection, packet *v1.Packet) {
 	if !h.limiterFor(c.ConnID()).Allow() {
 		h.log.Warnf("publish rate limited: conn %s", c.ConnID())
 		h.sendError(c, packet.Seq, v1.Command_CMD_PUBLISH, errCodeRateLimited, "rate limit exceeded, slow down")
@@ -34,7 +34,7 @@ func (h *Handler) handlePublish(c *Connection, packet *v1.Packet) {
 		h.sendError(c, packet.Seq, v1.Command_CMD_PUBLISH, 4007, "client_msg_id required")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	start := time.Now()
 	result, err := h.messages.Send(ctx, imapp.SendRequest{
