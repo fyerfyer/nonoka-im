@@ -114,23 +114,11 @@ func (c *ConversationCoalescer) Enqueue(update ConversationUpdate) {
 	}
 
 	c.mu.Lock()
-	entry, ok := c.pending[update.Message.Topic]
+	entry, ok := c.pendingEntryLocked(update.Message.Topic, len(recipients))
 	if !ok {
-		if len(c.pending) >= c.maxTopics {
-			c.mu.Unlock()
-			if c.metrics != nil {
-				c.metrics.IncConversationDropped()
-			}
-			if c.log != nil {
-				c.log.Debugf("conversation queue full; dropping summary update: topic=%s", update.Message.Topic)
-			}
-			return
-		}
-		entry = &pendingConversation{
-			recipients: make(map[int64]struct{}, len(recipients)),
-			unread:     make(map[int64]int32, len(recipients)),
-		}
-		c.pending[update.Message.Topic] = entry
+		c.mu.Unlock()
+		c.drop(update.Message.Topic)
+		return
 	}
 	// Out-of-order/duplicate delivery must not regress the summary cursor.
 	if entry.msg.TopicSeq == 0 || update.Message.TopicSeq >= entry.msg.TopicSeq {
@@ -146,6 +134,111 @@ func (c *ConversationCoalescer) Enqueue(update ConversationUpdate) {
 	c.mu.Unlock()
 	if c.metrics != nil {
 		c.metrics.SetConversationPending(pending)
+	}
+}
+
+// EnqueueBatch folds every persisted message of one group batch into the
+// pending entry for its topic. The consumer resolves group membership once and
+// calls this once per batch; without it a 100-message batch would recompute the
+// same recipient set (and take the mutex) 100 times.
+//
+// Only messages marked Inserted contribute unread; a duplicate is still folded
+// into the cursor/recipient set so a replayed batch can repair a summary that
+// was lost between persistence and enqueue.
+func (c *ConversationCoalescer) EnqueueBatch(update ConversationBatchUpdate) {
+	if c == nil || c.repo == nil || len(update.Messages) == 0 {
+		return
+	}
+	topic := update.Messages[0].Topic
+	if topic == "" {
+		return
+	}
+	for i := range update.Messages {
+		if update.Messages[i].Topic != topic {
+			return
+		}
+	}
+	recipients := conversationBatchRecipients(update)
+	if len(recipients) == 0 {
+		return
+	}
+	// Only members are eligible for unread. A sender who has left the group is
+	// still a summary recipient (so their own preview/cursor stays sane), but
+	// the old per-message path never gave them unread for messages they did not
+	// receive as members.
+	unreadRecipients := conversationBatchUnreadRecipients(update)
+
+	c.mu.Lock()
+	entry, ok := c.pendingEntryLocked(topic, len(recipients))
+	if !ok {
+		c.mu.Unlock()
+		c.drop(topic)
+		return
+	}
+	for i := range update.Messages {
+		msg := update.Messages[i]
+		if entry.msg.TopicSeq == 0 || msg.TopicSeq >= entry.msg.TopicSeq {
+			entry.msg = msg
+		}
+	}
+	// Inserted is parallel to Messages. A nil slice means the caller already
+	// filtered the batch down to genuinely new messages.
+	allNew := len(update.Inserted) != len(update.Messages)
+	var newCount int32
+	senderCounts := make(map[int64]int32, len(update.Messages))
+	for i := range update.Messages {
+		if !allNew && !update.Inserted[i] {
+			continue
+		}
+		newCount++
+		senderCounts[update.Messages[i].SenderID]++
+	}
+	// A recipient gets one unread per new message except their own. Computing
+	// that as newCount - ownMessages is O(messages + recipients) instead of
+	// walking the recipient set once per message.
+	if newCount > 0 {
+		for _, id := range unreadRecipients {
+			delta := newCount - senderCounts[id]
+			if delta > 0 {
+				entry.unread[id] += delta
+			}
+		}
+	}
+	for _, id := range recipients {
+		entry.recipients[id] = struct{}{}
+	}
+	pending := len(c.pending)
+	c.mu.Unlock()
+	if c.metrics != nil {
+		c.metrics.SetConversationPending(pending)
+	}
+}
+
+// pendingEntryLocked returns the per-topic entry, creating it when the topic
+// map has capacity. The caller must hold c.mu.
+func (c *ConversationCoalescer) pendingEntryLocked(topic string, recipientCount int) (*pendingConversation, bool) {
+	if entry, ok := c.pending[topic]; ok {
+		return entry, true
+	}
+	if len(c.pending) >= c.maxTopics {
+		return nil, false
+	}
+	entry := &pendingConversation{
+		recipients: make(map[int64]struct{}, recipientCount),
+		unread:     make(map[int64]int32, recipientCount),
+	}
+	c.pending[topic] = entry
+	return entry, true
+}
+
+// drop counts and logs a summary update that could not be queued. Callers must
+// not hold c.mu.
+func (c *ConversationCoalescer) drop(topic string) {
+	if c.metrics != nil {
+		c.metrics.IncConversationDropped()
+	}
+	if c.log != nil {
+		c.log.Debugf("conversation queue full; dropping summary update: topic=%s", topic)
 	}
 }
 
@@ -174,6 +267,59 @@ func conversationRecipients(update ConversationUpdate) []int64 {
 	// The sender may have left the group after publishing; keep their own
 	// summary consistent as well.
 	add(update.Message.SenderID)
+	return out
+}
+
+func conversationBatchRecipients(update ConversationBatchUpdate) []int64 {
+	seen := make(map[int64]struct{}, len(update.RecipientIDs)+len(update.GroupMembers)+len(update.Messages))
+	out := make([]int64, 0, len(update.RecipientIDs)+len(update.GroupMembers)+len(update.Messages))
+	add := func(id int64) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if update.IsGroup {
+		for _, id := range update.GroupMembers {
+			add(id)
+		}
+	} else {
+		for _, id := range update.RecipientIDs {
+			add(id)
+		}
+	}
+	// Include every sender, including one who left the group before this
+	// batch was persisted.
+	for i := range update.Messages {
+		add(update.Messages[i].SenderID)
+	}
+	return out
+}
+
+// conversationBatchUnreadRecipients mirrors the old per-message unread fan-out:
+// group members are recipients of every message, while a sender who is no
+// longer a member only gets their own summary repaired.
+func conversationBatchUnreadRecipients(update ConversationBatchUpdate) []int64 {
+	ids := update.RecipientIDs
+	if update.IsGroup {
+		ids = update.GroupMembers
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
 	return out
 }
 

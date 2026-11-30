@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"nonoka-im/internal/im/domain"
@@ -52,8 +51,9 @@ func NewConversationRepo(db *gorm.DB, logger log.Logger) ConversationRepo {
 }
 
 // UpsertConversations updates every recipient's summary in one statement.
-// It replaces the old SELECT + UPDATE + INSERT loop (which was O(recipients)
-// round trips) with a single multi-row INSERT ... ON CONFLICT.
+// It is the synchronous fallback when no coalescer is configured; one message
+// means one unread for every non-sender. The statement itself is shared with
+// the coalescer path, which supplies explicit per-user unread deltas.
 func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error {
 	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil)
 }
@@ -76,7 +76,6 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	}
 
 	preview := previewForMessage(msg)
-	now := time.Now()
 	convType := topicTypeString(topicType)
 
 	unique := make([]int64, 0, len(userIDs))
@@ -99,7 +98,6 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	slices.Sort(unique)
 
 	peerIDs := make(map[int64]int64, len(unique))
-	peerNames := make(map[int64]string, len(unique))
 	if topicType == domain.TopicTypeP2P {
 		uid1, uid2, err := domain.ExtractUserIDsFromP2PTopic(msg.Topic)
 		if err != nil {
@@ -117,56 +115,106 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 		// lazily from one IN query when a row is actually rendered.
 	}
 
-	const chunkSize = 500
-	for start := 0; start < len(unique); start += chunkSize {
-		end := start + chunkSize
-		if end > len(unique) {
-			end = len(unique)
-		}
-		chunk := unique[start:end]
-		values := make([]string, 0, len(chunk))
-		args := make([]any, 0, len(chunk)*12+1)
-		for _, userID := range chunk {
-			lastReadSeq := uint64(0)
-			delta := int32(0)
-			if userID == msg.SenderID {
-				lastReadSeq = topicSeq
-			} else if unread != nil {
+	users := make([]int64, 0, len(unique))
+	deltas := make([]int32, 0, len(unique))
+	peerIDArray := make([]int64, 0, len(unique))
+	lastReadSeqs := make([]int64, 0, len(unique))
+	for _, userID := range unique {
+		delta := int32(0)
+		if userID == msg.SenderID {
+			// The sender has necessarily read their own message. Carrying the
+			// seq here instead of a separate "is sender" flag keeps the SQL at
+			// nine bind parameters; the ON CONFLICT branch advances the cursor
+			// with GREATEST, so a non-sender's zero is a no-op.
+			lastReadSeqs = append(lastReadSeqs, int64(topicSeq))
+		} else {
+			lastReadSeqs = append(lastReadSeqs, 0)
+			if unread != nil {
 				delta = unread[userID]
 			} else {
 				// Direct/synchronous fallback: one message means one unread.
 				delta = 1
 			}
-			values = append(values, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-			args = append(args,
-				userID, msg.Topic, convType, peerIDs[userID], peerNames[userID],
-				preview, msg.Timestamp, topicSeq, lastReadSeq, delta, now, now,
-			)
 		}
-		args = append(args, msg.SenderID)
-		query := fmt.Sprintf(`
-			INSERT INTO conversations
-				(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
-			VALUES %s
-			ON CONFLICT (user_id, topic) DO UPDATE SET
-				type = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.type ELSE conversations.type END,
-				peer_id = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.peer_id ELSE conversations.peer_id END,
-				peer_username = CASE WHEN EXCLUDED.peer_username <> '' THEN EXCLUDED.peer_username ELSE conversations.peer_username END,
-				last_msg_preview = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_preview ELSE conversations.last_msg_preview END,
-				last_msg_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_at ELSE conversations.last_msg_at END,
-				last_seq = GREATEST(conversations.last_seq, EXCLUDED.last_seq),
-				last_read_seq = CASE WHEN EXCLUDED.user_id = ? THEN GREATEST(conversations.last_read_seq, EXCLUDED.last_read_seq) ELSE conversations.last_read_seq END,
-				unread_count = GREATEST(0, conversations.unread_count +
-					CASE WHEN EXCLUDED.last_seq > conversations.last_seq
-					          AND EXCLUDED.last_seq > conversations.last_read_seq
-					     THEN EXCLUDED.unread_count ELSE 0 END),
-				updated_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.updated_at ELSE conversations.updated_at END
-		`, strings.Join(values, ", "))
-		if err := r.db.WithContext(ctx).Exec(query, args...).Error; err != nil {
-			return fmt.Errorf("upsert conversations: %w", err)
-		}
+		users = append(users, userID)
+		deltas = append(deltas, delta)
+		peerIDArray = append(peerIDArray, peerIDs[userID])
+	}
+
+	// One statement updates the entire recipient set. unnest() turns the four
+	// parallel arrays into rows, so the parameter count stays fixed at nine
+	// regardless of group size. The previous multi-row VALUES/ON CONFLICT
+	// statement needed twelve parameters per user, so its bind count and parse
+	// size grew with the group and had to be chunked at 500 users; a
+	// 1000-member group now flushes in one round trip.
+	//
+	// The statement bypasses gorm's Exec helper on purpose: it expands slice
+	// arguments into one placeholder per element, which would turn a 1000-user
+	// array into 1000 bind parameters. ConnPool.ExecContext (including an active
+	// transaction) passes the slices through to pgx as native PostgreSQL arrays.
+	//
+	// The ON CONFLICT guards are unchanged and intentional:
+	//   - last_seq is GREATEST(..., EXCLUDED.last_seq), so an out-of-order
+	//     flush never regresses the cursor.
+	//   - preview/last_msg_at/type/peer_id/updated_at only move when
+	//     EXCLUDED.last_seq >= conversations.last_seq.
+	//   - unread only increases when this flush is strictly newer than both the
+	//     stored tail and the stored read cursor. A duplicate flush of the same
+	//     seq therefore adds nothing, and a delayed coalescer write cannot
+	//     resurrect unread after a read receipt.
+	//   - last_read_seq never moves backwards: the sender carries topicSeq,
+	//     every other row carries 0, and GREATEST keeps the current value.
+	const upsertConversationsSQL = `
+		INSERT INTO conversations
+			(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
+		SELECT
+			u.user_id,
+			$1,
+			$2,
+			u.peer_id,
+			'',
+			$3,
+			$4,
+			$5,
+			u.last_read_seq,
+			u.delta,
+			NOW(),
+			NOW()
+		FROM unnest($6::bigint[], $7::int[], $8::bigint[], $9::bigint[]) AS u(user_id, delta, peer_id, last_read_seq)
+		ON CONFLICT (user_id, topic) DO UPDATE SET
+			type = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.type ELSE conversations.type END,
+			peer_id = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.peer_id ELSE conversations.peer_id END,
+			peer_username = CASE WHEN EXCLUDED.peer_username <> '' THEN EXCLUDED.peer_username ELSE conversations.peer_username END,
+			last_msg_preview = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_preview ELSE conversations.last_msg_preview END,
+			last_msg_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.last_msg_at ELSE conversations.last_msg_at END,
+			last_seq = GREATEST(conversations.last_seq, EXCLUDED.last_seq),
+			last_read_seq = GREATEST(conversations.last_read_seq, EXCLUDED.last_read_seq),
+			unread_count = GREATEST(0, conversations.unread_count +
+				CASE WHEN EXCLUDED.last_seq > conversations.last_seq
+				          AND EXCLUDED.last_seq > conversations.last_read_seq
+				     THEN EXCLUDED.unread_count ELSE 0 END),
+			updated_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.updated_at ELSE conversations.updated_at END
+	`
+	if err := r.execRaw(ctx, upsertConversationsSQL,
+		msg.Topic, convType, preview, msg.Timestamp, topicSeq,
+		users, deltas, peerIDArray, lastReadSeqs,
+	); err != nil {
+		return fmt.Errorf("upsert conversations: %w", err)
 	}
 	return nil
+}
+
+// execRaw executes one parameterized statement through the active gorm
+// connection (or transaction). It exists because gorm.Exec expands slice
+// arguments into a parenthesized list, while PostgreSQL array parameters need
+// the slice to stay a single bind value.
+func (r *conversationRepo) execRaw(ctx context.Context, query string, args ...any) error {
+	db := r.db.WithContext(ctx)
+	if db.Statement == nil || db.Statement.ConnPool == nil {
+		return errors.New("conversation repo: database connection unavailable")
+	}
+	_, err := db.Statement.ConnPool.ExecContext(ctx, query, args...)
+	return err
 }
 
 // usernames loads all requested usernames in one query.

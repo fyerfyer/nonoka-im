@@ -200,6 +200,77 @@ func (w *batchWriterStub) BackupTopicSeq(context.Context, string, uint64) error 
 	return nil
 }
 
+type recordingConversationQueue struct {
+	single  []ConversationUpdate
+	batches []ConversationBatchUpdate
+}
+
+func (q *recordingConversationQueue) Enqueue(update ConversationUpdate) {
+	q.single = append(q.single, update)
+}
+
+func (q *recordingConversationQueue) EnqueueBatch(update ConversationBatchUpdate) {
+	q.batches = append(q.batches, update)
+}
+
+func TestHandleIncomingGroupBatchEnqueuesOneConversationBatch(t *testing.T) {
+	writer := &batchWriterStub{inserted: 2}
+	queue := &recordingConversationQueue{}
+	svc := &MessageService{
+		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}}, ConversationQueue: queue,
+	}
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
+		{Topic: "grp_7", SenderID: 2, Type: domain.MessageTypeText, ClientMsgID: "b"},
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "c"},
+	})
+	if err != nil {
+		t.Fatalf("batch handle: %v", err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("results=%d want 3", len(results))
+	}
+	if len(queue.single) != 0 {
+		t.Fatalf("single enqueues=%d want 0 for a group batch", len(queue.single))
+	}
+	if len(queue.batches) != 1 {
+		t.Fatalf("batch enqueues=%d want 1", len(queue.batches))
+	}
+	got := queue.batches[0]
+	if !got.IsGroup || len(got.Messages) != 3 || len(got.Inserted) != 3 {
+		t.Fatalf("batch=%+v want 3 group messages", got)
+	}
+	if !got.Inserted[0] || !got.Inserted[1] || got.Inserted[2] {
+		t.Fatalf("inserted flags=%v want [true true false]", got.Inserted)
+	}
+	if len(got.GroupMembers) != 2 || got.GroupMembers[0] != 1 || got.GroupMembers[1] != 2 {
+		t.Fatalf("group members=%v want [1 2]", got.GroupMembers)
+	}
+	if got.Messages[2].TopicSeq != 3 {
+		t.Fatalf("latest seq=%d want 3", got.Messages[2].TopicSeq)
+	}
+}
+
+func TestHandleIncomingUsesSingleConversationEnqueue(t *testing.T) {
+	queue := &recordingConversationQueue{}
+	svc := &MessageService{
+		Writer: &mentionWriterStub{}, IDs: fixedIDStub{}, Seqs: fixedSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}}, ConversationQueue: queue,
+	}
+	if _, err := svc.HandleIncoming(context.Background(), domain.Message{
+		Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("a"), ClientMsgID: "a",
+	}); err != nil {
+		t.Fatalf("handle incoming: %v", err)
+	}
+	if len(queue.single) != 1 {
+		t.Fatalf("single enqueues=%d want 1", len(queue.single))
+	}
+	if len(queue.batches) != 0 {
+		t.Fatalf("batch enqueues=%d want 0", len(queue.batches))
+	}
+}
+
 func TestHandleIncomingGroupBatchUsesOneInsertMany(t *testing.T) {
 	writer := &batchWriterStub{}
 	svc := &MessageService{

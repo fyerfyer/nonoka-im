@@ -153,6 +153,21 @@ type ConversationUpdate struct {
 	Duplicate bool
 }
 
+// ConversationBatchUpdate is one persisted group batch for a single topic.
+// Membership is resolved once by the consumer instead of once per message, and
+// the queue folds the whole batch into one pending summary entry.
+type ConversationBatchUpdate struct {
+	Messages     []domain.Message
+	RecipientIDs []int64
+	IsGroup      bool
+	GroupMembers []int64
+	// Inserted is parallel to Messages: true only for messages actually
+	// inserted by this batch. Duplicates are canonicalized in storage and still
+	// repair the summary cursor/recipients, but they must not increment unread.
+	// A nil slice means every message in Messages is new.
+	Inserted []bool
+}
+
 // ConversationUnreadRepository is an optional extension used by the
 // coalescer. It carries the number of genuinely new messages per user, so
 // unread does not depend on sequence density (the sequence allocator can leave
@@ -165,6 +180,7 @@ type ConversationUnreadRepository interface {
 // per topic; the no-op/absent implementation falls back to a synchronous write.
 type ConversationQueue interface {
 	Enqueue(update ConversationUpdate)
+	EnqueueBatch(update ConversationBatchUpdate)
 }
 
 // GroupRepository persists groups and membership.
