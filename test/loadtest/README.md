@@ -161,7 +161,7 @@ connections fail auth.
 | `-duration` | `30s` | Measured window. |
 | `-msg-rate` | `1.0` | Messages/second/user. Gateway default per-connection limit is 10/s. |
 | `-smooth` | `true` | Absolute-deadline scheduler with global phase and missed-tick skipping. `false` reproduces the legacy per-user ticker. |
-| `-auto-ack` | `false` | Raw mode: send `CMD_ACK` for every `CMD_NOTIFY`, matching Web/SDK auto-ack. Use it for receipt/delivery-status load tests. |
+| `-auto-ack` | `false` | Raw mode: send one `CMD_ACK_BATCH` per received `CMD_NOTIFY_BATCH`, matching Web/SDK auto-ack. Use it for receipt/delivery-status load tests. |
 | `-msg-size` | `128` | Text payload bytes. |
 | `-timeout` | `10s` | HTTP request and raw-mode WebSocket auth timeout. |
 | `-warmup` | `2s` | Pre-measurement traffic; counters and latencies reset afterwards. |
@@ -317,7 +317,7 @@ drained values.
 | `scheduler_lag_ms` | client scheduler | Scheduled deadline → actual send latency. Rising max/mean means client-side scheduling pressure (GC, CPU, socket writes). |
 | `total_sent` | client | Frames successfully written to the client's socket. Not proof the server accepted them. `total_sent / duration` is the effective send rate. |
 | `total_acked` (ACK) | gateway `CMD_PUBLISH` / `SendMessageReply` | Gateway validated the publish and the Kafka produce returned. ACK ratio should approach 100%; a low ratio with `send_failures = 0` points at gateway errors, rate limiting, auth/topic denials, or client-side write/read saturation. |
-| `total_pushed` (push) | msgworker → gateway `CMD_NOTIFY` | Message was consumed from Kafka, persisted, and fanned out. Counted only for `client_msg_id`s originated by **this process** (warmup and unrelated traffic are excluded). This is **not** 1:1 with sends: P2P persists/sends to both participants, so both live participants receive a push (`~2× sent` in this ring), and group mode pushes to every member (`~sent × members`). A 100-user group at 1 msg/s therefore produces roughly `10k` pushes/s client-side. |
+| `total_pushed` (push) | msgworker → gateway `CMD_NOTIFY_BATCH` | Message was consumed from Kafka, persisted, and fanned out. Counted only for `client_msg_id`s originated by **this process** (warmup and unrelated traffic are excluded). This is **not** 1:1 with sends: P2P persists/sends to both participants, so both live participants receive a push (`~2× sent` in this ring), and group mode pushes to every member (`~sent × members`). A 100-user group at 1 msg/s therefore produces roughly `10k` pushes/s client-side. |
 | `total_receipts` | msgworker → sender `CMD_SEND_RECEIPT` | The message was persisted and a receipt was sent back to the original sender. Receipts are batched (`receipt_batch_timeout`, default milliseconds), so one receipt per message but with extra queueing delay. After a proper drain, receipts should approach `total_sent` in both P2P and group mode. |
 | `ack_latency_ms` | client | Send timestamp → ACK packet processed. Covers auth/topic checks and Kafka produce. |
 | `push_latency_ms` | client | Send timestamp → receiver push processed. Covers Kafka consume, ID/seq allocation, MongoDB write, and gateway fan-out. |

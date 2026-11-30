@@ -176,6 +176,15 @@ type ConversationUnreadRepository interface {
 	UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error
 }
 
+// ConversationReadThroughRepository is the batch-aware extension. A group
+// batch can contain messages from several senders; each sender's own read
+// cursor must advance to that sender's highest message in the batch, not just
+// the latest message's sender. Implementations that do not support it fall back
+// to the single-sender behavior in ConversationUnreadRepository.
+type ConversationReadThroughRepository interface {
+	UpsertConversationsWithReadThrough(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error
+}
+
 // ConversationQueue accepts summary updates. Implementations coalesce updates
 // per topic; the no-op/absent implementation falls back to a synchronous write.
 type ConversationQueue interface {

@@ -17,31 +17,41 @@ type fakeConversationRepo struct {
 }
 
 type conversationUpdateCall struct {
-	users  []int64
-	topic  string
-	seq    uint64
-	unread map[int64]int32
+	users       []int64
+	topic       string
+	seq         uint64
+	unread      map[int64]int32
+	readThrough map[int64]uint64
 }
 
-func (f *fakeConversationRepo) record(userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) {
+func (f *fakeConversationRepo) record(userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	copied := make(map[int64]int32, len(unread))
 	for id, n := range unread {
 		copied[id] = n
 	}
+	reads := make(map[int64]uint64, len(readThrough))
+	for id, seq := range readThrough {
+		reads[id] = seq
+	}
 	f.updates = append(f.updates, conversationUpdateCall{
-		users: append([]int64(nil), userIDs...), topic: msg.Topic, seq: topicSeq, unread: copied,
+		users: append([]int64(nil), userIDs...), topic: msg.Topic, seq: topicSeq, unread: copied, readThrough: reads,
 	})
 }
 
 func (f *fakeConversationRepo) UpsertConversations(_ context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error {
-	f.record(userIDs, msg, topicSeq, nil)
+	f.record(userIDs, msg, topicSeq, nil, nil)
 	return nil
 }
 
 func (f *fakeConversationRepo) UpsertConversationsWithUnread(_ context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
-	f.record(userIDs, msg, topicSeq, unread)
+	f.record(userIDs, msg, topicSeq, unread, nil)
+	return nil
+}
+
+func (f *fakeConversationRepo) UpsertConversationsWithReadThrough(_ context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error {
+	f.record(userIDs, msg, topicSeq, unread, readThrough)
 	return nil
 }
 
@@ -144,6 +154,12 @@ func TestConversationCoalescerBatchAccumulatesUnreadAndUsesLatest(t *testing.T) 
 		}
 		if !found {
 			t.Fatalf("recipient %d missing from %v", id, got.users)
+		}
+	}
+	wantRead := map[int64]uint64{1: 3, 2: 2, 3: 9}
+	for id, seq := range wantRead {
+		if got.readThrough[id] != seq {
+			t.Fatalf("readThrough[%d]=%d want %d (all: %v)", id, got.readThrough[id], seq, got.readThrough)
 		}
 	}
 }

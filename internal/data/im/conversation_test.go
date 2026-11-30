@@ -165,6 +165,45 @@ func TestUpsertConversationsFlushesThousandRecipientsInOneStatement(t *testing.T
 	}
 }
 
+type conversationReadThroughRepo interface {
+	UpsertConversationsWithReadThrough(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error
+}
+
+func TestUpsertConversationsReadThroughMultipleSenders(t *testing.T) {
+	repo, drv := newConversationRecordingRepo(t)
+	readRepo, ok := repo.(conversationReadThroughRepo)
+	if !ok {
+		t.Fatal("conversation repo does not expose the read-through path")
+	}
+	// Latest message is from sender 2 at seq 10. Sender 1 sent seq 9 earlier in
+	// the same batch and must still advance its own cursor. Sender 2 received
+	// sender 1's message, so its cursor must not jump past that unread message.
+	msg := &domain.Message{
+		ID: 10, Topic: "grp_1_2_3", SenderID: 2, Type: domain.MessageTypeText,
+		Content: []byte("batch"), Timestamp: 100,
+	}
+	err := readRepo.UpsertConversationsWithReadThrough(
+		context.Background(), []int64{1, 2, 3}, msg, 10,
+		map[int64]int32{2: 1}, map[int64]uint64{1: 9, 2: 10},
+	)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	execs := drv.snapshot()
+	if len(execs) != 1 {
+		t.Fatalf("exec calls=%d want 1", len(execs))
+	}
+	reads, _ := execs[0].args[8].Value.([]int64)
+	deltas, _ := execs[0].args[6].Value.([]int32)
+	// Rows are sorted by user id: [1, 2, 3].
+	if len(reads) != 3 || reads[0] != 9 || reads[1] != 0 || reads[2] != 0 {
+		t.Fatalf("last_read_seq array=%v want [9 0 0]", reads)
+	}
+	if len(deltas) != 3 || deltas[0] != 0 || deltas[1] != 1 || deltas[2] != 0 {
+		t.Fatalf("delta array=%v want [0 1 0]", deltas)
+	}
+}
+
 func TestUpsertConversationsP2PPeerIDsAndSenderCursor(t *testing.T) {
 	repo, drv := newConversationRecordingRepo(t)
 	msg := &domain.Message{

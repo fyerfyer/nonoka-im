@@ -55,7 +55,7 @@ func NewConversationRepo(db *gorm.DB, logger log.Logger) ConversationRepo {
 // means one unread for every non-sender. The statement itself is shared with
 // the coalescer path, which supplies explicit per-user unread deltas.
 func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error {
-	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil)
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil, nil)
 }
 
 // UpsertConversationsWithUnread is the coalescer path. unread carries the
@@ -63,10 +63,17 @@ func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []in
 // sequence allocator can leave gaps, unread must not be derived from seq
 // subtraction.
 func (r *conversationRepo) UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
-	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread)
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread, nil)
 }
 
-func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
+// UpsertConversationsWithReadThrough is the batch-coalescer path. readThrough
+// carries each sender's own highest seq in the flushed batch so multiple
+// senders in one group batch all advance their read cursor.
+func (r *conversationRepo) UpsertConversationsWithReadThrough(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error {
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread, readThrough)
+}
+
+func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error {
 	if msg == nil || msg.Topic == "" || len(userIDs) == 0 {
 		return nil
 	}
@@ -121,21 +128,30 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	lastReadSeqs := make([]int64, 0, len(unique))
 	for _, userID := range unique {
 		delta := int32(0)
-		if userID == msg.SenderID {
-			// The sender has necessarily read their own message. Carrying the
-			// seq here instead of a separate "is sender" flag keeps the SQL at
-			// nine bind parameters; the ON CONFLICT branch advances the cursor
-			// with GREATEST, so a non-sender's zero is a no-op.
-			lastReadSeqs = append(lastReadSeqs, int64(topicSeq))
-		} else {
-			lastReadSeqs = append(lastReadSeqs, 0)
+		lastRead := uint64(0)
+		if readThrough != nil {
 			if unread != nil {
+				// The batch coalescer computes exact deltas for every recipient,
+				// including a sender who also received other members' messages.
 				delta = unread[userID]
-			} else {
-				// Direct/synchronous fallback: one message means one unread.
-				delta = 1
 			}
+			// A group batch can contain messages from several senders. Advance
+			// a sender's cursor to their own highest message, but not past
+			// other members' messages that are still unread in this flush.
+			if delta == 0 {
+				lastRead = readThrough[userID]
+			}
+		} else if userID == msg.SenderID {
+			// Single-message/fallback path: the sender has read their own
+			// message, so its seq is the cursor. Its unread delta is always 0.
+			lastRead = topicSeq
+		} else if unread != nil {
+			delta = unread[userID]
+		} else {
+			// Direct/synchronous fallback: one message means one unread.
+			delta = 1
 		}
+		lastReadSeqs = append(lastReadSeqs, int64(lastRead))
 		users = append(users, userID)
 		deltas = append(deltas, delta)
 		peerIDArray = append(peerIDArray, peerIDs[userID])
