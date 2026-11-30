@@ -20,7 +20,9 @@ x-kafka-resources: &kafka-resources
   deploy:
     resources:
       limits:
-        cpus: "${KAFKA_CPUS:-2}"
+        # The single broker was CPU-throttled during the 100k fan-out gates;
+        # four CPUs is the lean default. Scale runs can still override it.
+        cpus: "${KAFKA_CPUS:-4}"
         memory: "${KAFKA_MEMORY:-3g}"
       reservations:
         cpus: "${KAFKA_CPU_RESERVATION:-0.5}"
@@ -83,6 +85,11 @@ services:
       KAFKA_DEFAULT_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
       KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_INSYNC_REPLICAS:-1}
       KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS:-168}
+      # Broker JVM and request-handling threads. Keep the heap explicit so it
+      # can be raised independently of the container memory limit.
+      KAFKA_HEAP_OPTS: "${KAFKA_HEAP_OPTS:--Xms1g -Xmx1g}"
+      KAFKA_NUM_NETWORK_THREADS: ${KAFKA_NUM_NETWORK_THREADS:-3}
+      KAFKA_NUM_IO_THREADS: ${KAFKA_NUM_IO_THREADS:-8}
     healthcheck:
       test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19092"]
       interval: 5s

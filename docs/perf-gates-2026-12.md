@@ -43,10 +43,60 @@ Do not present the ACK number as a server-side counter measurement. It is
 "ACK ingress implied by delivered notifies + zero dropped receipt/control
 frames", and the raw snapshots are kept so the claim can be audited.
 
+### Lean perf stack
+
+`make demo-perf` is the recommended stack for this gate. It starts only
+`migrate`, `gateway-1`, `gateway-2`, `msgworker`, `nginx` and their required
+infrastructure (`postgres`, `redis`, the 3-node `mongo` replica set, `kafka`,
+`openfga`). It deliberately does not start `web`, `agent-worker`, `bot-worker`,
+`bifrost`, `meilisearch` or `jaeger`:
+
+```bash
+make demo-perf            # MSG_WORKERS=3 by default
+MSG_WORKERS=4 make demo-perf
+KAFKA_CPUS=6 GATEWAY_CPUS=2 make demo-perf
+make demo-perf-down
+```
+
+Run `make demo-perf-down` (or `make demo-down`) first if `make demo-scale` is
+already up: explicitly selected services are not started twice, but containers
+that are already running are left alone.
+
+The recipe names the services explicitly and passes lean resource defaults per
+service (all overridable from the shell or the command line):
+
+| Service | Default limit | Override |
+| --- | ---: | --- |
+| Kafka | 4 CPU | `KAFKA_CPUS` |
+| Each gateway | 1.5 CPU | `GATEWAY_CPUS` |
+| Each msgworker | 2 CPU | `MSGWORKER_CPUS` |
+| Each Mongo node | 1 CPU | `MONGO_CPUS` |
+| PostgreSQL | 1.5 CPU | `POSTGRES_CPUS` |
+| Redis | 0.5 CPU | `REDIS_CPUS` |
+| nginx | 0.5 CPU | `NGINX_CPUS` |
+
+The stack uses `configs/config.perf.yaml` (selected with `IM_CONFIG`; the scale
+default remains `config.scale.yaml`). Relative to `config.scale.yaml` it:
+
+- keeps the scale ports and two-gateway dispatch topology;
+- keeps durability: Kafka `required_acks: all`, Mongo `write_concern: majority`;
+- disables message search, removing the Meilisearch dependency and the
+  search-only Mongo indexes/relay from the write path;
+- raises `msgworker.group_batch_size` to 32 and
+  `conversation_flush_interval` to 1s.
+
+A 3-broker Kafka cluster with RF=3 is a **separate** HA/fault profile
+(`deploy/compose/kafka-ha.yml`, `scripts/fault-kafka.sh`). This gate runs the
+single-broker lean stack unless you deliberately point `KAFKA_CONTAINER` /
+`KAFKA_BOOTSTRAP` at an HA broker; do not mix RF=1 and RF=3 results. The
+2026-11-30 measurements later in this file were taken on `config.scale.yaml`
+(Kafka 2 CPU, search enabled); record the profile next to any new result before
+comparing.
+
 ### Prerequisites
 
-- Running `make demo-scale`, `make demo-cluster`, or an equivalent 2-gateway
-  stack with `msgworker-group`.
+- Running `make demo-perf` (recommended), `make demo-scale`,
+  `make demo-cluster`, or an equivalent 2-gateway stack with `msgworker-group`.
 - `/metrics` on both gateways (`8001`, `8002`) and on each msgworker. The
   script discovers gateway/msgworker containers; otherwise set
   `METRICS_URLS`.
@@ -74,6 +124,10 @@ BASE_URL='http://127.0.0.1:8001' \
 METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metrics' \
 ./scripts/perf-gates.sh
 
+# Lean stack + CPU profiles for every scenario:
+make demo-perf
+PROFILE=1 ./scripts/perf-gates.sh
+
 # Print the plan without building, connecting, or running load:
 DRY_RUN=1 ./scripts/perf-gates.sh
 ```
@@ -81,6 +135,33 @@ DRY_RUN=1 ./scripts/perf-gates.sh
 `BASE_URL`/`WS_URL` default to nginx on `:18000`; this exercises both gateways
 while keeping token/group setup on one HTTP endpoint. The script creates one
 group before the first scenario and reuses its topic for all scenarios.
+
+### CPU profiles (`PROFILE=1`)
+
+`PROFILE=1` discovers the gateway and msgworker containers with Docker and, for
+each scenario, starts one background CPU profile per container through the
+existing pprof listener (`:8000` for gateways, `:9001` for msgworkers):
+
+```bash
+PROFILE=1 PROFILE_SECONDS=30 ./scripts/perf-gates.sh
+```
+
+The pprof sample window is server-side (`/debug/pprof/profile?seconds=N`);
+profiles start with the scenario and run concurrently with the load generator.
+Before and after each measured run the script snapshots the container cgroup
+`cpu.stat` (`nr_throttled` / `throttled_usec`). Artifacts land in the scenario
+metrics directory:
+
+```text
+<scenario>/metrics/profiles/<container>.pprof
+<scenario>/metrics/cgroup/before/<container>.cpu.stat
+<scenario>/metrics/cgroup/after/<container>.cpu.stat
+```
+
+Profiling is best-effort and diagnostic: a missing pprof endpoint or cgroup
+file produces a warning and a `.failed` marker, not a gate failure. It requires
+Docker plus pprof endpoints that are not disabled
+(`OBSERVABILITY_PPROF_DISABLED` unset); `DRY_RUN=1` never touches Docker.
 
 ### Outputs
 
@@ -95,6 +176,9 @@ push-100k/
   loadtest/aggregate.json       summed sends/ACKs/latencies
   metrics/before/*.prom         gateway + msgworker snapshots
   metrics/after/*.prom
+  metrics/profiles/*.pprof      PROFILE=1: 30 s CPU profiles per container
+  metrics/cgroup/before/*.cpu.stat   PROFILE=1: throttling before the run
+  metrics/cgroup/after/*.cpu.stat
   summary.json / summary.md     gates, deltas, failures
 ack-100k/...
 ack-50k/...
@@ -319,6 +403,26 @@ docker compose -f deploy/compose/kafka-ha.yml config --quiet
 DRY_RUN=1 ./scripts/fault-kafka.sh
 DRY_RUN=1 ./scripts/perf-gates.sh
 ```
+
+Lean stack / profiling change (2026-11-30):
+
+```bash
+bash -n scripts/perf-gates.sh scripts/lib/benchlib.sh
+DRY_RUN=1 ./scripts/perf-gates.sh
+DRY_RUN=1 PROFILE=1 ./scripts/perf-gates.sh
+docker compose -f docker-compose.scale.yml config --quiet
+docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
+make -n demo-perf
+```
+
+`make -n demo-perf` was inspected to confirm the only explicit services are
+`migrate gateway-1 gateway-2 msgworker nginx` (plus `--scale msgworker`), and
+`docker compose config` confirmed `/data/conf/config.perf.yaml` plus the lean
+CPU limits. The dependency closure computed from
+`docker compose config --format json` contains those services plus PostgreSQL,
+Redis, the three Mongo nodes, Kafka, OpenFGA and their init one-shots, with no
+web/agent/bot worker, Bifrost, Meilisearch or Jaeger. No containers were started
+for this validation.
 
 ## 2026-11-30 follow-up: 30 s ACK gates with a 1 s conversation flush
 

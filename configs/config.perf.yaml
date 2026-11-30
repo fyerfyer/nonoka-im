@@ -1,0 +1,118 @@
+# Lean perf profile for scripts/perf-gates.sh (make demo-perf).
+#
+# Derived from config.scale.yaml: same ports, gateways and durability
+# (Kafka required_acks=all, Mongo write_concern=majority), but no Meilisearch
+# and with batching tuned for the hot-group fan-out gates. The lean stack does
+# not start agent-worker/bot-worker/web/bifrost/meilisearch/jaeger.
+server:
+  http:
+    addr: 0.0.0.0:8000
+    timeout: 30s
+  grpc:
+    addr: 0.0.0.0:9002
+    timeout: 30s
+data:
+  database:
+    driver: postgres
+    source: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
+    # Every process gets its own pool. With 2 gateways + N msgworkers + agent/bot
+    # workers this must stay well below PostgreSQL max_connections (500 here).
+    # See deploy/compose/README.md for the connection budget and PgBouncer.
+    max_open_conns: 50
+    max_idle_conns: 10
+    conn_max_lifetime: 1800s
+  redis:
+    mode: single
+    addr: redis:6379
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  mongodb:
+    uri: mongodb://mongo-1:27017,mongo-2:27017,mongo-3:27017/?replicaSet=rs0
+    database: nonoka_im
+    write_concern: majority
+  kafka:
+    brokers:
+    - kafka:19092
+    topic: im-messages
+    partitions: 12
+    dlq_topic: im-messages-dlq
+    consumer_group: msgworker-group
+    batch_size: 1000
+    batch_timeout: 0.01s
+    compression: lz4
+    required_acks: all
+    async: false
+    max_attempts: 3
+    write_timeout: 10s
+    read_timeout: 10s
+    worker_count: 0
+    min_bytes: 1
+    max_bytes: 10485760
+    max_wait: 0.05s
+    commit_interval: 0s
+    max_retries: 3
+    # Dependency outages retry until recovery; poison messages still go to
+    # the DLQ after max_retries. DLQ replay only handles transient failures.
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
+    commit_batch_size: 20
+    commit_flush_interval: 1s
+dispatch:
+  gateways:
+  - node_id: gateway-1
+    # Advertised to clients; use the host-published gateway ports.
+    gateway_url: ws://127.0.0.1:8001/ws
+    gateway_grpc_addr: gateway-1:9002
+  - node_id: gateway-2
+    gateway_url: ws://127.0.0.1:8002/ws
+    gateway_grpc_addr: gateway-2:9002
+  strategy: consistent_hash
+  heartbeat_interval: 10s
+  node_ttl: 30s
+gateway:
+  heartbeat_interval: 30s
+  heartbeat_timeout: 90s
+  read_timeout: 60s
+  write_timeout: 10s
+  recall_window: 120s
+  allowed_origins: []
+  cors_origins:
+    - "*"
+auth:
+  jwt_secret: docker-jwt-secret-do-not-use-in-production
+  token_ttl: 3600s
+  # The scale stack is a benchmark/demo topology; 1000-user setup shares one
+  # source IP and would otherwise trip secure production defaults.
+  rate_limit:
+    login_ip_per_minute: 100000
+    login_user_per_minute: 100000
+    register_ip_per_minute: 100000
+msgworker:
+  session_cache_ttl: 5s
+  receipt_batch_size: 32
+  receipt_batch_timeout: 0.01s
+  group_batch_size: 32
+  persist_workers: 16
+  mailbox_queue_size: 256
+  group_fanout_buckets: 1
+  group_fanout_queue: 256
+  conversation_flush_interval: 1s
+  conversation_queue_size: 100000
+  conversation_workers: 4
+
+# Search is deliberately disabled: the perf gates do not query message search
+# and this avoids the search-only Mongo indexes plus relay work on the write
+# path. A Mongo-only index can be re-enabled here without starting Meilisearch
+# (enabled: true, backend: mongo, url: "").
+search:
+  enabled: false
+  backend: mongo
+  url: ""
+  index: "messages"
+  timeout: 5s
+  max_content_bytes: 16384
+  relay_interval: 1s
+  relay_batch_size: 1000
