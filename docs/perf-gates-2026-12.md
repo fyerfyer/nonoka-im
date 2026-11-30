@@ -30,7 +30,7 @@ the same group topic, so the gateway and msgworker see one 1000-member group.
 **ACK accounting caveat:** Nonoka exposes `gateway_messages_pushed_total`,
 `gateway_receipt_dropped_total`, `gateway_control_dropped_total` and
 `gateway_receipt_dropped_total`, but no dedicated inbound-notify-ACK counter.
-With `AUTO_ACK=1`, the load generator sends exactly one `CMD_ACK` per notify, so
+With `AUTO_ACK=1`, the load generator sends one `CMD_ACK_BATCH` per received notify batch, so
 the scheduled fan-out rate is the ACK-ingress estimate. The gate checks:
 
 - the generator actually scheduled the target fan-out rate;
