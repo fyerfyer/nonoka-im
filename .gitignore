@@ -67,3 +67,4 @@ web/app/.env*.local
 
 # Locally built job binaries at repo root
 /msgworker
+test/loadtest/reports/**/tokens-*.csv

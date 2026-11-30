@@ -1,0 +1,79 @@
+{
+  "users": 125,
+  "active_users": 125,
+  "total_users": 1000,
+  "assigned_users": 125,
+  "shard_index": 7,
+  "shard_count": 8,
+  "smooth": true,
+  "push_counting_scope": "originated_client_msg_ids",
+  "duration_sec": 60,
+  "msg_rate_per_user": 0.05,
+  "msg_size": 128,
+  "total_sent": 375,
+  "total_acked": 185,
+  "total_pushed": 29987,
+  "total_receipts": 234,
+  "reconnects": 0,
+  "send_failures": 0,
+  "auth_failures": 0,
+  "connect_failures": 0,
+  "expected_sends": 375,
+  "sent_deficit": 0,
+  "sent_deficit_pct": 0,
+  "skipped_ticks": 0,
+  "ack_latency_ms": {
+    "count": 185,
+    "min_ms": 26.131,
+    "max_ms": 6235.187,
+    "mean_ms": 2649.591,
+    "p50_ms": 2335.511,
+    "p95_ms": 5310.501,
+    "p99_ms": 6083.422
+  },
+  "push_latency_ms": {
+    "count": 29987,
+    "min_ms": 2457.045,
+    "max_ms": 43378.388,
+    "mean_ms": 26936.701,
+    "p50_ms": 24648.858,
+    "p95_ms": 41456.987,
+    "p99_ms": 42658.534
+  },
+  "receipt_latency_ms": {
+    "count": 234,
+    "min_ms": 4962.597,
+    "max_ms": 43945.141,
+    "mean_ms": 27809.436,
+    "p50_ms": 25863.895,
+    "p95_ms": 41977.642,
+    "p99_ms": 43493.139
+  },
+  "scheduler_lag_ms": {
+    "count": 375,
+    "min_ms": 0.018,
+    "max_ms": 15.945,
+    "mean_ms": 1.86,
+    "p50_ms": 0.945,
+    "p95_ms": 7.16,
+    "p99_ms": 12.953
+  },
+  "cooldown_sec": 15,
+  "cooldown_drain": {
+    "duration_sec": 15,
+    "measured_at_test_end": {
+      "sent": 375,
+      "acked": 179,
+      "pushed": 19821,
+      "receipts": 153,
+      "send_failures": 0
+    },
+    "after_cooldown": {
+      "sent": 375,
+      "acked": 185,
+      "pushed": 29987,
+      "receipts": 234,
+      "send_failures": 0
+    }
+  }
+}

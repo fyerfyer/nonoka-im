@@ -78,10 +78,12 @@ gateway:
 auth:
   jwt_secret: docker-jwt-secret-do-not-use-in-production
   token_ttl: 3600s
+  # The scale stack is a benchmark/demo topology; 1000-user setup shares one
+  # source IP and would otherwise trip secure production defaults.
   rate_limit:
-    login_ip_per_minute: 10
-    login_user_per_minute: 5
-    register_ip_per_minute: 5
+    login_ip_per_minute: 100000
+    login_user_per_minute: 100000
+    register_ip_per_minute: 100000
 msgworker:
   session_cache_ttl: 5s
   receipt_batch_size: 32

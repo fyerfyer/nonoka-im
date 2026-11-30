@@ -52,7 +52,9 @@ services:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
     healthcheck:
-      test: ["CMD-SHELL", "cub zk-ready localhost 2181 5"]
+      # cp-zookeeper 7.5's cub does not accept a timeout argument; the
+      # container-level timeout/retries below bound the probe instead.
+      test: ["CMD-SHELL", "cub zk-ready localhost 2181"]
       interval: 5s
       timeout: 10s
       retries: 20

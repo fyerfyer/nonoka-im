@@ -250,9 +250,67 @@ non-zero on write errors, an interrupted run, or a failed cleanup.
 Record MongoDB version, replica-set topology, journal commit interval, storage
 type, CPU quota and whether the load generator or MongoDB shared the host.
 
+## Measured results (2026-11-30)
+
+Environment: one 12 vCPU / 15 GiB host running the scale stack: nginx :18000,
+two gateways, three msgworkers, 3-node MongoDB `rs0` with `write_concern:
+majority`, PostgreSQL, OpenFGA, Meilisearch and Kafka (12 partitions, single
+broker `acks=all`). The load generators shared the same host. This is the
+production-durability topology, not the earlier `w1`/`acks=one` ceiling run.
+
+| Scenario | Offered | Sent | Publish ACK | Send receipts | Push P99 | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Group 100 × 1 msg/s, auto-ACK (~10k push/s) | 100 msg/s | 3000/3000 | 3000 (100%) | 3000 (100%) | 652 ms | **pass** |
+| Group 1000 × 0.05 msg/s, auto-ACK (~50k push/s) | 50 msg/s | 3000/3000 | 49.2% | 62.9% | 43.0 s | **fail** |
+| Group 1000 × 0.1 msg/s, no auto-ACK (target 100k push/s) | 100 msg/s | 12000/12000 | 0% in window | 22.4% | 117 s | **fail** |
+
+All runs had zero gateway push/control/receipt drops and zero msgworker push
+drops/DLQ. Kafka lag returned to 0 after draining. The failures are therefore
+backlog/latency failures, not silent loss.
+
+Observed bottleneck for the 1000-member runs:
+
+- The msgworker consumed 8,447 of 12,000 messages during the 120 s window
+  (~70 msg/s) while the generator offered 100 msg/s.
+- Conversation summary flushes for the 1000-member topic averaged ~309 ms per
+  1000-row flush; the coalescer ran on the same msgworker CPU as persistence
+  and push dispatch.
+- The hot group is one Kafka key and one push shard. Gateway-internal fan-out
+  remained fast (gateway push enqueue average well below 1 ms), but the
+  msgworker→gateway batch calls and per-member conversation writes could not
+  sustain the offered rate on the shared host.
+- A bounded group-batch fill window was prototyped to increase batch size; it
+  did **not** improve the 50k gate and was reverted rather than shipping an
+  unmeasured latency trade-off.
+
+Mongo P2P inbox write benchmark (same 3-node majority topology, temporary
+database, 15 s per run):
+
+| Writers | Messages/s | Documents/s | P50 | P95 | P99 | Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 | 287.9 | 575.7 | 161 ms | 304 ms | 489 ms | 0 |
+| 96 | 342.5 | 684.9 | 287 ms | 489 ms | 713 ms | 0 |
+
+These numbers confirm that P2P majority+journal writes remain a hard capacity
+point on this host; adding writer concurrency above 48 mostly increases queueing
+latency rather than throughput.
+
+Recommended next steps, in order:
+
+1. Remove the O(group-members) PostgreSQL conversation write from the per-message
+   path (topic-level summary + lazy per-user unread/read watermark), or shard
+   that fan-out independently.
+2. Add hot-group delivery lanes or protocol-level notify batching so one topic
+   is not serialized through one push shard and per-user frame writes.
+3. Move P2P durability to a dedicated MongoDB replica set/shard and re-run the
+   48/96 benchmark before claiming higher P2P rates.
+4. Re-run the 100k push and 100k ACK gates on that topology; compare against the
+   earlier `w1`/relaxed-durability ceiling rather than mixing the two.
+
 ## Verification performed when adding the tooling
 
-No heavy stack was started and no benchmark was run. Static checks:
+The scale stack was started for the measurements above; the Kafka HA drill was
+not run. Static checks:
 
 ```bash
 go build ./cmd/mongo-bench

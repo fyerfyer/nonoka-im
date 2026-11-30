@@ -1,0 +1,5 @@
+OK   nonoka-im-scale-msgworker-2 docker-exec:nonoka-im-scale-msgworker-2
+OK   nonoka-im-scale-msgworker-3 docker-exec:nonoka-im-scale-msgworker-3
+OK   nonoka-im-scale-msgworker-1 docker-exec:nonoka-im-scale-msgworker-1
+OK   nonoka-im-scale-gateway-2-1-8002 http://127.0.0.1:8002/metrics
+OK   nonoka-im-scale-gateway-1-1-8001 http://127.0.0.1:8001/metrics
