@@ -176,7 +176,11 @@ func main() {
 		// Default 10s refresh against a 30s TTL with a 10s safety margin: the
 		// generator stops before Redis can hand this node ID to another process.
 		go lease.KeepAlive(ctx, 0)
-		defer lease.Release(context.Background())
+		defer func() {
+			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer releaseCancel()
+			lease.Release(releaseCtx)
+		}()
 	}
 	ids := seq.NewIDs(nodeID, lease)
 	conversations := imdata.NewConversationRepo(dataLayer.DB(), logger)
@@ -457,7 +461,9 @@ type dlqReplayerServer struct {
 
 func (s *dlqReplayerServer) Start(ctx context.Context) error {
 	if s == nil || s.replayer == nil {
-		<-ctx.Done()
+		// Kratos blocks on every server's Start until Stop. A nil optional
+		// server must return instead of waiting on a context Kratos does not
+		// cancel for server Start.
 		return nil
 	}
 	return s.replayer.Start(ctx)

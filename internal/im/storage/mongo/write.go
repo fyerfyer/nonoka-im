@@ -391,7 +391,7 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 // group message batcher to amortize MongoDB round-trip cost.
 func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	inserted, duplicate, err := s.saveGroupBatch(ctx, msgs)
-	if err != nil || duplicate {
+	if duplicate {
 		return inserted, duplicate, err
 	}
 	if len(inserted) > 0 {
@@ -402,10 +402,11 @@ func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]i
 			}
 		}
 		// One InsertMany for the whole committed subset instead of one
-		// round-trip per message. Search remains best-effort derived data.
+		// round-trip per message. Search remains best-effort derived data, so
+		// it is safe to enqueue even when the batch reports a partial failure.
 		s.enqueueSearchTasksBestEffort(ctx, batch)
 	}
-	return inserted, false, nil
+	return inserted, false, err
 }
 
 // canonicalizeGroupBatchDuplicates repairs every duplicate row in a mixed
