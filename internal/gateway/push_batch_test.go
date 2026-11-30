@@ -16,21 +16,25 @@ func newBatchTestConnection(connID string, userID int64) *Connection {
 	return c
 }
 
-func decodeNotifyMessage(t *testing.T, data []byte) *pb.MessagePush {
+func decodeNotifyBatch(t *testing.T, data []byte) *pb.NotifyBatch {
 	t.Helper()
 	var packet pb.Packet
 	if err := proto.Unmarshal(data, &packet); err != nil {
 		t.Fatalf("unmarshal queued frame: %v", err)
 	}
-	if packet.GetCmd() != pb.Command_CMD_NOTIFY {
-		t.Fatalf("queued command = %v, want CMD_NOTIFY", packet.GetCmd())
+	if packet.GetCmd() != pb.Command_CMD_NOTIFY_BATCH {
+		t.Fatalf("queued command = %v, want CMD_NOTIFY_BATCH", packet.GetCmd())
 	}
-	return packet.GetNotify()
+	batch := packet.GetNotifyBatch()
+	if batch == nil {
+		t.Fatal("queued packet has no notify batch")
+	}
+	return batch
 }
 
 // TestBatchPushMessages_PreservesOrderPerUser verifies that one internal RPC
-// enqueues every message for every user in topic_seq order, including multiple
-// devices for the same user.
+// enqueues one ordered batch frame for every user, including multiple devices
+// for the same user. Messages inside the frame stay in topic_seq order.
 func TestBatchPushMessages_PreservesOrderPerUser(t *testing.T) {
 	mgr := NewManager(log.NewStdLogger(io.Discard))
 	svc := NewPushService(mgr, log.NewStdLogger(io.Discard))
@@ -63,12 +67,17 @@ func TestBatchPushMessages_PreservesOrderPerUser(t *testing.T) {
 	}
 
 	for _, c := range conns {
-		if got := len(c.sendCh); got != len(msgs) {
-			t.Fatalf("conn %s queued %d frames, want %d", c.ConnID(), got, len(msgs))
+		if got := len(c.sendCh); got != 1 {
+			t.Fatalf("conn %s queued %d frames, want 1 batch frame", c.ConnID(), got)
 		}
-		for i := range msgs {
-			frame := <-c.sendCh
-			push := decodeNotifyMessage(t, frame)
+		batch := decodeNotifyBatch(t, <-c.sendCh)
+		if batch.GetTopic() != "grp_1" {
+			t.Fatalf("conn %s batch topic = %q, want grp_1", c.ConnID(), batch.GetTopic())
+		}
+		if got, want := len(batch.GetMessages()), len(msgs); got != want {
+			t.Fatalf("conn %s batch size = %d, want %d", c.ConnID(), got, want)
+		}
+		for i, push := range batch.GetMessages() {
 			if push.GetMsgId() != msgs[i].GetMsgId() || push.GetTopicSeq() != msgs[i].GetTopicSeq() {
 				t.Fatalf("conn %s frame %d = msg_id %d seq %d, want %d/%d",
 					c.ConnID(), i, push.GetMsgId(), push.GetTopicSeq(), msgs[i].GetMsgId(), msgs[i].GetTopicSeq())

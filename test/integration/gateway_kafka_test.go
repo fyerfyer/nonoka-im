@@ -261,7 +261,7 @@ func TestGateway_Kafka_ConcurrentPublish(t *testing.T) {
 						atomic.AddInt32(&successCount, 1)
 						break
 					}
-					// Otherwise it's a push notification (CMD_NOTIFY) or an
+					// Otherwise it's a push notification (CMD_NOTIFY_BATCH) or an
 					// error response — only a real SendReply counts as an ACK.
 				}
 			}

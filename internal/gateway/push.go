@@ -62,12 +62,7 @@ func (s *PushService) PushToUser(ctx context.Context, req *pb.PushToUserRequest)
 		return &pb.PushToUserReply{Success: false, DeliveredCount: 0}, nil
 	}
 
-	packet := &pb.Packet{
-		Cmd: pb.Command_CMD_NOTIFY,
-		Payload: &pb.Packet_Notify{
-			Notify: msg,
-		},
-	}
+	packet := notifyBatchPacket(msg.GetTopic(), []*pb.MessagePush{msg})
 
 	delivered := s.manager.BroadcastToUser(req.GetUserId(), packet)
 	s.log.Debugf("push to user: user_id=%d, delivered=%d", req.GetUserId(), delivered)
@@ -92,14 +87,10 @@ func (s *PushService) BatchPushToUsers(ctx context.Context, req *pb.BatchPushToU
 		return &pb.BatchPushToUsersReply{TotalDelivered: 0}, nil
 	}
 
-	// Pre-serialize the packet once to avoid repeated protobuf marshaling
-	packet := &pb.Packet{
-		Cmd: pb.Command_CMD_NOTIFY,
-		Payload: &pb.Packet_Notify{
-			Notify: msg,
-		},
-	}
-	marshaled, err := proto.Marshal(packet)
+	// Pre-serialize the packet once to avoid repeated protobuf marshaling.
+	// A single-message push uses the same batch envelope as a hot-group batch
+	// so clients only implement one notification path.
+	marshaled, err := marshalNotifyBatch(msg.GetTopic(), []*pb.MessagePush{msg})
 	if err != nil {
 		s.log.Errorf("marshal packet for batch push failed: %v", err)
 		return &pb.BatchPushToUsersReply{TotalDelivered: 0}, nil
@@ -131,9 +122,8 @@ func (s *PushService) BatchPushMessages(ctx context.Context, req *pb.BatchPushMe
 	}
 
 	topic := req.GetTopic()
-	frames := make([][]byte, len(msgs))
 	totalBytes := 0
-	for i, msg := range msgs {
+	for _, msg := range msgs {
 		if msg == nil {
 			return nil, status.Error(codes.InvalidArgument, "batch push contains a nil message")
 		}
@@ -147,24 +137,20 @@ func (s *PushService) BatchPushMessages(ctx context.Context, req *pb.BatchPushMe
 		if totalBytes > maxBatchPushBytes {
 			return nil, status.Errorf(codes.InvalidArgument, "batch push payload exceeds %d bytes", maxBatchPushBytes)
 		}
-
-		frame, err := proto.Marshal(&pb.Packet{
-			Cmd:     pb.Command_CMD_NOTIFY,
-			Payload: &pb.Packet_Notify{Notify: msg},
-		})
-		if err != nil {
-			s.log.Errorf("marshal batch push frame failed: %v", err)
-			return nil, status.Error(codes.Internal, "marshal batch push frame")
-		}
-		frames[i] = frame
 	}
 
-	totalDelivered, failedUserIDs := s.batchPushMessagesConcurrent(ctx, userIDs, frames)
+	frame, err := marshalNotifyBatch(topic, msgs)
+	if err != nil {
+		s.log.Errorf("marshal batch push frame failed: %v", err)
+		return nil, status.Error(codes.Internal, "marshal batch push frame")
+	}
+
+	totalDelivered, failedUserIDs := s.batchPushMessagesConcurrent(ctx, userIDs, frame, len(msgs))
 	if m := s.manager.metrics; m != nil {
 		m.AddMessagesPushed(float64(totalDelivered))
 	}
-	s.log.Debugf("batch push messages: topic=%s messages=%d users=%d delivered=%d failed=%d",
-		topic, len(msgs), len(userIDs), totalDelivered, len(failedUserIDs))
+	s.log.Debugf("batch push messages: topic=%s messages=%d users=%d delivered=%d failed=%d frame_bytes=%d",
+		topic, len(msgs), len(userIDs), totalDelivered, len(failedUserIDs), len(frame))
 
 	return &pb.BatchPushMessagesReply{
 		TotalDelivered: int32(totalDelivered),
@@ -172,10 +158,31 @@ func (s *PushService) BatchPushMessages(ctx context.Context, req *pb.BatchPushMe
 	}, nil
 }
 
-// batchPushMessagesConcurrent fans one ordered frame batch out to users. A user
-// is reported failed only when at least one device was online but no device
-// accepted the complete batch; offline users are durable-pull clients.
-func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs []int64, frames [][]byte) (int, []int64) {
+// marshalNotifyBatch pre-serializes one ordered notification frame. The same
+// bytes are shared by every recipient connection; callers must not mutate the
+// returned slice.
+func marshalNotifyBatch(topic string, msgs []*pb.MessagePush) ([]byte, error) {
+	return proto.Marshal(notifyBatchPacket(topic, msgs))
+}
+
+func notifyBatchPacket(topic string, msgs []*pb.MessagePush) *pb.Packet {
+	if topic == "" && len(msgs) > 0 {
+		topic = msgs[0].GetTopic()
+	}
+	return &pb.Packet{
+		Cmd: pb.Command_CMD_NOTIFY_BATCH,
+		Payload: &pb.Packet_NotifyBatch{
+			NotifyBatch: &pb.NotifyBatch{Topic: topic, Messages: msgs},
+		},
+	}
+}
+
+// batchPushMessagesConcurrent fans one ordered frame out to users. delivered
+// counts logical messages (messagesPerUser per accepted frame), not frames, so
+// gateway_messages_pushed_total keeps its message semantics. A user is reported
+// failed only when at least one device was online but no device accepted the
+// complete frame; offline users are durable-pull clients.
+func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs []int64, frame []byte, messagesPerUser int) (int, []int64) {
 	workerCount := min(len(userIDs), getPushWorkerCount())
 	if workerCount < 1 {
 		workerCount = 1
@@ -226,22 +233,20 @@ func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs [
 				delivered := 0
 				complete := false
 				for _, c := range conns {
-					connComplete := true
-					for _, frame := range frames {
-						if err := c.SendRawBytesUnsafe(frame); err != nil {
-							connComplete = false
-							if err == ErrSendChannelFull {
-								s.manager.metrics.IncGatewayPushDropped()
+					if err := c.SendRawBytesUnsafe(frame); err != nil {
+						if err == ErrSendChannelFull {
+							if s.manager.metrics != nil {
+								s.manager.metrics.AddGatewayPushDropped(float64(messagesPerUser))
 							}
-							break
 						}
-						delivered++
+						continue
 					}
-					if connComplete {
-						complete = true
-					}
+					delivered += messagesPerUser
+					complete = true
 				}
-				s.manager.metrics.ObservePushLatency(time.Since(userStart).Seconds())
+				if s.manager.metrics != nil {
+					s.manager.metrics.ObservePushLatency(time.Since(userStart).Seconds())
+				}
 				resultCh <- result{userID: userID, delivered: delivered, complete: complete, attempted: true}
 			}
 		}(userIDs[start:end])

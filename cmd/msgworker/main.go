@@ -211,7 +211,7 @@ func main() {
 	}
 	if bc.Msgworker != nil {
 		push.ConfigureReceipts(int(bc.Msgworker.ReceiptBatchSize), bc.Msgworker.GetReceiptBatchTimeout().AsDuration())
-		push.ConfigureGroupFanout(int(bc.Msgworker.GetGroupFanoutBuckets()), int(bc.Msgworker.GetGroupFanoutQueue()))
+		push.ConfigureGroupFanout(int(bc.Msgworker.GetGroupFanoutLanes()), int(bc.Msgworker.GetGroupFanoutMinUsers()))
 	}
 
 	eventBrokers := kafkaBrokers(bc.Data)

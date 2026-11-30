@@ -36,21 +36,90 @@ func (h *Handler) handleAck(ctx context.Context, c *Connection, packet *v1.Packe
 	h.runReceiptTask(func(taskCtx context.Context) { h.processAck(taskCtx, c.UserID(), req) })
 }
 
-func (h *Handler) processGroupAck(ctx context.Context, userID int64, req *v1.AckRequest) {
-	defer func() {
-		if r := recover(); r != nil {
-			h.log.Errorf("group ack processing panic recovered: %v", r)
-		}
-	}()
-	if !h.topicMember(ctx, userID, req.GetTopic()) {
-		h.log.Warnf("ack for non-member topic ignored: user_id=%d topic=%s", userID, req.GetTopic())
+// handleAckBatch processes one CMD_ACK_BATCH frame. A hot group produces one
+// batch ACK per notify frame instead of one ACK frame per message; group acks
+// are claimed under one dedup lock and P2P/system acks share one receipt task.
+func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.Packet) {
+	if c.State() != ConnStateAuthed {
 		return
 	}
-	if h.claimDeliveryReceipt(req.GetTopic(), req.GetTopicSeq()) {
+	req := packet.GetAckBatchReq()
+	if req == nil || len(req.GetAcks()) == 0 {
+		return
+	}
+	// One notify batch carries at most 64 messages. Bound the ACK batch to
+	// keep a malicious frame from monopolizing the connection read loop.
+	const maxAckBatch = 256
+	if len(req.GetAcks()) > maxAckBatch {
+		h.log.Warnf("ack batch too large ignored: user_id=%d count=%d", c.UserID(), len(req.GetAcks()))
+		return
+	}
+
+	groupAcks := make(map[string][]*v1.AckRequest)
+	var otherAcks []*v1.AckRequest
+	for _, ack := range req.GetAcks() {
+		if ack == nil {
+			continue
+		}
+		if domain.ParseTopicType(ack.GetTopic()) == domain.TopicTypeGroup {
+			groupAcks[ack.GetTopic()] = append(groupAcks[ack.GetTopic()], ack)
+			continue
+		}
+		otherAcks = append(otherAcks, ack)
+	}
+
+	for topic, acks := range groupAcks {
+		h.processGroupAckBatch(ctx, c.UserID(), topic, acks)
+	}
+	if len(otherAcks) > 0 {
 		h.runReceiptTask(func(taskCtx context.Context) {
-			h.pushDeliveryReceipt(taskCtx, req.GetTopic(), req.GetTopicSeq(), req.GetMsgId())
+			for _, ack := range otherAcks {
+				h.processAck(taskCtx, c.UserID(), ack)
+			}
 		})
 	}
+}
+
+func (h *Handler) processGroupAck(ctx context.Context, userID int64, req *v1.AckRequest) {
+	if req == nil {
+		return
+	}
+	h.processGroupAckBatch(ctx, userID, req.GetTopic(), []*v1.AckRequest{req})
+}
+
+// processGroupAckBatch claims all delivery receipts for one topic under a
+// single lock acquisition. Only the first ACK per (topic, seq) on this gateway
+// schedules a receipt; the remaining 999 recipients are cheap map hits.
+func (h *Handler) processGroupAckBatch(ctx context.Context, userID int64, topic string, acks []*v1.AckRequest) {
+	defer func() {
+		if r := recover(); r != nil {
+			h.log.Errorf("group ack batch processing panic recovered: user_id=%d topic=%s count=%d err=%v", userID, topic, len(acks), r)
+		}
+	}()
+	if !h.topicMember(ctx, userID, topic) {
+		h.log.Warnf("ack for non-member topic ignored: user_id=%d topic=%s", userID, topic)
+		return
+	}
+	seqs := make([]uint64, 0, len(acks))
+	msgIDs := make(map[uint64]int64, len(acks))
+	for _, ack := range acks {
+		if ack == nil || ack.GetTopic() != topic {
+			continue
+		}
+		seqs = append(seqs, ack.GetTopicSeq())
+		if ack.GetMsgId() != 0 {
+			msgIDs[ack.GetTopicSeq()] = ack.GetMsgId()
+		}
+	}
+	claimed := h.claimDeliveryReceipts(topic, seqs)
+	if len(claimed) == 0 {
+		return
+	}
+	h.runReceiptTask(func(taskCtx context.Context) {
+		for _, seq := range claimed {
+			h.pushDeliveryReceipt(taskCtx, topic, seq, msgIDs[seq])
+		}
+	})
 }
 
 func (h *Handler) processAck(ctx context.Context, userID int64, req *v1.AckRequest) {
@@ -246,19 +315,22 @@ func (h *Handler) pushReadReceipt(ctx context.Context, readerID int64, topic str
 // (topic, seq), so two copies are harmless. The bounded map never becomes an
 // unbounded per-message cache.
 func (h *Handler) claimDeliveryReceipt(topic string, seq uint64) bool {
-	if topic == "" {
-		return false
+	return len(h.claimDeliveryReceipts(topic, []uint64{seq})) == 1
+}
+
+// claimDeliveryReceipts is the batch form used by CMD_ACK_BATCH. It takes the
+// dedup lock once per notify batch instead of once per recipient ACK, which
+// keeps a 100k ACK/s hot group from turning the map mutex into a bottleneck.
+func (h *Handler) claimDeliveryReceipts(topic string, seqs []uint64) []uint64 {
+	if topic == "" || len(seqs) == 0 {
+		return nil
 	}
-	key := topic + "\x00" + strconv.FormatUint(seq, 10)
 	now := time.Now()
 
 	h.receiptDedupMu.Lock()
 	defer h.receiptDedupMu.Unlock()
 	if h.receiptDedup == nil {
 		h.receiptDedup = make(map[string]time.Time)
-	}
-	if expires, ok := h.receiptDedup[key]; ok && now.Before(expires) {
-		return false
 	}
 	if len(h.receiptDedup) > 10000 {
 		for k, expires := range h.receiptDedup {
@@ -272,6 +344,21 @@ func (h *Handler) claimDeliveryReceipt(topic string, seq uint64) bool {
 			clear(h.receiptDedup)
 		}
 	}
-	h.receiptDedup[key] = now.Add(2 * time.Minute)
-	return true
+
+	claimed := make([]uint64, 0, len(seqs))
+	expires := now.Add(2 * time.Minute)
+	seen := make(map[uint64]struct{}, len(seqs))
+	for _, seq := range seqs {
+		if _, dup := seen[seq]; dup {
+			continue
+		}
+		seen[seq] = struct{}{}
+		key := topic + "\x00" + strconv.FormatUint(seq, 10)
+		if until, ok := h.receiptDedup[key]; ok && now.Before(until) {
+			continue
+		}
+		h.receiptDedup[key] = expires
+		claimed = append(claimed, seq)
+	}
+	return claimed
 }

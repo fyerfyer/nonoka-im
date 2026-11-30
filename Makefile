@@ -217,6 +217,29 @@ demo-scale:
 		--scale msgworker=$${MSG_WORKERS:-3} \
 		--scale agent-worker=$${AGENT_WORKER_REPLICAS:-1}
 
+.PHONY: demo-perf
+# start the lean perf stack measured by scripts/perf-gates.sh: two gateways,
+# N msgworkers and nginx plus only their infrastructure. Explicit services keep
+# web/agent-worker/bot-worker/bifrost/meilisearch/jaeger out of the project.
+# Uses configs/config.perf.yaml; every resource limit stays env-overridable.
+demo-perf:
+	KAFKA_CPUS="$${KAFKA_CPUS:-4}" \
+	GATEWAY_CPUS="$${GATEWAY_CPUS:-2}" \
+	MSGWORKER_CPUS="$${MSGWORKER_CPUS:-2}" \
+	MONGO_CPUS="$${MONGO_CPUS:-1.5}" \
+	POSTGRES_CPUS="$${POSTGRES_CPUS:-1.5}" \
+	REDIS_CPUS="$${REDIS_CPUS:-0.5}" \
+	NGINX_CPUS="$${NGINX_CPUS:-1}" \
+	IM_CONFIG="$${IM_CONFIG:-/data/conf/config.perf.yaml}" \
+	docker compose -f docker-compose.scale.yml up -d --build \
+		--scale msgworker=$${MSG_WORKERS:-3} \
+		migrate gateway-1 gateway-2 msgworker nginx
+
+.PHONY: demo-perf-down
+# stop the scale project (the perf stack shares its services and volumes)
+demo-perf-down:
+	-docker compose -f docker-compose.scale.yml down -v --remove-orphans
+
 .PHONY: demo-cluster
 # start the self-contained cluster benchmark (Redis Cluster + 3 msgworkers);
 # it publishes 18000/8001/8002, so run `make demo-down` first if demo-scale is up

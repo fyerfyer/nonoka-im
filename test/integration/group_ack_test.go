@@ -51,24 +51,21 @@ func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
 	}
 
 	// Every member (including the sender) receives the notify.
-	_ = wsReadPacket(t, wsA, 3*time.Second)
-	pushB := wsReadPacket(t, wsB, 3*time.Second).GetNotify()
-	pushC := wsReadPacket(t, wsC, 3*time.Second).GetNotify()
-	if pushB == nil || pushC == nil {
-		t.Fatal("recipients did not receive the group notify")
-	}
+	_ = wsReadNotifyBatch(t, wsA, 3*time.Second)
+	pushB := wsReadFirstNotify(t, wsB, 3*time.Second)
+	pushC := wsReadFirstNotify(t, wsC, 3*time.Second)
 
 	wsSendPacket(t, wsB, &v1.Packet{
-		Cmd: v1.Command_CMD_ACK, Seq: 2,
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: 2,
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: []*v1.AckRequest{{
 			MsgId: pushB.GetMsgId(), Topic: topic, TopicSeq: pushB.GetTopicSeq(),
-		}},
+		}}}},
 	})
 	wsSendPacket(t, wsC, &v1.Packet{
-		Cmd: v1.Command_CMD_ACK, Seq: 2,
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: 2,
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: []*v1.AckRequest{{
 			MsgId: pushC.GetMsgId(), Topic: topic, TopicSeq: pushC.GetTopicSeq(),
-		}},
+		}}}},
 	})
 
 	var receipts int

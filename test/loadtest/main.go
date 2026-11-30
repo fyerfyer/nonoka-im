@@ -48,7 +48,7 @@ var (
 	reconnectUsers = flag.Int("reconnect-users", 1, "SDK mode: users reconnected per storm interval")
 
 	smooth  = flag.Bool("smooth", true, "Spread sends with absolute deadlines and a global phase (false = legacy per-user ticker)")
-	autoAck = flag.Bool("auto-ack", false, "Raw mode: send CMD_ACK for every CMD_NOTIFY, matching SDK/Web auto-ack behavior")
+	autoAck = flag.Bool("auto-ack", false, "Raw mode: send CMD_ACK_BATCH per CMD_NOTIFY_BATCH, matching SDK/Web auto-ack behavior")
 
 	shardIndex = flag.Int("shard-index", 0, "This process's shard index [0, shard-count); selects tokens where original index % shard-count == shard-index")
 	shardCount = flag.Int("shard-count", 1, "Number of load-generator shards sharing the token pool and group topic")
@@ -814,15 +814,28 @@ func (c *client) handlePacket(data []byte, totalAcked, totalPushed, totalReceipt
 				atomic.AddInt64(totalAcked, 1)
 			}
 		}
-	case v1.Command_CMD_NOTIFY:
-		if push := pkt.GetNotify(); push != nil {
+	case v1.Command_CMD_NOTIFY_BATCH:
+		batch := pkt.GetNotifyBatch()
+		if batch == nil {
+			return
+		}
+		acks := make([]*v1.AckRequest, 0, len(batch.GetMessages()))
+		for _, push := range batch.GetMessages() {
+			if push == nil {
+				continue
+			}
 			if start, ok := loadStarts.Load(push.GetClientMsgId()); ok {
 				c.recordPush(time.Since(start.(time.Time)).Seconds())
 				atomic.AddInt64(totalPushed, 1)
 			}
 			if *autoAck {
-				c.sendAck(push)
+				acks = append(acks, &v1.AckRequest{
+					MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
+				})
 			}
+		}
+		if len(acks) > 0 {
+			c.sendAckBatch(acks)
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := pkt.GetSendReceipt()
@@ -852,15 +865,15 @@ func (c *client) nextSeq() uint64 {
 // sendAck mirrors SDK/Web auto-ack: every delivered notification is
 // acknowledged to the gateway. It is opt-in so raw throughput runs can be
 // compared with and without the ACK/backfill load.
-func (c *client) sendAck(push *v1.MessagePush) {
-	if push == nil {
+func (c *client) sendAckBatch(acks []*v1.AckRequest) {
+	if len(acks) == 0 {
 		return
 	}
 	pkt := &v1.Packet{
-		Cmd: v1.Command_CMD_ACK,
+		Cmd: v1.Command_CMD_ACK_BATCH,
 		Seq: c.nextSeq(),
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{
-			MsgId: push.GetMsgId(), Topic: push.GetTopic(), TopicSeq: push.GetTopicSeq(),
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{
+			Acks: acks,
 		}},
 	}
 	if err := c.writePacket(pkt); err != nil {

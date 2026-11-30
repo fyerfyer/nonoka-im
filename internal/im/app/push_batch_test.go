@@ -83,6 +83,65 @@ func TestDeliverBatch_SameRecipientsUsesOneRPC(t *testing.T) {
 	}
 }
 
+// TestDeliverBatch_OrderedLanesSplitRecipients verifies that lanes partition
+// disjoint recipient sets, preserve message order inside every lane, and never
+// duplicate a user across lanes.
+func TestDeliverBatch_OrderedLanesSplitRecipients(t *testing.T) {
+	pusher := &batchRecordingPusher{}
+	svc := &PushService{Pusher: pusher}
+	svc.ConfigureGroupFanout(4, 1)
+	recipients := []int64{1, 2, 3, 4, 5, 6, 7, 8}
+	svc.DeliverBatch(context.Background(), batchResults("grp_1", recipients, 1, 2, 3))
+
+	pusher.mu.Lock()
+	defer pusher.mu.Unlock()
+	if len(pusher.batchCalls) != 4 {
+		t.Fatalf("lane calls = %d, want 4", len(pusher.batchCalls))
+	}
+	seen := make(map[int64]int, len(recipients))
+	for i := range pusher.batchCalls {
+		if got := len(pusher.batchCalls[i]); got != 3 {
+			t.Fatalf("lane %d message count = %d, want 3", i, got)
+		}
+		for j, msg := range pusher.batchCalls[i] {
+			if msg.TopicSeq != uint64(j+1) {
+				t.Fatalf("lane %d message %d seq = %d, want %d", i, j, msg.TopicSeq, j+1)
+			}
+		}
+		for _, uid := range pusher.batchRecipients[i] {
+			seen[uid]++
+		}
+	}
+	if len(seen) != len(recipients) {
+		t.Fatalf("lanes covered %d users, want %d", len(seen), len(recipients))
+	}
+	for uid, count := range seen {
+		if count != 1 {
+			t.Fatalf("user %d appeared in %d lanes, want 1", uid, count)
+		}
+	}
+}
+
+// TestChunkGroupResults_SplitsByBytes verifies that large content cannot build
+// a notify batch above the gateway's payload ceiling.
+func TestChunkGroupResults_SplitsByBytes(t *testing.T) {
+	results := batchResults("grp_1", []int64{1}, 1, 2, 3, 4)
+	for i := range results {
+		results[i].Message.Content = make([]byte, maxBatchPushBytes/2)
+	}
+	chunks := chunkGroupResults(results)
+	if len(chunks) < 3 {
+		t.Fatalf("chunks = %d, want at least 3 for four half-limit messages", len(chunks))
+	}
+	total := 0
+	for _, chunk := range chunks {
+		total += len(chunk)
+	}
+	if total != len(results) {
+		t.Fatalf("chunked messages = %d, want %d", total, len(results))
+	}
+}
+
 // TestDeliverBatch_RecipientChangeFlushesInOrder verifies that a membership
 // snapshot change cannot reorder earlier messages for a user.
 func TestDeliverBatch_RecipientChangeFlushesInOrder(t *testing.T) {

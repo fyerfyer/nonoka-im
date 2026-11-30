@@ -16,8 +16,11 @@ func newGapTestRealtime() *RealtimeClient {
 
 func pushPacket(topic string, seq uint64) *v1.Packet {
 	return &v1.Packet{
-		Cmd:     v1.Command_CMD_NOTIFY,
-		Payload: &v1.Packet_Notify{Notify: &v1.MessagePush{Topic: topic, TopicSeq: seq}},
+		Cmd: v1.Command_CMD_NOTIFY_BATCH,
+		Payload: &v1.Packet_NotifyBatch{NotifyBatch: &v1.NotifyBatch{
+			Topic:    topic,
+			Messages: []*v1.MessagePush{{Topic: topic, TopicSeq: seq}},
+		}},
 	}
 }
 

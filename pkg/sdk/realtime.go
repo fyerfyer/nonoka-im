@@ -231,10 +231,14 @@ func (c *RealtimeClient) Connect(ctx context.Context) error {
 	return c.conn.Connect(ctx)
 }
 
-func (c *RealtimeClient) sendAck(messageID int64, topic string, seq uint64) {
+// sendAckBatch acknowledges a whole CMD_NOTIFY_BATCH with one frame.
+func (c *RealtimeClient) sendAckBatch(acks []*v1.AckRequest) {
+	if len(acks) == 0 {
+		return
+	}
 	_ = c.conn.Send(&v1.Packet{
-		Cmd: v1.Command_CMD_ACK, Seq: c.conn.NextSeq(),
-		Payload: &v1.Packet_AckReq{AckReq: &v1.AckRequest{MsgId: messageID, Topic: topic, TopicSeq: seq}},
+		Cmd: v1.Command_CMD_ACK_BATCH, Seq: c.conn.NextSeq(),
+		Payload: &v1.Packet_AckBatchReq{AckBatchReq: &v1.AckBatchRequest{Acks: acks}},
 	})
 }
 

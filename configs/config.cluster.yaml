@@ -114,11 +114,11 @@ msgworker:
   receipt_batch_size: 32
   receipt_batch_timeout: 0.01s
   # Same-topic group messages are drained from the keyed mailbox in batches
-  # and written with one Mongo InsertMany. 16 was enough to hold Kafka lag at 0
-  # for a 100-member group at 2 msg/s in the cluster lab.
-  group_batch_size: 16
+  # and written with one Mongo InsertMany. 32 amortizes the insert without a
+  # long fill-wait window.
   # Group batching is opportunistic: the keyed dispatcher drains whatever is
   # already queued, with no fill-wait delay.
+  group_batch_size: 32
   # 3 msgworkers × 16 persistence workers = 48 concurrent keyed handlers.
   # The cluster stack uses MongoDB `majority`, which waits for the journal
   # group commit. A direct write benchmark against this replica set peaked at
@@ -127,14 +127,14 @@ msgworker:
   # through the keyed mailbox.
   persist_workers: 16
   mailbox_queue_size: 256
-  # One group's push shard already runs in topic order. Splitting the same
-  # message's recipients into N buckets does not divide the message rate: every
-  # bucket has recipients, so each bucket worker still handles every message and
-  # the fan-out becomes N gRPC calls per message. The gateway's
-  # BatchPushToUsers already parallelizes inside one call, so keep one bucket.
-  group_fanout_buckets: 1
-  group_fanout_queue: 256
-  conversation_flush_interval: 0.1s
+  # Ordered delivery lanes split one batch's recipients by user ID. Every
+  # user stays on one lane, and chunks are processed sequentially, so per-user
+  # topic_seq order is preserved. 1000 recipients with 250 minimum users gives
+  # four lanes; a 100-member group stays at one.
+  # The gateway sends one CMD_NOTIFY_BATCH frame per user per lane batch.
+  group_fanout_lanes: 4
+  group_fanout_min_users: 250
+  conversation_flush_interval: 1s
   conversation_queue_size: 100000
   conversation_workers: 4
 

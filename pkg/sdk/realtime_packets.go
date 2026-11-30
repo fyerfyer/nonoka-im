@@ -9,34 +9,45 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 		return
 	}
 	switch packet.GetCmd() {
-	case v1.Command_CMD_NOTIFY:
-		push := packet.GetNotify()
-		if push == nil {
+	case v1.Command_CMD_NOTIFY_BATCH:
+		batch := packet.GetNotifyBatch()
+		if batch == nil {
 			return
 		}
-		message := &Message{
-			ID: push.GetMsgId(), Topic: push.GetTopic(), SenderID: push.GetSenderId(),
-			Type: MessageType(push.GetMsgType()), Content: push.GetContent(),
-			Timestamp: push.GetTimestamp(), TopicSeq: push.GetTopicSeq(),
-			ClientMessageID: push.GetClientMsgId(), MentionedUserIDs: push.GetMentionedUserIds(),
-			Recalled: push.GetRecalled(), Status: MessageStatusDelivered,
-		}
-		if !c.cfg.Realtime.DisableAutoAck {
-			c.sendAck(message.ID, message.Topic, message.TopicSeq)
-		}
-		c.stats.receivedMessages.Add(1)
-		expectedSeq, gap := c.observePushSeq(message.Topic, message.TopicSeq)
-		c.emit(RealtimeEvent{Type: RealtimeMessage, Message: message})
-		if gap {
-			// The app can recover by calling Messages.Sync(ctx, topic,
-			// expectedSeq-1, N); the SDK does not pull on its own.
-			c.stats.gaps.Add(1)
-			event := RealtimeEvent{
-				Type: RealtimeGap, Topic: message.Topic,
-				ExpectedSeq: expectedSeq, GotSeq: message.TopicSeq,
+		acks := make([]*v1.AckRequest, 0, len(batch.GetMessages()))
+		for _, push := range batch.GetMessages() {
+			if push == nil {
+				continue
 			}
-			c.emit(event)
-			c.callOnGap(event)
+			message := &Message{
+				ID: push.GetMsgId(), Topic: push.GetTopic(), SenderID: push.GetSenderId(),
+				Type: MessageType(push.GetMsgType()), Content: push.GetContent(),
+				Timestamp: push.GetTimestamp(), TopicSeq: push.GetTopicSeq(),
+				ClientMessageID: push.GetClientMsgId(), MentionedUserIDs: push.GetMentionedUserIds(),
+				Recalled: push.GetRecalled(), Status: MessageStatusDelivered,
+			}
+			if !c.cfg.Realtime.DisableAutoAck {
+				acks = append(acks, &v1.AckRequest{
+					MsgId: message.ID, Topic: message.Topic, TopicSeq: message.TopicSeq,
+				})
+			}
+			c.stats.receivedMessages.Add(1)
+			expectedSeq, gap := c.observePushSeq(message.Topic, message.TopicSeq)
+			c.emit(RealtimeEvent{Type: RealtimeMessage, Message: message})
+			if gap {
+				// The app can recover by calling Messages.Sync(ctx, topic,
+				// expectedSeq-1, N); the SDK does not pull on its own.
+				c.stats.gaps.Add(1)
+				event := RealtimeEvent{
+					Type: RealtimeGap, Topic: message.Topic,
+					ExpectedSeq: expectedSeq, GotSeq: message.TopicSeq,
+				}
+				c.emit(event)
+				c.callOnGap(event)
+			}
+		}
+		if len(acks) > 0 {
+			c.sendAckBatch(acks)
 		}
 	case v1.Command_CMD_SEND_RECEIPT:
 		receipt := packet.GetSendReceipt()

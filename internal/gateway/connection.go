@@ -12,10 +12,16 @@ import (
 )
 
 const (
-	// defaultSendBufferSize bounds per-connection memory. A slow client must
-	// not accumulate thousands of payloads; when the buffer is full Send
-	// returns ErrSendChannelFull and durable messages remain pullable.
+	// defaultSendBufferSize bounds the number of queued frames per connection.
+	// A slow client must not accumulate thousands of payloads; when the buffer
+	// is full Send returns ErrSendChannelFull and durable messages remain
+	// pullable.
 	defaultSendBufferSize = 1024
+	// maxQueuedDataBytes bounds the notification lane by bytes as well as
+	// frames. A CMD_NOTIFY_BATCH frame can be much larger than a single
+	// message, so a frame-count-only limit would allow a slow client to pin
+	// several megabytes per connection.
+	maxQueuedDataBytes = 4 << 20
 	// defaultControlBufferSize bounds the low-latency lane used by ACKs,
 	// auth/heartbeat replies and receipts. It is smaller than the notification
 	// lane, but must absorb a client burst of rapid publishes while the client
@@ -56,9 +62,10 @@ type Connection struct {
 
 	state atomic.Int32
 
-	// sendCh carries bulk notification traffic (CMD_NOTIFY and other push
-	// frames) pre-marshaled to avoid repeated serialization.
-	sendCh chan []byte
+	// sendCh carries bulk notification traffic (CMD_NOTIFY_BATCH and other
+	// push frames) pre-marshaled to avoid repeated serialization.
+	sendCh          chan []byte
+	queuedDataBytes atomic.Int64
 	// controlCh carries low-rate control replies (publish ACKs, auth,
 	// heartbeat, receipts, recall). writeLoop drains it before sendCh so a
 	// saturated notification lane cannot head-of-line block control packets.
@@ -158,7 +165,7 @@ func (c *Connection) readLoop(handler func(*v1.Packet)) {
 // writeLoop sends pre-marshaled packets to the client.
 // Control frames have priority over notification frames: when both lanes hold
 // data the control lane is drained first, so a publish ACK cannot sit behind
-// hundreds of queued CMD_NOTIFY frames. The nested select is deliberate; a
+// hundreds of queued CMD_NOTIFY_BATCH frames. The nested select is deliberate; a
 // single select over both channels would pick randomly.
 // Note: we do NOT defer c.Close() here because readLoop already does it.
 // Both loops exiting will trigger Close via readLoop's defer.
@@ -183,6 +190,7 @@ func (c *Connection) writeLoop() {
 				return
 			}
 		case data := <-c.sendCh:
+			c.queuedDataBytes.Add(-int64(len(data)))
 			select {
 			case control := <-c.controlCh:
 				if !c.writeFrame(control) {
@@ -294,12 +302,19 @@ func (c *Connection) SendRawBytesControlUnsafe(data []byte) error {
 }
 
 func (c *Connection) sendRawBytesInternal(data []byte) error {
+	size := int64(len(data))
+	if c.queuedDataBytes.Add(size) > maxQueuedDataBytes {
+		c.queuedDataBytes.Add(-size)
+		return ErrSendChannelFull
+	}
 	select {
 	case c.sendCh <- data:
 		return nil
 	case <-c.closeCh:
+		c.queuedDataBytes.Add(-size)
 		return ErrConnectionClosed
 	default:
+		c.queuedDataBytes.Add(-size)
 		return ErrSendChannelFull
 	}
 }
@@ -335,8 +350,8 @@ func isControlCommand(cmd v1.Command) bool {
 		v1.Command_CMD_RECALL: // recall ACK and recall notice
 		return true
 	default:
-		// CMD_NOTIFY, CMD_AGENT_RUN_EVENT, CMD_BOT_STREAM_EVENT, CMD_PULL
-		// replies and any future NOTIFY_BATCH stay on the data lane.
+		// CMD_NOTIFY_BATCH, CMD_AGENT_RUN_EVENT, CMD_BOT_STREAM_EVENT,
+		// CMD_PULL replies and any future bulk push stay on the data lane.
 		return false
 	}
 }
@@ -380,6 +395,11 @@ func (c *Connection) SendRawBytesWithTimeoutUnsafe(data []byte, timeout time.Dur
 }
 
 func (c *Connection) sendRawBytesWithTimeoutInternal(data []byte, timeout time.Duration) error {
+	size := int64(len(data))
+	if c.queuedDataBytes.Add(size) > maxQueuedDataBytes {
+		c.queuedDataBytes.Add(-size)
+		return ErrSendChannelFull
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
@@ -387,8 +407,10 @@ func (c *Connection) sendRawBytesWithTimeoutInternal(data []byte, timeout time.D
 	case c.sendCh <- data:
 		return nil
 	case <-c.closeCh:
+		c.queuedDataBytes.Add(-size)
 		return ErrConnectionClosed
 	case <-timer.C:
+		c.queuedDataBytes.Add(-size)
 		return ErrSendChannelFull
 	}
 }

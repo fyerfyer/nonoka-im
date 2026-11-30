@@ -98,7 +98,9 @@ services:
       BOT_WEBHOOK_ALLOW_PRIVATE: ${BOT_WEBHOOK_ALLOW_PRIVATE:-true}
       BOT_WEBHOOK_ALLOW_INSECURE_HTTP: ${BOT_WEBHOOK_ALLOW_INSECURE_HTTP:-true}
     ports: ["8001:8000"]
-    command: ["/app/nonoka-im", "-conf", "/data/conf/config.scale.yaml", "-node-id", "gateway-1"]
+    # IM_CONFIG lets the lean perf target select config.perf.yaml without a
+    # separate compose file; the scale default is unchanged.
+    command: ["/app/nonoka-im", "-conf", "${IM_CONFIG:-/data/conf/config.scale.yaml}", "-node-id", "gateway-1"]
     volumes: [../../configs:/data/conf:ro]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/metrics > /dev/null"]
@@ -139,7 +141,7 @@ services:
       BOT_WEBHOOK_ALLOW_PRIVATE: ${BOT_WEBHOOK_ALLOW_PRIVATE:-true}
       BOT_WEBHOOK_ALLOW_INSECURE_HTTP: ${BOT_WEBHOOK_ALLOW_INSECURE_HTTP:-true}
     ports: ["8002:8000"]
-    command: ["/app/nonoka-im", "-conf", "/data/conf/config.scale.yaml", "-node-id", "gateway-2"]
+    command: ["/app/nonoka-im", "-conf", "${IM_CONFIG:-/data/conf/config.scale.yaml}", "-node-id", "gateway-2"]
     volumes: [../../configs:/data/conf:ro]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/metrics > /dev/null"]
@@ -170,7 +172,7 @@ services:
       KAFKA_ENSURE_TOPICS: "true"
       KAFKA_STRICT_PARTITIONS: "true"
       KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
-    command: ["/app/msgworker", "-conf", "/data/conf/config.scale.yaml"]
+    command: ["/app/msgworker", "-conf", "${IM_CONFIG:-/data/conf/config.scale.yaml}"]
     volumes: [../../configs:/data/conf:ro]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9001/healthz > /dev/null"]

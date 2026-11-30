@@ -30,7 +30,7 @@ the same group topic, so the gateway and msgworker see one 1000-member group.
 **ACK accounting caveat:** Nonoka exposes `gateway_messages_pushed_total`,
 `gateway_receipt_dropped_total`, `gateway_control_dropped_total` and
 `gateway_receipt_dropped_total`, but no dedicated inbound-notify-ACK counter.
-With `AUTO_ACK=1`, the load generator sends exactly one `CMD_ACK` per notify, so
+With `AUTO_ACK=1`, the load generator sends one `CMD_ACK_BATCH` per received notify batch, so
 the scheduled fan-out rate is the ACK-ingress estimate. The gate checks:
 
 - the generator actually scheduled the target fan-out rate;
@@ -43,10 +43,63 @@ Do not present the ACK number as a server-side counter measurement. It is
 "ACK ingress implied by delivered notifies + zero dropped receipt/control
 frames", and the raw snapshots are kept so the claim can be audited.
 
+### Lean perf stack
+
+`make demo-perf` is the recommended stack for this gate. It starts only
+`migrate`, `gateway-1`, `gateway-2`, `msgworker`, `nginx` and their required
+infrastructure (`postgres`, `redis`, the 3-node `mongo` replica set, `kafka`,
+`openfga`). It deliberately does not start `web`, `agent-worker`, `bot-worker`,
+`bifrost`, `meilisearch` or `jaeger`:
+
+```bash
+make demo-perf            # MSG_WORKERS=3 by default
+MSG_WORKERS=4 make demo-perf
+KAFKA_CPUS=6 GATEWAY_CPUS=2 make demo-perf
+make demo-perf-down
+```
+
+Run `make demo-perf-down` (or `make demo-down`) first if `make demo-scale` is
+already up: explicitly selected services are not started twice, but containers
+that are already running are left alone.
+
+The recipe names the services explicitly and passes lean resource defaults per
+service (all overridable from the shell or the command line):
+
+| Service | Default limit | Override |
+| --- | ---: | --- |
+| Kafka | 4 CPU | `KAFKA_CPUS` |
+| Each gateway | 2 CPU | `GATEWAY_CPUS` |
+| Each msgworker | 2 CPU | `MSGWORKER_CPUS` |
+| Each Mongo node | 1.5 CPU | `MONGO_CPUS` |
+| PostgreSQL | 1.5 CPU | `POSTGRES_CPUS` |
+| Redis | 0.5 CPU | `REDIS_CPUS` |
+| nginx | 1 CPU | `NGINX_CPUS` |
+
+The stack uses `configs/config.perf.yaml` (selected with `IM_CONFIG`; the scale
+default remains `config.scale.yaml`). The 2026-12-01 result below was run on
+`config.scale.yaml` with search enabled for a stricter durability/write-path
+check; `config.perf.yaml` is the lighter default. Relative to `config.scale.yaml`
+`config.perf.yaml`:
+
+- keeps the scale ports and two-gateway dispatch topology;
+- keeps durability: Kafka `required_acks: all`, Mongo `write_concern: majority`;
+- disables message search, removing the Meilisearch dependency and the
+  search-only Mongo indexes/relay from the write path;
+- raises `msgworker.group_batch_size` to 32 and
+  `conversation_flush_interval` to 1s.
+
+A 3-broker Kafka cluster with RF=3 is a **separate** HA/fault profile
+(`deploy/compose/kafka-ha.yml`, `scripts/fault-kafka.sh`). This gate runs the
+single-broker lean stack unless you deliberately point `KAFKA_CONTAINER` /
+`KAFKA_BOOTSTRAP` at an HA broker; do not mix RF=1 and RF=3 results. The
+2026-11-30 measurements later in this file were taken on `config.scale.yaml`
+(Kafka 2 CPU, search enabled); record the profile next to any new result before
+comparing.
+
 ### Prerequisites
 
-- Running `make demo-scale`, `make demo-cluster`, or an equivalent 2-gateway
-  stack with `msgworker-group`.
+- Running `make demo-perf` (recommended), `make demo-scale`,
+  `make demo-cluster`, or an equivalent 2-gateway stack with `msgworker-group`.
 - `/metrics` on both gateways (`8001`, `8002`) and on each msgworker. The
   script discovers gateway/msgworker containers; otherwise set
   `METRICS_URLS`.
@@ -74,6 +127,10 @@ BASE_URL='http://127.0.0.1:8001' \
 METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metrics' \
 ./scripts/perf-gates.sh
 
+# Lean stack + CPU profiles for every scenario:
+make demo-perf
+PROFILE=1 ./scripts/perf-gates.sh
+
 # Print the plan without building, connecting, or running load:
 DRY_RUN=1 ./scripts/perf-gates.sh
 ```
@@ -81,6 +138,33 @@ DRY_RUN=1 ./scripts/perf-gates.sh
 `BASE_URL`/`WS_URL` default to nginx on `:18000`; this exercises both gateways
 while keeping token/group setup on one HTTP endpoint. The script creates one
 group before the first scenario and reuses its topic for all scenarios.
+
+### CPU profiles (`PROFILE=1`)
+
+`PROFILE=1` discovers the gateway and msgworker containers with Docker and, for
+each scenario, starts one background CPU profile per container through the
+existing pprof listener (`:8000` for gateways, `:9001` for msgworkers):
+
+```bash
+PROFILE=1 PROFILE_SECONDS=30 ./scripts/perf-gates.sh
+```
+
+The pprof sample window is server-side (`/debug/pprof/profile?seconds=N`);
+profiles start with the scenario and run concurrently with the load generator.
+Before and after each measured run the script snapshots the container cgroup
+`cpu.stat` (`nr_throttled` / `throttled_usec`). Artifacts land in the scenario
+metrics directory:
+
+```text
+<scenario>/metrics/profiles/<container>.pprof
+<scenario>/metrics/cgroup/before/<container>.cpu.stat
+<scenario>/metrics/cgroup/after/<container>.cpu.stat
+```
+
+Profiling is best-effort and diagnostic: a missing pprof endpoint or cgroup
+file produces a warning and a `.failed` marker, not a gate failure. It requires
+Docker plus pprof endpoints that are not disabled
+(`OBSERVABILITY_PPROF_DISABLED` unset); `DRY_RUN=1` never touches Docker.
 
 ### Outputs
 
@@ -95,6 +179,9 @@ push-100k/
   loadtest/aggregate.json       summed sends/ACKs/latencies
   metrics/before/*.prom         gateway + msgworker snapshots
   metrics/after/*.prom
+  metrics/profiles/*.pprof      PROFILE=1: 30 s CPU profiles per container
+  metrics/cgroup/before/*.cpu.stat   PROFILE=1: throttling before the run
+  metrics/cgroup/after/*.cpu.stat
   summary.json / summary.md     gates, deltas, failures
 ack-100k/...
 ack-50k/...
@@ -238,6 +325,47 @@ are the upper bounds of 2%-wide latency buckets, so they are conservative by at
 most 2%; `latency_ms.bucket_relative_error` records this. The process exits
 non-zero on write errors, an interrupted run, or a failed cleanup.
 
+## Measured results (2026-12-01): batch protocol + ordered lanes
+
+The 2026-11-30 runs above were taken before the protocol/fan-out rewrite and
+were limited by per-message WebSocket frames, a single delivery lane and a
+CPU-starved Kafka broker. The rebuild below uses:
+
+- Same host, 12 vCPU.
+- `make demo-perf` topology (2 gateways, 3 msgworkers, nginx, 3-node MongoDB
+  `rs0` with majority, PostgreSQL, Redis, Kafka 12 partitions, `acks=all`), plus
+  the scale config (`search.backend=mongo` enabled).
+- 2 CPU gateways, 2 CPU msgworkers, 4 CPU Kafka, 1.5 CPU MongoDB, 1 CPU nginx.
+- `CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`, 32-message group batches, 4 ordered
+  delivery lanes for a 1000-member group, conversation summaries flushed as one
+  array UPSERT per second.
+- 30 s measured window, 5 s warmup, 10 s cooldown, eight load-generator shards,
+  cached tokens and one reused 1000-member group.
+
+| Scenario | Sent | Publish ACK | Gateway push/s | Push P99 | ACK P99 | Receipt P99 | Drops/DLQ | Lag |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `ack-50k` | 1500/1500 | 100% | 58,450 | 691 ms | 664 ms | 820 ms | 0 / 0 | 0 |
+| `ack-100k` | 3000/3000 | 100% | 116,897 | 1059 ms | 860 ms | 1185 ms | 0 / 0 | 0 |
+
+Both scenarios passed every gate (scheduled fan-out, publish ACK, active users,
+gateway push delta, msgworker processed, zero drops/DLQ, lag 0). The client-side
+`total_pushed` is intentionally partial in group mode (each shard counts only
+its own `client_msg_id`s); gateway metrics are the fan-out source of truth.
+
+Cgroup `cpu.stat` after the run:
+
+- Kafka: 141 throttled periods / 13.4 s total (previous run: ~3951 / 376 s).
+- Both gateways and the hot msgworker: 0 throttled periods.
+- nginx (1 CPU): 809 throttled periods / 112.8 s. This is the next headroom
+  item; the gate still passed with Push P99 ~1.06 s.
+
+Raw reports: `test/loadtest/reports/perf-gates-20261201-002136/`.
+
+A run with gateways limited to 1.5 CPU (Go `GOMAXPROCS=1`) still reported
+116.9k push/s but Push P99 was ~22.5 s, while nginx was at 100% of a 0.5 CPU
+quota. That run showed the gate's throughput metric alone is not sufficient:
+resource headroom must be checked with P99 and cgroup throttle data.
+
 ### Mongo result template
 
 | Config | Writers | Write concern | Messages/s | Documents/s | P50 ms | P95 ms | P99 ms | Errors | Report |
@@ -319,6 +447,26 @@ docker compose -f deploy/compose/kafka-ha.yml config --quiet
 DRY_RUN=1 ./scripts/fault-kafka.sh
 DRY_RUN=1 ./scripts/perf-gates.sh
 ```
+
+Lean stack / profiling change (2026-11-30):
+
+```bash
+bash -n scripts/perf-gates.sh scripts/lib/benchlib.sh
+DRY_RUN=1 ./scripts/perf-gates.sh
+DRY_RUN=1 PROFILE=1 ./scripts/perf-gates.sh
+docker compose -f docker-compose.scale.yml config --quiet
+docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
+make -n demo-perf
+```
+
+`make -n demo-perf` was inspected to confirm the only explicit services are
+`migrate gateway-1 gateway-2 msgworker nginx` (plus `--scale msgworker`), and
+`docker compose config` confirmed `/data/conf/config.perf.yaml` plus the lean
+CPU limits. The dependency closure computed from
+`docker compose config --format json` contains those services plus PostgreSQL,
+Redis, the three Mongo nodes, Kafka, OpenFGA and their init one-shots, with no
+web/agent/bot worker, Bifrost, Meilisearch or Jaeger. No containers were started
+for this validation.
 
 ## 2026-11-30 follow-up: 30 s ACK gates with a 1 s conversation flush
 
