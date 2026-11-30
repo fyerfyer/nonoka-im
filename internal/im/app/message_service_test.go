@@ -99,7 +99,7 @@ func (m memberReaderStub) GetGroupMembers(context.Context, string) ([]int64, err
 
 type fixedIDStub struct{}
 
-func (fixedIDStub) NextID() int64 { return 99 }
+func (fixedIDStub) NextID() (int64, error) { return 99, nil }
 
 type fixedSeqStub struct{}
 
@@ -142,7 +142,7 @@ func TestFilterMentionsDropsNonMembersAndDuplicates(t *testing.T) {
 
 type countingIDStub struct{ n int64 }
 
-func (s *countingIDStub) NextID() int64 { s.n++; return s.n }
+func (s *countingIDStub) NextID() (int64, error) { s.n++; return s.n, nil }
 
 type countingSeqStub struct{ n uint64 }
 

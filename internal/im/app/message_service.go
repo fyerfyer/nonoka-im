@@ -147,7 +147,10 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		return HandleResult{}, fmt.Errorf("message service dependencies unavailable")
 	}
 
-	msgID := s.IDs.NextID()
+	msgID, err := s.IDs.NextID()
+	if err != nil {
+		return HandleResult{}, fmt.Errorf("generate message id: %w", err)
+	}
 	topicSeq, err := s.Seqs.NextSeq(ctx, in.Topic)
 	if err != nil {
 		return HandleResult{}, fmt.Errorf("generate topic seq: %w", err)
@@ -294,7 +297,11 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 	msgs := make([]*domain.Message, len(ins))
 	for i := range ins {
 		msg := &ins[i]
-		msg.ID = s.IDs.NextID()
+		id, err := s.IDs.NextID()
+		if err != nil {
+			return nil, fmt.Errorf("generate message id: %w", err)
+		}
+		msg.ID = id
 		seq, err := s.Seqs.NextSeq(ctx, msg.Topic)
 		if err != nil {
 			return nil, fmt.Errorf("generate topic seq: %w", err)

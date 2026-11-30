@@ -28,9 +28,11 @@ var (
 	ErrInvalidSearchQuery   = errors.New("search query or has_file filter is required")
 )
 
-// IDGenerator generates globally unique message IDs.
+// IDGenerator generates globally unique message IDs. A lease-backed
+// implementation returns an error once its local validity window has elapsed,
+// so the consumer can retry instead of persisting a potentially colliding ID.
 type IDGenerator interface {
-	NextID() int64
+	NextID() (int64, error)
 }
 
 // SeqGenerator allocates per-topic sequence numbers.
