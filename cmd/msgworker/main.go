@@ -351,11 +351,6 @@ func main() {
 		func(runCtx context.Context) { botIndex.Start(runCtx, 30*time.Second) },
 		func(runCtx context.Context) { groupMembers.StartInvalidationSubscriber(runCtx) },
 		func(runCtx context.Context) { retryQueue.Start(runCtx) },
-		func(runCtx context.Context) {
-			if dlqReplayer != nil {
-				_ = dlqReplayer.Start(runCtx)
-			}
-		},
 	}
 	if searchRelay != nil {
 		worker.Background = append(worker.Background, func(runCtx context.Context) {
@@ -395,7 +390,7 @@ func main() {
 		kratos.Name("msgworker"),
 		kratos.Logger(logger),
 		kratos.StopTimeout(30*time.Second),
-		kratos.Server(worker, probe),
+		kratos.Server(worker, probe, &dlqReplayerServer{replayer: dlqReplayer}),
 	)
 	if lease != nil {
 		// A lost lease means another process may reuse this node ID. Stop
@@ -452,6 +447,27 @@ func parseBrokerList(raw string) []string {
 		}
 	}
 	return out
+}
+
+// dlqReplayerServer makes the optional replayer a Kratos lifecycle participant
+// so Stop cancels its fetch/write loop before the process exits.
+type dlqReplayerServer struct {
+	replayer *kafkax.DLQReplayer
+}
+
+func (s *dlqReplayerServer) Start(ctx context.Context) error {
+	if s == nil || s.replayer == nil {
+		<-ctx.Done()
+		return nil
+	}
+	return s.replayer.Start(ctx)
+}
+
+func (s *dlqReplayerServer) Stop(context.Context) error {
+	if s == nil || s.replayer == nil {
+		return nil
+	}
+	return s.replayer.Stop()
 }
 
 func durationOrZeroKafka(d *durationpb.Duration) time.Duration {
