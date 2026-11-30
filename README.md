@@ -439,8 +439,15 @@ docker run --rm -p 8000:8000 -p 9000:9000 -v $(pwd)/configs:/data/conf nonoka-im
 - 部署拓扑、Kafka 分区、MongoDB 分片 key、PostgreSQL 连接预算和 PgBouncer 说明见
   [`deploy/compose/README.md`](deploy/compose/README.md)。
 - MsgWorker 的消费并发不再受 Kafka partition 数限制：`msgworker.persist_workers`、
-  `mailbox_queue_size`、`group_fanout_buckets` 和 `conversation_workers` 控制持久化、
-  群推送与 conversation 合并的并发；按 CPU/Mongo/PG 余量调整。
+  `mailbox_queue_size`、`group_fanout_lanes` / `group_fanout_min_users` 和
+  `conversation_workers` 控制持久化、群推送有序 lane 与 conversation 合并的并发；
+  按 CPU/Mongo/PG 余量调整。
+- 群消息推送使用 `CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`：一个 batch 对每个用户只发一个
+  frame，客户端只回一个 ACK frame；1000 人群默认按 recipient hash 拆成 4 条有序 lane。
+  设计与容量结论见 [`docs/hot-group-fanout.md`](docs/hot-group-fanout.md)。
+- 纯性能门禁用 `make demo-perf`（不启动 web/agent/bot/search/jaeger，Kafka 4 CPU），
+  再用 `PROFILE=1 ./scripts/perf-gates.sh` 抓 pprof/cgroup；结果见
+  [`docs/perf-gates-2026-12.md`](docs/perf-gates-2026-12.md)。
 - 所有进程共享 `INTERNAL_PUSH_TOKEN`；Gateway 对内部 PushService fail closed。
 - Redis 支持 `single` / `sentinel` / `cluster`：设置 `data.redis.mode`、`addrs`、`master_name`；
   开发用 Sentinel 模板见 `deploy/compose/redis-sentinel.yml`。
