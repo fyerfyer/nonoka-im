@@ -68,15 +68,18 @@ service (all overridable from the shell or the command line):
 | Service | Default limit | Override |
 | --- | ---: | --- |
 | Kafka | 4 CPU | `KAFKA_CPUS` |
-| Each gateway | 1.5 CPU | `GATEWAY_CPUS` |
+| Each gateway | 2 CPU | `GATEWAY_CPUS` |
 | Each msgworker | 2 CPU | `MSGWORKER_CPUS` |
-| Each Mongo node | 1 CPU | `MONGO_CPUS` |
+| Each Mongo node | 1.5 CPU | `MONGO_CPUS` |
 | PostgreSQL | 1.5 CPU | `POSTGRES_CPUS` |
 | Redis | 0.5 CPU | `REDIS_CPUS` |
-| nginx | 0.5 CPU | `NGINX_CPUS` |
+| nginx | 1 CPU | `NGINX_CPUS` |
 
 The stack uses `configs/config.perf.yaml` (selected with `IM_CONFIG`; the scale
-default remains `config.scale.yaml`). Relative to `config.scale.yaml` it:
+default remains `config.scale.yaml`). The 2026-12-01 result below was run on
+`config.scale.yaml` with search enabled for a stricter durability/write-path
+check; `config.perf.yaml` is the lighter default. Relative to `config.scale.yaml`
+`config.perf.yaml`:
 
 - keeps the scale ports and two-gateway dispatch topology;
 - keeps durability: Kafka `required_acks: all`, Mongo `write_concern: majority`;
