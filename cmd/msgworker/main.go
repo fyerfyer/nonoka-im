@@ -35,6 +35,7 @@ import (
 	"github.com/go-kratos/kratos/v2/middleware/tracing"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var flagconf string
@@ -297,6 +298,7 @@ func main() {
 		}
 	}
 	consumer := kafkax.NewConsumer(consumerCfg, nil, logger)
+	consumer.SetMetrics(m)
 	worker := imconsumer.NewWorker(consumer, messages, push, outbox, logger, m)
 	if bc.Msgworker != nil {
 		// Same-key batching amortizes the Mongo round trip for a hot group.
@@ -315,6 +317,18 @@ func main() {
 			}
 		}
 	}()
+	var dlqReplayer *kafkax.DLQReplayer
+	if bc.Data.Kafka.GetDlqReplayEnabled() {
+		dlqReplayer = kafkax.NewDLQReplayer(kafkax.DLQReplayerConfig{
+			Brokers:     bc.Data.Kafka.Brokers,
+			SourceTopic: consumerCfg.Topic,
+			DLQTopic:    consumerCfg.DLQTopic,
+			ParkTopic:   bc.Data.Kafka.GetDlqParkTopic(),
+			MaxReplays:  int(bc.Data.Kafka.GetDlqMaxReplays()),
+			Interval:    durationOrZeroKafka(bc.Data.Kafka.DlqReplayInterval),
+			Metrics:     m,
+		}, logger)
+	}
 	var searchRelay *search.Relay
 	if searchClient != nil && searchClient.Enabled() {
 		searchRelay = &search.Relay{
@@ -330,6 +344,11 @@ func main() {
 		func(runCtx context.Context) { botIndex.Start(runCtx, 30*time.Second) },
 		func(runCtx context.Context) { groupMembers.StartInvalidationSubscriber(runCtx) },
 		func(runCtx context.Context) { retryQueue.Start(runCtx) },
+		func(runCtx context.Context) {
+			if dlqReplayer != nil {
+				_ = dlqReplayer.Start(runCtx)
+			}
+		},
 	}
 	if searchRelay != nil {
 		worker.Background = append(worker.Background, func(runCtx context.Context) {
@@ -368,6 +387,7 @@ func main() {
 	application := kratos.New(
 		kratos.Name("msgworker"),
 		kratos.Logger(logger),
+		kratos.StopTimeout(30*time.Second),
 		kratos.Server(worker, probe),
 	)
 	if lease != nil {
@@ -427,6 +447,13 @@ func parseBrokerList(raw string) []string {
 	return out
 }
 
+func durationOrZeroKafka(d *durationpb.Duration) time.Duration {
+	if d == nil {
+		return 0
+	}
+	return d.AsDuration()
+}
+
 func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 	if kc == nil {
 		return kafkax.ConsumerConfig{}
@@ -435,6 +462,8 @@ func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 		Brokers: kc.GetBrokers(), Topic: kc.GetTopic(), GroupID: kc.GetConsumerGroup(),
 		WorkerCount: int(kc.GetWorkerCount()), MinBytes: int(kc.GetMinBytes()), MaxBytes: int(kc.GetMaxBytes()),
 		MaxRetries: int(kc.GetMaxRetries()), DLQTopic: kc.GetDlqTopic(),
+		TransientMaxRetries: int(kc.GetTransientMaxRetries()),
+		TransientBackoff:    durationOrZeroKafka(kc.GetTransientBackoff()),
 	}
 	if kc.GetMaxWait() != nil {
 		cfg.MaxWait = kc.GetMaxWait().AsDuration()
