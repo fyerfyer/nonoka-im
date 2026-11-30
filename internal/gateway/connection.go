@@ -66,10 +66,16 @@ type Connection struct {
 	// writeFn is an unexported test seam. Production connections write
 	// through wsConn; nil means use the real websocket.
 	writeFn func(data []byte) error
+	// writeControlFn is an unexported test seam for WriteControl (close
+	// frames). Gorilla permits WriteControl concurrently with the write loop.
+	writeControlFn func(messageType int, data []byte) error
 
 	metrics *metrics.Metrics
 
 	closeCh chan struct{}
+	// closeFrameOnce ensures a shutdown path and a racing Close never emit
+	// duplicate close control frames.
+	closeFrameOnce sync.Once
 
 	// lifecycleMu serializes auth/register against Close. Without it, a
 	// connection that closes between SetAuthed and Manager.Add can be inserted
@@ -384,6 +390,44 @@ func (c *Connection) sendRawBytesWithTimeoutInternal(data []byte, timeout time.D
 	case <-timer.C:
 		return ErrSendChannelFull
 	}
+}
+
+// SendCloseFrame writes a WebSocket close control frame without touching the
+// data/control queues. WriteControl is the only write method that gorilla
+// allows to run concurrently with the write loop, so this is safe while
+// writeLoop is still draining frames.
+func (c *Connection) SendCloseFrame(code int, reason string) {
+	if c == nil {
+		return
+	}
+	c.closeFrameOnce.Do(func() {
+		data := websocket.FormatCloseMessage(code, reason)
+		if c.writeControlFn != nil {
+			_ = c.writeControlFn(websocket.CloseMessage, data)
+			return
+		}
+		if c.wsConn == nil {
+			return
+		}
+		var deadline time.Time
+		if c.writeTimeout > 0 {
+			deadline = time.Now().Add(c.writeTimeout)
+		}
+		_ = c.wsConn.WriteControl(websocket.CloseMessage, data, deadline)
+	})
+}
+
+// CloseWithReason sends a close frame and then closes the socket. It is the
+// graceful counterpart to Close for paths that want the client to observe a
+// specific WebSocket close code.
+func (c *Connection) CloseWithReason(code int, reason string) {
+	c.SendCloseFrame(code, reason)
+	c.Close()
+}
+
+// CloseGracefully sends a Going Away close frame and closes the socket.
+func (c *Connection) CloseGracefully() {
+	c.CloseWithReason(websocket.CloseGoingAway, "server shutting down")
 }
 
 // Close closes the connection and cleans up resources.

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (h *Handler) handleRecall(c *Connection, packet *v1.Packet) {
+func (h *Handler) handleRecall(ctx context.Context, c *Connection, packet *v1.Packet) {
 	if c.State() != ConnStateAuthed {
 		h.sendError(c, packet.Seq, v1.Command_CMD_RECALL, 4001, "authentication required")
 		return
@@ -25,7 +25,7 @@ func (h *Handler) handleRecall(c *Connection, packet *v1.Packet) {
 		h.sendError(c, packet.Seq, v1.Command_CMD_RECALL, 4009, "invalid topic")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	sender, err := h.query.MessageSender(ctx, topic, req.TopicSeq)
 	if err != nil || sender != c.UserID() {

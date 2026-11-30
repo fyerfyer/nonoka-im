@@ -172,10 +172,12 @@ func main() {
 			os.Exit(1)
 		}
 		nodeID = lease.ID
-		go lease.KeepAlive(ctx, 5*time.Minute)
+		// Default 10s refresh against a 30s TTL with a 10s safety margin: the
+		// generator stops before Redis can hand this node ID to another process.
+		go lease.KeepAlive(ctx, 0)
 		defer lease.Release(context.Background())
 	}
-	ids := seq.NewIDs(nodeID)
+	ids := seq.NewIDs(nodeID, lease)
 	conversations := imdata.NewConversationRepo(dataLayer.DB(), logger)
 	conversationFlush := 100 * time.Millisecond
 	if bc.Msgworker != nil && bc.Msgworker.GetConversationFlushInterval() != nil {

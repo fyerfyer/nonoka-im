@@ -3,6 +3,7 @@ package seq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -184,10 +185,21 @@ func (g *Generator) pruneRanges() {
 	}
 }
 
-// IDs wraps bwmarrin/snowflake.
-type IDs struct{ node *snowflake.Node }
+// ErrNodeLeaseUnavailable is returned by IDs.NextID after the local lease
+// validity window has elapsed. Callers must stop consuming/generating IDs and
+// let the message be retried by a process that owns a live node ID.
+var ErrNodeLeaseUnavailable = errors.New("snowflake node lease is no longer valid")
 
-func NewIDs(nodeID int64) *IDs {
+// IDs wraps bwmarrin/snowflake.
+type IDs struct {
+	node  *snowflake.Node
+	lease *NodeLease
+}
+
+// NewIDs creates a Snowflake ID generator. An optional lease guards every ID:
+// once its local validity window elapses, NextID returns an error instead of
+// risking a collision with a process that acquired the same node ID.
+func NewIDs(nodeID int64, lease ...*NodeLease) *IDs {
 	normalized := nodeID % 1024
 	if normalized < 0 {
 		normalized += 1024
@@ -196,7 +208,29 @@ func NewIDs(nodeID int64) *IDs {
 	if err != nil {
 		node, _ = snowflake.NewNode(0)
 	}
-	return &IDs{node: node}
+	var guard *NodeLease
+	if len(lease) > 0 {
+		guard = lease[0]
+	}
+	return &IDs{node: node, lease: guard}
 }
 
-func (s *IDs) NextID() int64 { return s.node.Generate().Int64() }
+// NextID generates one ID. With a lease it fails as soon as the local validity
+// deadline passes; without a lease (single-process fixed node ID) it is always
+// valid.
+func (s *IDs) NextID() (int64, error) {
+	if s == nil || s.node == nil {
+		return 0, errors.New("snowflake id generator is not initialized")
+	}
+	if s.lease != nil && !s.lease.Valid() {
+		return 0, fmt.Errorf("%w: node %d", ErrNodeLeaseUnavailable, s.lease.ID)
+	}
+	id := s.node.Generate().Int64()
+	// Re-check after generation: a concurrent CAS miss may have been observed
+	// while the timestamp was being produced. Discarding this ID is safe;
+	// using it after another process reclaimed the node is not.
+	if s.lease != nil && !s.lease.Valid() {
+		return 0, fmt.Errorf("%w: node %d", ErrNodeLeaseUnavailable, s.lease.ID)
+	}
+	return id, nil
+}
