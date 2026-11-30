@@ -141,7 +141,7 @@ func TestMsgWorker_DuplicateMessage_DoesNotAdvanceMaxSeq(t *testing.T) {
 		SenderId:    1,
 		Topic:       topic,
 		MsgType:     int32(v1.MsgType_MSG_TYPE_TEXT),
-		Content:     []byte("duplicate"),
+		Content:     []byte("first"),
 		ClientMsgId: clientMsgID,
 		Timestamp:   time.Now().UnixMilli(),
 	}

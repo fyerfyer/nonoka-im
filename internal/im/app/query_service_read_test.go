@@ -188,7 +188,7 @@ func TestMarkReadIgnoresOwnMessages(t *testing.T) {
 	}
 	repo.cursor[topic] = 10
 	repo.unread[topic] = 1
-	svc := &QueryService{Reader: reader, Conversations: repo}
+	svc := &QueryService{Reader: reader, Conversations: repo, Authorizer: testAuthorizer{}}
 
 	if err := svc.MarkRead(context.Background(), 2, topic, 30); err != nil {
 		t.Fatalf("mark read: %v", err)
