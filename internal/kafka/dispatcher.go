@@ -269,7 +269,21 @@ func (d *keyedDispatcher) stopAndDrain(ctx context.Context) {
 		d.log.Warnf("keyed dispatcher drain timed out; uncommitted messages will be redelivered")
 	}
 	d.stopOnce.Do(func() { close(d.stopCh) })
-	d.wg.Wait()
+
+	// Workers normally exit immediately once stopCh closes. A handler that
+	// ignores its canceled context cannot be killed, so do not let it block
+	// shutdown forever; its completion will be dropped by the stopped commit
+	// tracker and the message redelivered after restart.
+	workersDone := make(chan struct{})
+	go func() {
+		d.wg.Wait()
+		close(workersDone)
+	}()
+	select {
+	case <-workersDone:
+	case <-ctx.Done():
+		d.log.Warnf("keyed dispatcher workers did not exit before drain deadline; abandoning them")
+	}
 
 	// Release any messages that were queued but never dispatched due to the
 	// timeout. They remain uncommitted, so Kafka redelivers them.

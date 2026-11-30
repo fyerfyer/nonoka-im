@@ -14,6 +14,8 @@ import (
 
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/segmentio/kafka-go"
+
+	"nonoka-im/internal/metrics"
 )
 
 // MessageHandler is the callback for processing consumed messages.
@@ -38,19 +40,34 @@ const (
 	defaultCommitBatchSize = 100
 	// defaultCommitInterval is the maximum time between offset commits.
 	defaultCommitInterval = 1 * time.Second
-	// defaultTransientMaxRetries bounds retries of transient infrastructure
-	// failures (deadline/network errors) separately from poison-message
-	// retries. It is intentionally high: a short Mongo/Redis/OpenFGA outage
-	// must not move valid traffic to the DLQ.
-	defaultTransientMaxRetries = 20
+	// unlimitedTransientRetries is the sentinel for retrying transient errors
+	// until the dependency recovers. It is the default so a long outage can
+	// never move valid traffic to the DLQ.
+	unlimitedTransientRetries = -1
 	// defaultTransientBackoff is the base backoff between transient retries.
 	defaultTransientBackoff = time.Second
+	// maxTransientBackoff caps exponential transient retry backoff.
+	maxTransientBackoff = 30 * time.Second
+	// defaultDrainTimeout bounds how long Stop waits for a handler that does
+	// not observe its context. Unresponsive handlers cannot be killed, but the
+	// consumer must not block shutdown indefinitely on them.
+	defaultDrainTimeout = 10 * time.Second
+	// defaultStopWait bounds Stop's wait for Start to finish draining.
+	defaultStopWait = 15 * time.Second
 )
+
+// dlqMessageWriter is the subset of kafka.Writer used for dead-lettering.
+// It is an interface so failure paths can be tested without a broker.
+type dlqMessageWriter interface {
+	WriteMessages(ctx context.Context, msgs ...kafka.Message) error
+	Close() error
+}
 
 // Consumer consumes messages from Kafka.
 type Consumer struct {
 	reader        *kafka.Reader
-	dlqWriter     *kafka.Writer
+	dlqWriter     dlqMessageWriter
+	metrics       *metrics.Metrics
 	handler       MessageHandler
 	batchHandler  BatchMessageHandler
 	batchSize     int
@@ -71,12 +88,13 @@ type Consumer struct {
 	workerCount int
 	maxInflight int
 
-	dispatcher  *keyedDispatcher
-	commits     *commitTracker
-	doneCh      chan struct{}
-	doneOnce    sync.Once
-	lifecycleMu sync.Mutex
-	fetchCancel context.CancelFunc
+	dispatcher    *keyedDispatcher
+	commits       *commitTracker
+	doneCh        chan struct{}
+	doneOnce      sync.Once
+	lifecycleMu   sync.Mutex
+	fetchCancel   context.CancelFunc
+	handlerCancel context.CancelFunc
 
 	// maxRetries is the number of local retry attempts before sending to DLQ.
 	maxRetries int
@@ -88,7 +106,8 @@ type Consumer struct {
 	retryBackoff time.Duration
 
 	// transientMaxRetries bounds retries of transient infra errors independently
-	// from poison attempts. Zero means the default.
+	// from poison attempts. -1 (the default) means retry until the dependency
+	// recovers; a positive value caps the attempts.
 	transientMaxRetries int
 
 	// transientBackoff is the base backoff between transient retries.
@@ -116,7 +135,7 @@ type ConsumerConfig struct {
 	MaxRetries          int           // local retry attempts before DLQ; 0 means DLQ on first failure
 	HandlerTimeout      time.Duration // per-attempt handler timeout
 	RetryBackoff        time.Duration // base backoff between local retries
-	TransientMaxRetries int           // retries for transient infra errors (default 20)
+	TransientMaxRetries int           // transient infra retries; 0/-1 means unlimited (default)
 	TransientBackoff    time.Duration // base backoff between transient retries (default 1s)
 	CommitBatchSize     int           // number of messages to batch before committing offsets
 	CommitFlushInterval time.Duration // maximum time between offset commits
@@ -159,7 +178,9 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		cfg.RetryBackoff = defaultRetryBackoff
 	}
 	if cfg.TransientMaxRetries <= 0 {
-		cfg.TransientMaxRetries = defaultTransientMaxRetries
+		// Zero config means unlimited (the secure default): a Mongo/Redis/
+		// OpenFGA outage must not move valid traffic to the DLQ.
+		cfg.TransientMaxRetries = unlimitedTransientRetries
 	}
 	if cfg.TransientBackoff <= 0 {
 		cfg.TransientBackoff = defaultTransientBackoff
@@ -238,10 +259,15 @@ func (c *Consumer) Start(ctx context.Context) error {
 	// Fetch has its own cancellation handle so Stop can unblock FetchMessage
 	// without closing the reader before in-flight work drains and commits.
 	fetchCtx, fetchCancel := context.WithCancel(ctx)
+	// Handlers get their own context: Stop cancels it so handlers blocked on a
+	// dependency return immediately instead of keeping shutdown hanging.
+	handlerCtx, handlerCancel := context.WithCancel(ctx)
 	c.lifecycleMu.Lock()
 	c.fetchCancel = fetchCancel
+	c.handlerCancel = handlerCancel
 	c.lifecycleMu.Unlock()
 	defer fetchCancel()
+	defer handlerCancel()
 
 	// Readiness must not depend on the first message: an idle topic is still
 	// healthy. Probe topic metadata (and therefore broker connectivity) in the
@@ -272,10 +298,10 @@ func (c *Consumer) Start(ctx context.Context) error {
 			c.commits.complete(msg, ok)
 		},
 		c.log.Logger())
-	c.dispatcher.start(ctx)
+	c.dispatcher.start(handlerCtx)
 
 	defer func() {
-		drainCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		drainCtx, cancel := context.WithTimeout(context.Background(), defaultDrainTimeout)
 		c.dispatcher.stopAndDrain(drainCtx)
 		cancel()
 		c.commits.stop()
@@ -428,11 +454,24 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafka.Message) bool {
 	var lastErr error
 	poisonAttempts := 0
 	transientAttempts := 0
+	dlqClass := DLQClassPoison
 	for {
+		if c.isStopped() || ctx.Err() != nil {
+			// Shutdown started before or during this attempt. Leave the offset
+			// uncommitted so Kafka redelivers it after restart.
+			return false
+		}
+
 		handlerCtx, cancel := context.WithTimeout(ctx, c.handlerTimeout)
 		lastErr = c.invokeHandler(handlerCtx, msg.Key, msg.Value, headers)
 		cancel()
 		if lastErr == nil {
+			if c.isStopped() || ctx.Err() != nil {
+				// The handler may have finished successfully while shutdown
+				// started. Do not commit: at-least-once redelivery is safer
+				// than committing after the consumer has stopped.
+				return false
+			}
 			return true
 		}
 		if c.isStopped() || (errors.Is(lastErr, context.Canceled) && ctx.Err() != nil) {
@@ -442,20 +481,29 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafka.Message) bool {
 		}
 		if isTransientHandlerError(lastErr) {
 			transientAttempts++
-			if transientAttempts > c.transientMaxRetries {
-				c.log.Errorf("transient handler error exceeded %d attempts; parking in DLQ: key=%s err=%v",
+			if c.transientMaxRetries > 0 && transientAttempts > c.transientMaxRetries {
+				dlqClass = DLQClassTransient
+				c.log.Errorf("transient handler error exceeded %d attempts; moving to DLQ: key=%s err=%v",
 					c.transientMaxRetries, string(msg.Key), lastErr)
 				break
+			}
+			if c.metrics != nil {
+				c.metrics.IncKafkaTransientRetry()
 			}
 			backoff := c.transientBackoff * time.Duration(1<<min(transientAttempts-1, 5))
 			if backoff < 100*time.Millisecond {
 				backoff = 100 * time.Millisecond
 			}
-			if backoff > 30*time.Second {
-				backoff = 30 * time.Second
+			if backoff > maxTransientBackoff {
+				backoff = maxTransientBackoff
 			}
-			c.log.Warnf("transient handler error; retrying without consuming poison budget (attempt=%d/%d): key=%s err=%v",
-				transientAttempts, c.transientMaxRetries, string(msg.Key), lastErr)
+			if c.transientMaxRetries > 0 {
+				c.log.Warnf("transient handler error; retrying without consuming poison budget (attempt=%d/%d): key=%s err=%v",
+					transientAttempts, c.transientMaxRetries, string(msg.Key), lastErr)
+			} else {
+				c.log.Warnf("transient handler error; retrying until dependency recovers (attempt=%d unlimited): key=%s err=%v",
+					transientAttempts, string(msg.Key), lastErr)
+			}
 			select {
 			case <-time.After(backoff):
 				continue
@@ -490,7 +538,7 @@ func (c *Consumer) handleMessage(ctx context.Context, msg kafka.Message) bool {
 		break
 	}
 
-	if err := c.handleProcessingError(ctx, msg, headers, lastErr); err != nil {
+	if err := c.handleProcessingError(ctx, msg, headers, dlqClass, lastErr); err != nil {
 		return false
 	}
 	return true
@@ -553,23 +601,29 @@ func (c *Consumer) invokeHandler(ctx context.Context, key, value []byte, headers
 
 // handleProcessingError routes failed messages to DLQ.
 // It returns the DLQ send error so the caller can decide whether to commit offset.
-func (c *Consumer) handleProcessingError(ctx context.Context, msg kafka.Message, headers map[string]string, procErr error) error {
+func (c *Consumer) handleProcessingError(ctx context.Context, msg kafka.Message, headers map[string]string, class string, procErr error) error {
 	retryCount := getRetryCount(headers)
-	c.log.Errorf("handle message failed after retries: key=%s retry_count=%d err=%v",
-		string(msg.Key), retryCount, procErr)
-	return c.sendToDLQ(ctx, msg, retryCount, procErr)
+	c.log.Errorf("handle message failed after retries: key=%s class=%s retry_count=%d err=%v",
+		string(msg.Key), class, retryCount, procErr)
+	return c.sendToDLQ(ctx, msg, retryCount, class, procErr)
 }
 
-// sendToDLQ sends a poison message to the DLQ topic with error metadata.
-// It returns any error encountered while writing to DLQ.
-func (c *Consumer) sendToDLQ(ctx context.Context, msg kafka.Message, retryCount int, procErr error) error {
-	dlqHeaders := make([]kafka.Header, 0, len(msg.Headers)+3)
-	dlqHeaders = append(dlqHeaders, msg.Headers...)
-	dlqHeaders = append(dlqHeaders,
-		kafka.Header{Key: RetryCountHeader, Value: []byte(strconv.Itoa(retryCount))},
-		kafka.Header{Key: DLQReasonHeader, Value: []byte(procErr.Error())},
-		kafka.Header{Key: DLQTimeHeader, Value: []byte(time.Now().UTC().Format(time.RFC3339))},
-	)
+// sendToDLQ sends a failed message to the DLQ topic with classification and
+// source metadata. It returns any error encountered while writing to DLQ; the
+// caller must not commit the offset unless it returns nil.
+func (c *Consumer) sendToDLQ(ctx context.Context, msg kafka.Message, retryCount int, class string, procErr error) error {
+	sourceTopic := msg.Topic
+	if sourceTopic == "" {
+		sourceTopic = c.topic
+	}
+	dlqHeaders := cloneHeaders(msg.Headers)
+	dlqHeaders = upsertHeader(dlqHeaders, RetryCountHeader, strconv.Itoa(retryCount))
+	dlqHeaders = upsertHeader(dlqHeaders, DLQClassHeader, class)
+	dlqHeaders = upsertHeader(dlqHeaders, DLQReasonHeader, procErr.Error())
+	dlqHeaders = upsertHeader(dlqHeaders, DLQTimeHeader, time.Now().UTC().Format(time.RFC3339))
+	dlqHeaders = upsertHeader(dlqHeaders, DLQSourceTopicHeader, sourceTopic)
+	dlqHeaders = upsertHeader(dlqHeaders, DLQSourcePartitionHeader, strconv.Itoa(msg.Partition))
+	dlqHeaders = upsertHeader(dlqHeaders, DLQSourceOffsetHeader, strconv.FormatInt(msg.Offset, 10))
 
 	dlqMsg := kafka.Message{
 		Key:     msg.Key,
@@ -580,7 +634,11 @@ func (c *Consumer) sendToDLQ(ctx context.Context, msg kafka.Message, retryCount 
 	for {
 		err := c.dlqWriter.WriteMessages(ctx, dlqMsg)
 		if err == nil {
-			c.log.Warnf("message sent to DLQ: key=%s retry_count=%d", string(msg.Key), retryCount)
+			if c.metrics != nil {
+				c.metrics.IncKafkaDLQ(class)
+			}
+			c.log.Warnf("message sent to DLQ: key=%s class=%s retry_count=%d source=%s/%d/%d",
+				string(msg.Key), class, retryCount, sourceTopic, msg.Partition, msg.Offset)
 			return nil
 		}
 		c.log.Errorf("send to DLQ failed; will retry: key=%s err=%v", string(msg.Key), err)
@@ -592,6 +650,26 @@ func (c *Consumer) sendToDLQ(ctx context.Context, msg kafka.Message, retryCount 
 			return fmt.Errorf("consumer stopped while sending to DLQ")
 		}
 	}
+}
+
+// cloneHeaders copies kafka headers into a slice that can be modified without
+// touching the fetched message.
+func cloneHeaders(headers []kafka.Header) []kafka.Header {
+	out := make([]kafka.Header, len(headers))
+	copy(out, headers)
+	return out
+}
+
+// upsertHeader replaces an existing header with the same key (so a replayed
+// message never carries conflicting duplicates) and appends it otherwise.
+func upsertHeader(headers []kafka.Header, key, value string) []kafka.Header {
+	for i := range headers {
+		if headers[i].Key == key {
+			headers[i].Value = []byte(value)
+			return headers
+		}
+	}
+	return append(headers, kafka.Header{Key: key, Value: []byte(value)})
 }
 
 // getRetryCount extracts the retry count from message headers.
@@ -607,6 +685,12 @@ func getRetryCount(headers map[string]string) int {
 // SetHandler sets the message handler (useful when handler needs reference to the consumer's owner).
 func (c *Consumer) SetHandler(handler MessageHandler) {
 	c.handler = handler
+}
+
+// SetMetrics attaches Prometheus metrics. Call it before Start; nil disables
+// metric accounting, which keeps existing callers and tests working.
+func (c *Consumer) SetMetrics(m *metrics.Metrics) {
+	c.metrics = m
 }
 
 // SetBatchHandler enables same-key batching. The handler receives up to
@@ -626,27 +710,37 @@ func (c *Consumer) Stop() error {
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
 	})
-	// Unblock FetchMessage without closing the reader yet: Start still needs
-	// the reader to commit the drained low-watermark offsets.
+	// Unblock FetchMessage and cancel handler contexts without closing the
+	// reader yet: Start still needs the reader to commit drained low-watermark
+	// offsets. Canceling handlers is what keeps shutdown bounded when a
+	// dependency call honors its context.
 	c.lifecycleMu.Lock()
 	fetchCancel := c.fetchCancel
+	handlerCancel := c.handlerCancel
 	c.lifecycleMu.Unlock()
 	if fetchCancel != nil {
 		fetchCancel()
+	}
+	if handlerCancel != nil {
+		handlerCancel()
 	}
 	var closeErr error
 	if c.started.Load() {
 		select {
 		case <-c.doneCh:
-		case <-time.After(40 * time.Second):
+		case <-time.After(defaultStopWait):
 			c.log.Warn("consumer stop grace elapsed; uncommitted messages will be redelivered")
 		}
 	}
-	if err := c.reader.Close(); err != nil {
-		closeErr = err
+	if c.reader != nil {
+		if err := c.reader.Close(); err != nil {
+			closeErr = err
+		}
 	}
-	if err := c.dlqWriter.Close(); err != nil && closeErr == nil {
-		closeErr = err
+	if c.dlqWriter != nil {
+		if err := c.dlqWriter.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
 	}
 	return closeErr
 }
