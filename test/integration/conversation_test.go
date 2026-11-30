@@ -132,3 +132,190 @@ func TestConversationUnreadDoesNotCountSequenceGaps(t *testing.T) {
 		t.Fatalf("summary=%+v want last_seq=110 unread=2", conversations[0])
 	}
 }
+
+// TestMarkConversationReadExactUnread covers the gap between allocated topic
+// sequences: reading everything must clear the badge even when seq jumps
+// 10 -> 110, and a partial read must only consume covered messages.
+func TestMarkConversationReadExactUnread(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+	repo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	unreadRepo, ok := repo.(interface {
+		UpsertConversationsWithUnread(context.Context, []int64, *domain.Message, uint64, map[int64]int32) error
+	})
+	if !ok {
+		t.Fatal("conversation repo does not expose the unread-delta path")
+	}
+	query := &imapp.QueryService{Reader: ts.storage, Conversations: repo}
+
+	allTopic := "p2p_8001_8002"
+	all := &domain.Message{
+		ID: 8101, Topic: allTopic, SenderID: 8001, Type: domain.MessageTypeText,
+		Content: []byte("gap tail"), TopicSeq: 110, ClientMsgID: "exact-unread-110",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, all, nil); err != nil {
+		t.Fatalf("save gap message: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8001, 8002}, all, 110, map[int64]int32{8002: 1}); err != nil {
+		t.Fatalf("seed summary: %v", err)
+	}
+	if err := query.MarkRead(ctx, 8002, allTopic, 0); err != nil {
+		t.Fatalf("mark all read: %v", err)
+	}
+	rows, err := repo.ListConversations(ctx, 8002, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastReadSeq != 110 || rows[0].UnreadCount != 0 {
+		t.Fatalf("summary=%+v want last_read_seq=110 unread=0", rows)
+	}
+
+	partialTopic := "p2p_8003_8004"
+	for i, seq := range []uint64{10, 20, 110} {
+		msg := &domain.Message{
+			ID: int64(8200 + i), Topic: partialTopic, SenderID: 8003, Type: domain.MessageTypeText,
+			Content: []byte("msg"), TopicSeq: seq, ClientMsgID: "exact-partial-" + string(rune('a'+i)),
+			Timestamp: time.Now().Unix(),
+		}
+		if _, _, err := ts.storage.SaveP2P(ctx, msg, nil); err != nil {
+			t.Fatalf("save partial message seq=%d: %v", seq, err)
+		}
+		if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8003, 8004}, msg, seq, map[int64]int32{8004: 1}); err != nil {
+			t.Fatalf("seed partial summary seq=%d: %v", seq, err)
+		}
+	}
+	if err := query.MarkRead(ctx, 8004, partialTopic, 20); err != nil {
+		t.Fatalf("mark partial read: %v", err)
+	}
+	rows, err = repo.ListConversations(ctx, 8004, 10, 0)
+	if err != nil {
+		t.Fatalf("list partial: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastReadSeq != 20 || rows[0].UnreadCount != 1 {
+		t.Fatalf("partial summary=%+v want last_read_seq=20 unread=1", rows)
+	}
+	// Out-of-order/duplicate receipts must not move the watermark back or
+	// consume the message above it.
+	if err := query.MarkRead(ctx, 8004, partialTopic, 10); err != nil {
+		t.Fatalf("out-of-order mark read: %v", err)
+	}
+	rows, _ = repo.ListConversations(ctx, 8004, 10, 0)
+	if rows[0].LastReadSeq != 20 || rows[0].UnreadCount != 1 {
+		t.Fatalf("after out-of-order summary=%+v want 20/1", rows[0])
+	}
+	if err := query.MarkRead(ctx, 8004, partialTopic, 0); err != nil {
+		t.Fatalf("mark rest read: %v", err)
+	}
+	rows, _ = repo.ListConversations(ctx, 8004, 10, 0)
+	if rows[0].LastReadSeq != 110 || rows[0].UnreadCount != 0 {
+		t.Fatalf("final summary=%+v want last_read_seq=110 unread=0", rows[0])
+	}
+}
+
+// TestMarkConversationReadBeforeCoalescerInsert covers the first-message race:
+// the read receipt can arrive before the conversation row exists. The read
+// cursor must still be persisted so the coalescer does not later add the
+// already-read message as unread.
+func TestMarkConversationReadBeforeCoalescerInsert(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+	repo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	query := &imapp.QueryService{Reader: ts.storage, Conversations: repo}
+	topic := "p2p_8401_8402"
+
+	first := &domain.Message{
+		ID: 8501, Topic: topic, SenderID: 8401, Type: domain.MessageTypeText,
+		Content: []byte("first"), TopicSeq: 5, ClientMsgID: "read-before-coalescer-1",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, first, nil); err != nil {
+		t.Fatalf("save message: %v", err)
+	}
+	if err := query.MarkRead(ctx, 8402, topic, 0); err != nil {
+		t.Fatalf("mark read before summary: %v", err)
+	}
+	rows, err := repo.ListConversations(ctx, 8402, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastReadSeq != 5 || rows[0].UnreadCount != 0 {
+		t.Fatalf("summary=%+v want last_read_seq=5 unread=0", rows)
+	}
+
+	// A subsequent system read has no conversation summary and must not create
+	// a bogus row.
+	if err := query.MarkRead(ctx, 8402, "sys_8402", 1); err != nil {
+		t.Fatalf("mark system read: %v", err)
+	}
+	rows, err = repo.ListConversations(ctx, 8402, 10, 0)
+	if err != nil {
+		t.Fatalf("list after system: %v", err)
+	}
+	for _, row := range rows {
+		if row.Topic == "sys_8402" {
+			t.Fatalf("system topic created a conversation row: %+v", row)
+		}
+	}
+}
+
+// TestConversationCoalescerDoesNotReaddUnreadAfterMarkRead verifies the
+// upsert guard: a coalesced write that lands after MarkRead must not resurrect
+// unread for messages the user already read, while a genuinely newer message
+// still increments the badge.
+func TestConversationCoalescerDoesNotReaddUnreadAfterMarkRead(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+	repo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	unreadRepo, ok := repo.(interface {
+		UpsertConversationsWithUnread(context.Context, []int64, *domain.Message, uint64, map[int64]int32) error
+	})
+	if !ok {
+		t.Fatal("conversation repo does not expose the unread-delta path")
+	}
+	query := &imapp.QueryService{Reader: ts.storage, Conversations: repo}
+	topic := "p2p_8101_8102"
+
+	first := &domain.Message{
+		ID: 8301, Topic: topic, SenderID: 8101, Type: domain.MessageTypeText,
+		Content: []byte("first"), TopicSeq: 10, ClientMsgID: "coalesce-readd-1",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, first, nil); err != nil {
+		t.Fatalf("save first: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8101, 8102}, first, 10, map[int64]int32{8102: 1}); err != nil {
+		t.Fatalf("seed first: %v", err)
+	}
+	if err := query.MarkRead(ctx, 8102, topic, 10); err != nil {
+		t.Fatalf("mark first read: %v", err)
+	}
+	// A delayed coalescer flush for the same/message seq arrives after the
+	// read receipt; the guard must keep unread at zero.
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8101, 8102}, first, 10, map[int64]int32{8102: 1}); err != nil {
+		t.Fatalf("delayed flush: %v", err)
+	}
+	rows, _ := repo.ListConversations(ctx, 8102, 10, 0)
+	if rows[0].UnreadCount != 0 {
+		t.Fatalf("unread = %d after delayed flush, want 0", rows[0].UnreadCount)
+	}
+
+	newer := &domain.Message{
+		ID: 8302, Topic: topic, SenderID: 8101, Type: domain.MessageTypeText,
+		Content: []byte("newer"), TopicSeq: 110, ClientMsgID: "coalesce-readd-2",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, newer, nil); err != nil {
+		t.Fatalf("save newer: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8101, 8102}, newer, 110, map[int64]int32{8102: 1}); err != nil {
+		t.Fatalf("flush newer: %v", err)
+	}
+	rows, _ = repo.ListConversations(ctx, 8102, 10, 0)
+	if rows[0].LastSeq != 110 || rows[0].UnreadCount != 1 {
+		t.Fatalf("summary=%+v want last_seq=110 unread=1", rows[0])
+	}
+}

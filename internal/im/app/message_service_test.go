@@ -283,6 +283,96 @@ func TestMessageServiceRejectsTooManyMentions(t *testing.T) {
 	}
 }
 
+type canonicalP2PWriter struct {
+	MessageWriter
+	canonicalID  int64
+	canonicalSeq uint64
+	duplicate    bool
+	err          error
+}
+
+func (w *canonicalP2PWriter) SaveP2P(_ context.Context, msg *domain.Message, _ *domain.OutboxEvent) ([]int64, bool, error) {
+	if w.err != nil {
+		return nil, false, w.err
+	}
+	msg.ID = w.canonicalID
+	msg.TopicSeq = w.canonicalSeq
+	return []int64{msg.SenderID, 2}, w.duplicate, nil
+}
+
+func TestHandleIncomingDuplicateUsesCanonicalMessageAndReceiptOnly(t *testing.T) {
+	writer := &canonicalP2PWriter{canonicalID: 501, canonicalSeq: 42, duplicate: true}
+	svc := &MessageService{Writer: writer, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}}
+	result, err := svc.HandleIncoming(context.Background(), domain.Message{
+		Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("hello"), ClientMsgID: "dup-1",
+	})
+	if err != nil {
+		t.Fatalf("handle duplicate: %v", err)
+	}
+	if !result.Duplicate || !result.ReceiptOnly {
+		t.Fatalf("result = %+v, want duplicate receipt-only", result)
+	}
+	if result.Message.ID != 501 || result.Message.TopicSeq != 42 {
+		t.Fatalf("canonical message = %+v, want id/seq 501/42", result.Message)
+	}
+}
+
+type conflictWriter struct{ MessageWriter }
+
+func (w *conflictWriter) SaveP2P(context.Context, *domain.Message, *domain.OutboxEvent) ([]int64, bool, error) {
+	return nil, false, domain.ErrIdempotencyConflict
+}
+
+func TestHandleIncomingWrapsIdempotencyConflict(t *testing.T) {
+	svc := &MessageService{Writer: &conflictWriter{}, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}}
+	_, err := svc.HandleIncoming(context.Background(), domain.Message{
+		Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("x"), ClientMsgID: "c",
+	})
+	if !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("error = %v, want ErrIdempotencyConflict", err)
+	}
+}
+
+type canonicalBatchWriter struct {
+	MessageWriter
+	inserted []int
+}
+
+func (w *canonicalBatchWriter) SaveGroupBatch(_ context.Context, msgs []*domain.Message) ([]int, bool, error) {
+	if len(msgs) > 1 {
+		msgs[1].ID = 900
+		msgs[1].TopicSeq = 5
+	}
+	return w.inserted, false, nil
+}
+
+func (w *canonicalBatchWriter) BackupTopicSeq(context.Context, string, uint64) error { return nil }
+
+func TestHandleIncomingGroupBatchDuplicateIsReceiptOnlyAndCanonical(t *testing.T) {
+	writer := &canonicalBatchWriter{inserted: []int{0}}
+	svc := &MessageService{
+		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}},
+	}
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
+		{Topic: "grp_7", SenderID: 2, Type: domain.MessageTypeText, ClientMsgID: "b"},
+	})
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if results[0].Duplicate || results[0].ReceiptOnly {
+		t.Fatalf("new result = %+v, want push", results[0])
+	}
+	if !results[1].Duplicate || !results[1].ReceiptOnly {
+		t.Fatalf("duplicate result = %+v, want receipt-only", results[1])
+	}
+	if results[1].Message.ID != 900 || results[1].Message.TopicSeq != 5 {
+		t.Fatalf("duplicate message = %+v, want canonical 900/5", results[1].Message)
+	}
+}
+
 type recordingReadStatusReader struct {
 	MessageReader
 	topic string
@@ -293,6 +383,10 @@ func (r *recordingReadStatusReader) UpdateReadStatus(_ context.Context, _ int64,
 	return nil
 }
 
+func (r *recordingReadStatusReader) CountUnreadMessages(context.Context, int64, string, uint64, uint64) (int32, error) {
+	return 0, nil
+}
+
 type recordingConversationRepo struct {
 	ConversationRepository
 	topic string
@@ -301,6 +395,15 @@ type recordingConversationRepo struct {
 func (r *recordingConversationRepo) MarkRead(_ context.Context, _ int64, topic string, _ uint64) error {
 	r.topic = topic
 	return nil
+}
+
+func (r *recordingConversationRepo) ReadCursor(context.Context, int64, string) (uint64, error) {
+	return 0, nil
+}
+
+func (r *recordingConversationRepo) AdvanceRead(_ context.Context, _ int64, topic string, _, _ uint64, _ int32) (bool, error) {
+	r.topic = topic
+	return true, nil
 }
 
 func TestQueryServiceMarkReadNormalizesAndUpdatesConversation(t *testing.T) {

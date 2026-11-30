@@ -43,35 +43,39 @@ const (
 
 // storedMessageRow represents a message stored in MongoDB (read扩散 for groups).
 type storedMessageRow struct {
-	MsgID       int64     `bson:"msg_id"`
-	Topic       string    `bson:"topic"`
-	SenderID    int64     `bson:"sender_id"`
-	MsgType     int32     `bson:"msg_type"`
-	Content     []byte    `bson:"content"`
-	ContentText string    `bson:"content_text,omitempty"`
-	Timestamp   int64     `bson:"timestamp"`
-	TopicSeq    uint64    `bson:"topic_seq"`
-	ClientMsgID string    `bson:"client_msg_id,omitempty"`
-	Recalled    bool      `bson:"recalled,omitempty"`
-	CreatedAt   time.Time `bson:"created_at"`
+	MsgID            int64     `bson:"msg_id"`
+	Topic            string    `bson:"topic"`
+	SenderID         int64     `bson:"sender_id"`
+	MsgType          int32     `bson:"msg_type"`
+	Content          []byte    `bson:"content"`
+	ContentText      string    `bson:"content_text,omitempty"`
+	Timestamp        int64     `bson:"timestamp"`
+	TopicSeq         uint64    `bson:"topic_seq"`
+	ClientMsgID      string    `bson:"client_msg_id,omitempty"`
+	MentionedUserIDs []int64   `bson:"mentioned_user_ids,omitempty"`
+	MentionsTracked  bool      `bson:"mentions_tracked,omitempty"`
+	Recalled         bool      `bson:"recalled,omitempty"`
+	CreatedAt        time.Time `bson:"created_at"`
 }
 
 // inboxMessageRow represents a message in user's inbox (write扩散).
 type inboxMessageRow struct {
-	UserID      int64     `bson:"user_id"`
-	MsgID       int64     `bson:"msg_id"`
-	Topic       string    `bson:"topic"`
-	SenderID    int64     `bson:"sender_id"`
-	MsgType     int32     `bson:"msg_type"`
-	Content     []byte    `bson:"content"`
-	ContentText string    `bson:"content_text,omitempty"`
-	Timestamp   int64     `bson:"timestamp"`
-	TopicSeq    uint64    `bson:"topic_seq"`
-	ClientMsgID string    `bson:"client_msg_id,omitempty"`
-	Recalled    bool      `bson:"recalled,omitempty"`
-	Read        bool      `bson:"read"`
-	DeliveredAt time.Time `bson:"delivered_at,omitempty"`
-	CreatedAt   time.Time `bson:"created_at"`
+	UserID           int64     `bson:"user_id"`
+	MsgID            int64     `bson:"msg_id"`
+	Topic            string    `bson:"topic"`
+	SenderID         int64     `bson:"sender_id"`
+	MsgType          int32     `bson:"msg_type"`
+	Content          []byte    `bson:"content"`
+	ContentText      string    `bson:"content_text,omitempty"`
+	Timestamp        int64     `bson:"timestamp"`
+	TopicSeq         uint64    `bson:"topic_seq"`
+	ClientMsgID      string    `bson:"client_msg_id,omitempty"`
+	MentionedUserIDs []int64   `bson:"mentioned_user_ids,omitempty"`
+	MentionsTracked  bool      `bson:"mentions_tracked,omitempty"`
+	Recalled         bool      `bson:"recalled,omitempty"`
+	Read             bool      `bson:"read"`
+	DeliveredAt      time.Time `bson:"delivered_at,omitempty"`
+	CreatedAt        time.Time `bson:"created_at"`
 }
 
 // topicSeqBackupRow stores the max seq for a topic as a fallback.

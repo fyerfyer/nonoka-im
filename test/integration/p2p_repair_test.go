@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -70,5 +71,31 @@ func TestSaveP2P_OutboxReplayIsDuplicate(t *testing.T) {
 	}
 	if replay.TopicSeq != 7 || replay.ID != 3003 {
 		t.Fatalf("replay canonical id/seq=%d/%d want 3003/7", replay.ID, replay.TopicSeq)
+	}
+}
+
+// TestSaveP2P_ClientIDPayloadConflict ensures a reused idempotency key with a
+// different payload is rejected instead of silently dropping the new message.
+func TestSaveP2P_ClientIDPayloadConflict(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+
+	first := &domain.Message{
+		ID: 5005, Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("original"), TopicSeq: 5, ClientMsgID: "p2p-conflict-1",
+		Timestamp: time.Now().Unix(), MentionedUserIDs: []int64{2},
+	}
+	if _, duplicate, err := ts.storage.SaveP2P(ctx, first, nil); err != nil || duplicate {
+		t.Fatalf("first save duplicate=%v err=%v", duplicate, err)
+	}
+
+	conflict := &domain.Message{
+		ID: 6006, Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("different"), TopicSeq: 105, ClientMsgID: "p2p-conflict-1",
+		Timestamp: time.Now().Unix(), MentionedUserIDs: []int64{2},
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, conflict, nil); !errors.Is(err, domain.ErrIdempotencyConflict) {
+		t.Fatalf("conflict error = %v, want ErrIdempotencyConflict", err)
 	}
 }

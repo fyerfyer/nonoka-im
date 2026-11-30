@@ -372,7 +372,10 @@ func (w *Worker) enqueuePushBatch(results []app.HandleResult) {
 	byTopic := make(map[string][]app.HandleResult)
 	order := make([]string, 0, 1)
 	for _, result := range results {
-		if result.Duplicate {
+		// A plain duplicate has already been fanned out and needs no work. A
+		// receipt-only repair still goes through the push pipeline so the
+		// sender gets a canonical send receipt on the same ordered shard.
+		if result.Duplicate && !result.ReceiptOnly {
 			continue
 		}
 		topic := result.Message.Topic

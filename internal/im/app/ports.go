@@ -26,6 +26,9 @@ var (
 	ErrInvalidGroupName     = errors.New("group name is required")
 	ErrSearchUnavailable    = errors.New("search is not configured")
 	ErrInvalidSearchQuery   = errors.New("search query or has_file filter is required")
+	// ErrIdempotencyConflict is the transport-mappable alias of the domain
+	// conflict returned when a client_msg_id is reused for a different payload.
+	ErrIdempotencyConflict = domain.ErrIdempotencyConflict
 )
 
 // IDGenerator generates globally unique message IDs.
@@ -79,6 +82,7 @@ type MessageReader interface {
 	GetMentionMessages(ctx context.Context, userID int64, topic string, lastSeq uint64, limit int) ([]domain.MentionMessage, error)
 	GetTopicMaxSeq(ctx context.Context, topic string) (uint64, error)
 	GetMessageSender(ctx context.Context, topic string, topicSeq uint64) (int64, error)
+	CountUnreadMessages(ctx context.Context, userID int64, topic string, afterSeq, upToSeq uint64) (int32, error)
 	UpdateDeliveryStatus(ctx context.Context, userID int64, topic string, topicSeq uint64) error
 	UpdateReadStatus(ctx context.Context, userID int64, topic string, upToSeq uint64) error
 	RecallMessage(ctx context.Context, topic string, topicSeq uint64, msgID int64, senderID int64, window time.Duration) error
@@ -126,6 +130,12 @@ type ConversationRepository interface {
 	UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error
 	ListConversations(ctx context.Context, userID int64, limit int32, offset int64) ([]*domain.Conversation, error)
 	MarkRead(ctx context.Context, userID int64, topic string, upToSeq uint64) error
+	// ReadCursor returns the persisted read watermark (0 when no row exists).
+	ReadCursor(ctx context.Context, userID int64, topic string) (lastReadSeq uint64, err error)
+	// AdvanceRead compares-and-swaps last_read_seq from expectedReadSeq to
+	// upToSeq and decrements unread_count by marked. It returns false when the
+	// cursor changed concurrently so the caller can recount and retry.
+	AdvanceRead(ctx context.Context, userID int64, topic string, expectedReadSeq, upToSeq uint64, marked int32) (bool, error)
 }
 
 // ConversationUpdate is one persisted message that should be reflected in the

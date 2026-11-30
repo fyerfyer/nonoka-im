@@ -13,8 +13,9 @@ import (
 )
 
 type recordingBatchPusher struct {
-	mu    sync.Mutex
-	calls [][]*domain.PushMessage
+	mu       sync.Mutex
+	calls    [][]*domain.PushMessage
+	receipts []domain.SendReceipt
 }
 
 func (p *recordingBatchPusher) BatchPushToUsers(context.Context, []int64, *domain.PushMessage) (int32, []int64, error) {
@@ -28,7 +29,10 @@ func (p *recordingBatchPusher) BatchPushMessages(_ context.Context, _ string, ms
 	return int32(len(msgs) * len(userIDs)), nil, nil
 }
 
-func (p *recordingBatchPusher) PushReceiptToUser(context.Context, int64, *domain.SendReceipt) (int32, error) {
+func (p *recordingBatchPusher) PushReceiptToUser(_ context.Context, _ int64, receipt *domain.SendReceipt) (int32, error) {
+	p.mu.Lock()
+	p.receipts = append(p.receipts, *receipt)
+	p.mu.Unlock()
 	return 1, nil
 }
 
@@ -101,6 +105,57 @@ func TestPushLoopDrainsQueuedTasksPerTopic(t *testing.T) {
 		t.Fatalf("second batch size = %d, want 2 messages from grp_b", got)
 	}
 	pusher.mu.Unlock()
+	cancel()
+	w.pushWg.Wait()
+}
+
+// TestEnqueuePushBatchSendsCanonicalReceiptForDuplicate verifies that a
+// duplicate repair is not silently dropped: it skips the fan-out but still
+// reaches the sender as a receipt-only task on the topic-ordered shard.
+func TestEnqueuePushBatchSendsCanonicalReceiptForDuplicate(t *testing.T) {
+	pusher := &recordingBatchPusher{}
+	pushSvc := &app.PushService{Pusher: pusher}
+	w := NewWorker(nil, nil, pushSvc, nil, log.NewStdLogger(io.Discard))
+	shard := make(chan deliveryTask, 4)
+	w.pushShards = []chan deliveryTask{shard}
+
+	w.enqueuePushBatch([]app.HandleResult{{
+		IsGroup: true, Duplicate: true, ReceiptOnly: true,
+		RecipientIDs: []int64{1, 2},
+		Message: domain.Message{
+			ID: 77, Topic: "grp_a", SenderID: 1, Type: domain.MessageTypeText,
+			Content: []byte("x"), TopicSeq: 5, ClientMsgID: "dup",
+		},
+	}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.pushWg.Add(1)
+	go w.pushLoop(ctx, shard)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		pusher.mu.Lock()
+		n := len(pusher.receipts)
+		calls := len(pusher.calls)
+		pusher.mu.Unlock()
+		if n > 0 {
+			if calls != 0 {
+				t.Fatalf("duplicate repair fanned out %d batch calls", calls)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("duplicate repair did not emit a send receipt")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pusher.mu.Lock()
+	receipt := pusher.receipts[0]
+	pusher.mu.Unlock()
+	if receipt.MsgID != 77 || receipt.TopicSeq != 5 || receipt.ClientMsgID != "dup" {
+		t.Fatalf("receipt = %+v, want canonical id/seq", receipt)
+	}
 	cancel()
 	w.pushWg.Wait()
 }

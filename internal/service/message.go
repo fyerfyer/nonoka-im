@@ -46,6 +46,38 @@ func (s *MessageService) SendMessage(ctx context.Context, req *v1.SendMessageReq
 	return &v1.SendMessageReply{ClientMsgId: result.ClientMsgID, Timestamp: result.Timestamp}, nil
 }
 
+func (s *MessageService) GetMessageByClientID(ctx context.Context, req *v1.GetMessageByClientIDRequest) (*v1.SendMessageReply, error) {
+	if req.GetTopic() == "" {
+		return nil, kerrors.BadRequest("TOPIC_REQUIRED", "topic is required")
+	}
+	if req.GetClientMsgId() == "" {
+		return nil, kerrors.BadRequest("CLIENT_MSG_ID_REQUIRED", "client_msg_id is required")
+	}
+	msg, err := s.query.MessageByClientID(ctx, extractUserIDFromContext(ctx), req.GetTopic(), req.GetClientMsgId())
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			return nil, kerrors.NotFound("MESSAGE_NOT_FOUND", "message not found")
+		case errors.Is(err, app.ErrAuthRequired):
+			return nil, kerrors.Unauthorized("AUTH_REQUIRED", "authentication required")
+		case errors.Is(err, app.ErrTopicDenied), errors.Is(err, app.ErrInvalidTopic):
+			return nil, kerrors.Forbidden("FORBIDDEN", "topic access denied")
+		case errors.Is(err, app.ErrIdempotencyConflict):
+			return nil, kerrors.Conflict("CLIENT_MSG_ID_CONFLICT", "client_msg_id conflicts with an existing message")
+		default:
+			s.log.Warnf("get message by client id failed: user_id=%d topic=%s err=%v",
+				extractUserIDFromContext(ctx), req.GetTopic(), err)
+			return nil, kerrors.InternalServer("MESSAGE_LOOKUP_FAILED", "failed to load message")
+		}
+	}
+	return &v1.SendMessageReply{
+		ClientMsgId: msg.ClientMsgID,
+		MsgId:       msg.ID,
+		TopicSeq:    msg.TopicSeq,
+		Timestamp:   msg.Timestamp,
+	}, nil
+}
+
 func (s *MessageService) PullMessages(ctx context.Context, req *v1.PullRequest) (*v1.PullReply, error) {
 	if req.Topic == "" {
 		return &v1.PullReply{}, nil
@@ -123,6 +155,8 @@ func messageError(err error) error {
 		return kerrors.BadRequest("TOO_MANY_MENTIONS", "too many mentioned users")
 	case errors.Is(err, app.ErrDeliveryFailed):
 		return kerrors.InternalServer("DELIVERY_FAILED", "message delivery failed")
+	case errors.Is(err, app.ErrIdempotencyConflict):
+		return kerrors.Conflict("CLIENT_MSG_ID_CONFLICT", "client_msg_id conflicts with an existing message")
 	default:
 		return kerrors.InternalServer("INTERNAL", err.Error())
 	}
