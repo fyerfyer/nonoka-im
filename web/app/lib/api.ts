@@ -275,8 +275,10 @@ export const conversationApi = {
     api.get<ListConversationsReply>(
       `/v1/conversations?limit=${limit}&offset=${offset}`
     ),
-  markRead: (topic: string) =>
-    api.post<unknown>(`/v1/conversations/${encodeURIComponent(topic)}/read`, {}),
+  markRead: (topic: string, upToSeq?: number) =>
+    api.post<unknown>(`/v1/conversations/${encodeURIComponent(topic)}/read`, {
+      upToSeq: upToSeq && upToSeq > 0 ? upToSeq : undefined,
+    }),
 };
 
 export const dispatchApi = {

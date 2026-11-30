@@ -246,7 +246,7 @@ export function useConversation(topic: string | null) {
     if (!topic) return;
     const conv = useChatStore.getState().conversations.get(topic);
     if (!conv || conv.lastSeq === 0 || conv.unreadCount === 0) return;
-    conversationApi.markRead(topic).catch(() => {
+    conversationApi.markRead(topic, conv.lastSeq).catch(() => {
       // ignore
     });
     realtimeClient.sendReadReceipt(topic, conv.lastSeq);
