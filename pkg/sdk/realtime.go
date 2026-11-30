@@ -31,6 +31,11 @@ type RealtimeClient struct {
 	// must surface as a gap on the first push after the socket comes back.
 	seqMu        sync.Mutex
 	lastTopicSeq map[string]uint64
+
+	stats realtimeCounters
+
+	hooksMu sync.RWMutex
+	hooks   RealtimeHooks
 }
 
 // newRealtimeClient constructs the public event layer over the internal
@@ -52,6 +57,7 @@ func newRealtimeClient(cfg Config, httpTransport *apiTransport) *RealtimeClient 
 		subs:         map[uint64]chan RealtimeEvent{},
 		receipts:     map[string]chan *SendReceipt{},
 		lastTopicSeq: map[string]uint64{},
+		hooks:        cfg.Realtime.Hooks,
 	}
 	events, stop := conn.Subscribe()
 	client.stop = stop
@@ -107,7 +113,9 @@ func (c *RealtimeClient) pump(events <-chan rt.Event) {
 			// the first push after reconnect.
 			c.emit(RealtimeEvent{Type: RealtimeDisconnected, Err: event.Err})
 		case rt.EventReconnecting:
+			c.stats.reconnects.Add(1)
 			c.emit(RealtimeEvent{Type: RealtimeReconnecting})
+			c.callOnReconnect()
 		case rt.EventPacket:
 			c.handlePacket(event.Packet)
 		case rt.EventError:
@@ -123,8 +131,20 @@ func (c *RealtimeClient) Events() <-chan RealtimeEvent {
 	return events
 }
 
-// Subscribe returns an independent event channel and a cancel function.
+// Subscribe returns an independent event channel with DefaultSubscriberBuffer
+// capacity and a cancel function.
 func (c *RealtimeClient) Subscribe() (<-chan RealtimeEvent, func()) {
+	return c.SubscribeWithBuffer(DefaultSubscriberBuffer)
+}
+
+// SubscribeWithBuffer returns an independent event channel with the requested
+// capacity and a cancel function. A size <= 0 uses DefaultSubscriberBuffer.
+// Emission never blocks: when a subscriber buffer is full the event is dropped
+// for that subscriber and counted in RealtimeStats.DroppedSubscriptions.
+func (c *RealtimeClient) SubscribeWithBuffer(size int) (<-chan RealtimeEvent, func()) {
+	if size <= 0 {
+		size = DefaultSubscriberBuffer
+	}
 	c.mu.Lock()
 	if c.closed {
 		ch := make(chan RealtimeEvent)
@@ -134,7 +154,7 @@ func (c *RealtimeClient) Subscribe() (<-chan RealtimeEvent, func()) {
 	}
 	c.nextSub++
 	id := c.nextSub
-	ch := make(chan RealtimeEvent, 256)
+	ch := make(chan RealtimeEvent, size)
 	c.subs[id] = ch
 	c.mu.Unlock()
 	cancel := func() {
@@ -248,16 +268,22 @@ func (c *RealtimeClient) nextSeq() uint64 {
 
 func (c *RealtimeClient) emit(event RealtimeEvent) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return
 	}
+	dropped := 0
 	for _, ch := range c.subs {
 		select {
 		case ch <- event:
 		default:
-			// Slow consumers can recover via the run events endpoint.
+			// Never block the WebSocket read path for a slow subscriber.
+			dropped++
 		}
+	}
+	c.mu.Unlock()
+	for i := 0; i < dropped; i++ {
+		c.noteSubscriptionDrop(event)
 	}
 }
 

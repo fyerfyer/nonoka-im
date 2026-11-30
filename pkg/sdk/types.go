@@ -65,13 +65,39 @@ type SendRequest struct {
 
 // SendResult is the server acknowledgement of a message. Confirmed is true
 // only when the durable msg_id/topic_seq receipt was observed (or recovered
-// through pull). HTTP-only acceptance can be successful with Confirmed=false.
+// through lookup). HTTP-only acceptance can be successful with
+// Confirmed=false.
 type SendResult struct {
 	ClientMessageID string
 	MessageID       int64
 	Timestamp       int64
 	TopicSeq        uint64
 	Confirmed       bool
+}
+
+const (
+	// DefaultSendBatchInFlight is the default number of concurrent sends in
+	// SendBatch.
+	DefaultSendBatchInFlight = 8
+	// MaxSendBatchInFlight caps SendBatch concurrency. The WebSocket still has
+	// one write lock, so more in-flight requests only add queueing.
+	MaxSendBatchInFlight = 32
+)
+
+// BatchOptions controls the client-side SendBatch pipeline.
+type BatchOptions struct {
+	// MaxInFlight is the number of concurrent Send calls. <= 0 uses
+	// DefaultSendBatchInFlight; values above MaxSendBatchInFlight are clamped.
+	MaxInFlight int
+}
+
+// BatchSendResult is the outcome of one request in a SendBatch call. Results
+// are returned in request order and Index matches the input position.
+type BatchSendResult struct {
+	Index           int
+	ClientMessageID string
+	Result          *SendResult
+	Err             error
 }
 
 // PullResult is one page of history or offline catch-up messages.

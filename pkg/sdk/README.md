@@ -82,8 +82,8 @@ for _, hit := range result.Hits {
 | --------------- | ------------------------------------------------------------------------------- |
 | `Auth`          | register, login, refresh, logout                                                |
 | `Users`         | search, presence                                                                |
-| `Conversations` | list, mark read, lightweight topic clients                                      |
-| `Messages`      | idempotent send, pull history/offline, topic-scoped keyword search              |
+| `Conversations` | list, mark read, lightweight topic clients, per-topic batch send                |
+| `Messages`      | idempotent send/batch send, client-id lookup, pull history/offline, search      |
 | `Groups`        | create, list, members                                                           |
 | `Files`         | upload, download, share                                                         |
 | `Agents`        | CRUD, draft, publish, restore, versions, shares, runs, tool catalog |
@@ -144,7 +144,43 @@ result, err := client.Messages.Send(ctx, sdk.SendRequest{
     Content: []byte("hello"),
     ClientMessageID: "checkout-42",
 })
+
+// Resolve the sender's own idempotency key without scanning history.
+if result == nil || !result.Confirmed {
+    result, err = client.Messages.GetByClientID(ctx, "p2p_1_2", "checkout-42")
+}
 ```
+
+`Messages.Send` uses `GET /v1/message/by-client-id` to recover a lost send
+receipt; it retries briefly (3 attempts within a 2 second budget) and otherwise
+returns an unconfirmed result. `GetByClientID` is the direct form of that lookup.
+
+### Batch sends
+
+`Messages.SendBatch` pipelines multiple sends while keeping the underlying
+per-connection write path unchanged. `MaxInFlight` defaults to 8 and is capped
+at 32. Each request gets a stable client message ID before it starts, results
+are returned in request order, and a failing item does not discard the other
+results.
+
+```go
+results, err := client.Messages.SendBatch(ctx, []sdk.SendRequest{
+    {Topic: topic, Type: sdk.MessageTypeText, Content: []byte("one")},
+    {Topic: topic, Type: sdk.MessageTypeText, Content: []byte("two")},
+}, sdk.BatchOptions{MaxInFlight: 8})
+if err != nil {
+    // Context canceled before every request was dispatched.
+}
+for _, item := range results {
+    if item.Err != nil {
+        log.Printf("send %d (%s) failed: %v", item.Index, item.ClientMessageID, item.Err)
+        continue
+    }
+    fmt.Println(item.Result.MessageID)
+}
+```
+
+`ConversationClient.SendBatch` fills in the conversation topic for every item.
 
 ## Agent runs
 
@@ -184,8 +220,34 @@ for event := range client.Realtime.Events() {
 }
 ```
 
-One dispatcher reads the WebSocket and fans typed events out to all
-subscriptions, preserving per-topic order.
+`Events()` / `Subscribe()` return a typed event channel; `SubscribeWithBuffer(n)`
+selects a custom buffer (the default is 256). Subscription emission never
+blocks: a full subscriber buffer drops that event for that subscriber only.
+
+`ConversationClient` callbacks (`SetOnMessage`, `SetOnReadReceipt`) do **not**
+run on the WebSocket read path. A keyed dispatcher hashes each topic to one of
+`DispatcherWorkers` bounded queues, so callbacks for the same topic stay
+ordered while different topics can run concurrently. Keep callbacks short and
+hand heavy work (database writes, rendering, network calls) to your own queue.
+`RealtimeConfig.InlineDispatch` is available for tests and special cases but is
+not recommended in production.
+
+### Stats and slow-consumer recovery
+
+```go
+stats := client.Realtime.Stats()
+log.Printf("state=%s reconnects=%d gaps=%d droppedEvents=%d droppedSubs=%d messages=%d receipts=%d",
+    stats.State, stats.Reconnects, stats.Gaps, stats.DroppedEvents,
+    stats.DroppedSubscriptions, stats.ReceivedMessages, stats.SendReceipts)
+client.Realtime.ResetStats()
+```
+
+`DroppedEvents` counts events discarded by a full callback-dispatcher queue;
+`DroppedSubscriptions` counts events missed by a full subscriber buffer. Both
+mean the app may have a hole and should reconcile with `Messages.Sync` /
+`SyncAndMark` (or the run replay endpoint for agent deltas). Optional hooks
+(`RealtimeHooks` / `RealtimeConfig.Hooks`) expose `OnReconnect`, `OnGap` and
+`OnDrop`; they run on SDK goroutines and must not block.
 
 ## Reconnect and gap recovery
 
@@ -212,29 +274,23 @@ for event := range client.Realtime.Events() {
         render(event.Message) // apply in topicSeq order
     case sdk.RealtimeGap:
         // ExpectedSeq is the first missing seq (last contiguous push + 1).
-        msgs, nextSeq, err := client.Messages.Sync(ctx, event.Topic, event.ExpectedSeq-1, 200)
+        conv := client.Conversations.Get(event.Topic)
+        msgs, nextSeq, err := conv.SyncAndMark(ctx, event.ExpectedSeq-1, 200)
         if err == nil {
-            lastSeq := event.ExpectedSeq - 1
             for _, msg := range msgs {
                 apply(msg) // in topicSeq order
-                if msg.TopicSeq > lastSeq {
-                    lastSeq = msg.TopicSeq
-                }
             }
-            // Tell the tracker the hole is filled; the next push after lastSeq
-            // is contiguous, so the SDK does not report the same gap again.
-            // nextSeq is the next pull cursor, not the highest applied seq.
-            client.Realtime.MarkSynced(event.Topic, lastSeq)
             storeCursor(event.Topic, nextSeq)
         }
     }
 }
 ```
 
-`MarkSynced` only advances the tracker (a lower seq is ignored) and emits no
-events. This matters because the tracker otherwise only hears about pushes:
-without it, the next push after the pulled range would report the same hole
-again.
+`ConversationClient.SyncAndMark` calls `Messages.Sync` and advances the gap
+tracker only when the pull succeeds. The tracker otherwise only hears about
+pushes, so without it the next push after the pulled range would report the
+same hole again. `Realtime.MarkSynced(topic, seq)` remains available when you
+own the pull loop; it is monotonic and emits no events.
 
 `client.Messages.Sync(ctx, topic, afterSeq, maxMessages)` (or
 `ConversationClient.Sync`) paginates `/v1/message/pull` until the server reports
@@ -249,10 +305,10 @@ Gap rules:
 - The tracker is per topic and survives reconnects. A message pushed while the
   socket was down leaves a hole, so the first push after reconnect reports it.
   Only closing the client discards the tracker.
-- Only pushes move the tracker automatically. After `Messages.Sync` fills a
-  hole, call `Realtime.MarkSynced(topic, lastAppliedSeq)` (monotonic, no event)
-  so a later push beyond the pulled range is not reported as the same gap
-  again. Pass the highest applied seq, not the `Sync` next-pull cursor.
+- Only pushes move the tracker automatically. Prefer `SyncAndMark`, which marks
+  only after a successful pull. If you call `Messages.Sync` yourself, follow it
+  with `Realtime.MarkSynced(topic, lastAppliedSeq)` (monotonic, no event) so a
+  later push beyond the pulled range is not reported as the same gap again.
 
 ## External bots
 
@@ -269,6 +325,8 @@ Gap rules:
 - Old `ConversationManager` state was removed; `ConversationClient` is a
   stateless topic helper. Callbacks are installed with `SetOnMessage` /
   `SetOnReadReceipt` so they can be changed safely after the client starts.
+  Callbacks now run asynchronously on the keyed dispatcher by default and must
+  not block; set `RealtimeConfig.InlineDispatch` only for tests.
 - Image/file messages use the JSON `MediaContent` contract. Use
   `Messages.SendMedia` or pass the metadata returned by `Files.Upload`.
 - Server-side WebSocket clients behind an `allowed_origins` gateway must set
