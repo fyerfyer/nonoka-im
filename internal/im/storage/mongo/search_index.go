@@ -32,24 +32,62 @@ type searchIndexRow struct {
 	PublishedAt   time.Time     `bson:"published_at,omitempty"`
 }
 
-// enqueueSearchTask must be called inside the same transaction as the message
-// insert. It is a no-op when search is disabled.
+// enqueueSearchTask enqueues one best-effort search task. The task is derived
+// data, so callers do not run it inside the message transaction.
 func (s *Store) enqueueSearchTask(ctx context.Context, msg *domain.Message) error {
 	if !s.searchEnabled || msg == nil {
 		return nil
 	}
-	doc, ok := search.BuildDocument(msg, search.ContentText(msg.GetMsgType(), msg.GetContent()))
-	if !ok {
+	rows, err := buildSearchIndexRows([]*domain.Message{msg}, time.Now())
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
 		return nil
 	}
-	payload, err := search.MarshalDocument(doc)
-	if err != nil {
-		return fmt.Errorf("marshal search document: %w", err)
+	return s.insertSearchTask(ctx, &rows[0])
+}
+
+// enqueueSearchTasksBestEffort enqueues a whole group batch with one
+// InsertMany. Failures are logged and never roll back the committed messages.
+func (s *Store) enqueueSearchTasksBestEffort(ctx context.Context, msgs []*domain.Message) {
+	if !s.searchEnabled || len(msgs) == 0 {
+		return
 	}
-	return s.insertSearchTask(ctx, &searchIndexRow{
-		Op: domain.SearchIndexUpsert, DocID: doc.ID, Payload: payload,
-		Status: domain.SearchIndexPending, NextAttemptAt: time.Now(), CreatedAt: time.Now(),
-	})
+	enqueueCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rows, err := buildSearchIndexRows(msgs, time.Now())
+	if err != nil {
+		s.log.Warnf("build search index tasks failed: count=%d err=%v", len(msgs), err)
+		return
+	}
+	if err := s.insertSearchTasks(enqueueCtx, rows); err != nil {
+		s.log.Warnf("enqueue search index tasks failed: count=%d err=%v", len(rows), err)
+	}
+}
+
+// buildSearchIndexRows builds one pending upsert per indexable message. The
+// returned rows share a timestamp so a batch is ordered consistently.
+func buildSearchIndexRows(msgs []*domain.Message, now time.Time) ([]searchIndexRow, error) {
+	rows := make([]searchIndexRow, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg == nil {
+			continue
+		}
+		doc, ok := search.BuildDocument(msg, search.ContentText(msg.GetMsgType(), msg.GetContent()))
+		if !ok {
+			continue
+		}
+		payload, err := search.MarshalDocument(doc)
+		if err != nil {
+			return nil, fmt.Errorf("marshal search document: %w", err)
+		}
+		rows = append(rows, searchIndexRow{
+			Op: domain.SearchIndexUpsert, DocID: doc.ID, Payload: payload,
+			Status: domain.SearchIndexPending, NextAttemptAt: now, CreatedAt: now,
+		})
+	}
+	return rows, nil
 }
 
 // SearchDocumentState reports the current durable state of a message that a
@@ -87,11 +125,41 @@ func (s *Store) enqueueSearchDelete(ctx context.Context, msgID int64, topic stri
 }
 
 func (s *Store) insertSearchTask(ctx context.Context, row *searchIndexRow) error {
-	_, err := s.collection(CollectionSearchOutbox).InsertOne(ctx, row, options.InsertOne())
-	if err != nil && !mongo.IsDuplicateKeyError(err) {
+	_, err := s.collection(CollectionSearchOutbox).InsertOne(ctx, row)
+	if err != nil && !IsDuplicateError(err) {
 		return fmt.Errorf("enqueue search index task: %w", err)
 	}
 	return nil
+}
+
+// insertSearchTasks writes a batch unordered and treats duplicate keys as
+// idempotent successes. The (op, doc_id) unique index absorbs a retried
+// enqueue while the task is still outstanding.
+func (s *Store) insertSearchTasks(ctx context.Context, rows []searchIndexRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	docs := make([]any, len(rows))
+	for i := range rows {
+		docs[i] = &rows[i]
+	}
+	_, err := s.collection(CollectionSearchOutbox).InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
+	if err == nil {
+		return nil
+	}
+	var bulkErr mongo.BulkWriteException
+	if errors.As(err, &bulkErr) {
+		for i := range bulkErr.WriteErrors {
+			if !IsDuplicateError(bulkErr.WriteErrors[i]) {
+				return fmt.Errorf("enqueue search index tasks: %w", err)
+			}
+		}
+		return nil
+	}
+	if IsDuplicateError(err) {
+		return nil
+	}
+	return fmt.Errorf("enqueue search index tasks: %w", err)
 }
 
 // ClaimSearchIndexTask leases the oldest due task. Replaying a task is safe:

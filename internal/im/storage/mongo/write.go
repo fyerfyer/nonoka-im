@@ -272,10 +272,16 @@ func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]i
 	if err != nil || duplicate {
 		return inserted, duplicate, err
 	}
-	for _, idx := range inserted {
-		if idx >= 0 && idx < len(msgs) {
-			s.enqueueSearchBestEffort(ctx, msgs[idx])
+	if len(inserted) > 0 {
+		batch := make([]*domain.Message, 0, len(inserted))
+		for _, idx := range inserted {
+			if idx >= 0 && idx < len(msgs) {
+				batch = append(batch, msgs[idx])
+			}
 		}
+		// One InsertMany for the whole committed subset instead of one
+		// round-trip per message. Search remains best-effort derived data.
+		s.enqueueSearchTasksBestEffort(ctx, batch)
 	}
 	return inserted, false, nil
 }
