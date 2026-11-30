@@ -1478,6 +1478,9 @@ export namespace api {
                 /** MarkConversationReadRequest topic. */
                 topic: string;
 
+                /** MarkConversationReadRequest upToSeq. */
+                upToSeq: (number|Long);
+
                 /**
                  * Creates a new MarkConversationReadRequest instance using the specified properties.
                  * @param [properties] Properties to set
@@ -1564,6 +1567,9 @@ export namespace api {
 
                     /** MarkConversationReadRequest topic */
                     topic?: (string|null);
+
+                    /** MarkConversationReadRequest upToSeq */
+                    upToSeq?: (number|Long|null);
 
                     /** Unknown fields preserved while decoding when enabled */
                     $unknowns?: Uint8Array[];
@@ -3849,6 +3855,9 @@ export namespace api {
                 /** Calls PullMessages. */
                 pullMessages: api.im.v1.MessageService.PullMessages;
 
+                /** Calls GetMessageByClientID. */
+                getMessageByClientID: api.im.v1.MessageService.GetMessageByClientID;
+
                 /** Calls SearchMessages. */
                 searchMessages: api.im.v1.MessageService.SearchMessages;
             }
@@ -3889,6 +3898,25 @@ export namespace api {
                   readonly path: "/api.im.v1.MessageService/PullMessages";
                   readonly requestType: "PullRequest";
                   readonly responseType: "PullReply";
+                  readonly requestStream: undefined;
+                  readonly responseStream: undefined;
+                };
+
+                /**
+                 * Callback as used by {@link api.im.v1.MessageService#getMessageByClientID}.
+                 * @param error Error, if any
+                 * @param [response] SendMessageReply
+                 */
+                type GetMessageByClientIDCallback = (error: (Error|null), response?: api.im.v1.SendMessageReply) => void;
+
+                /** Calls GetMessageByClientID. */
+                type GetMessageByClientID = {
+                  (request: api.im.v1.IGetMessageByClientIDRequest, callback: api.im.v1.MessageService.GetMessageByClientIDCallback): void;
+                  (request: api.im.v1.IGetMessageByClientIDRequest): Promise<api.im.v1.SendMessageReply>;
+                  readonly name: "GetMessageByClientID";
+                  readonly path: "/api.im.v1.MessageService/GetMessageByClientID";
+                  readonly requestType: "GetMessageByClientIDRequest";
+                  readonly responseType: "SendMessageReply";
                   readonly requestStream: undefined;
                   readonly responseStream: undefined;
                 };
@@ -4209,6 +4237,129 @@ export namespace api {
 
                 /** Shape of a SendMessageReply. */
                 type $Shape = api.im.v1.SendMessageReply.$Properties;
+            }
+
+            /**
+             * Properties of a GetMessageByClientIDRequest.
+             * @deprecated Use api.im.v1.GetMessageByClientIDRequest.$Properties instead.
+             */
+            interface IGetMessageByClientIDRequest extends api.im.v1.GetMessageByClientIDRequest.$Properties {
+            }
+
+            /** Represents a GetMessageByClientIDRequest. */
+            class GetMessageByClientIDRequest {
+
+                /**
+                 * Constructs a new GetMessageByClientIDRequest.
+                 * @param [properties] Properties to set
+                 */
+                constructor(properties?: api.im.v1.GetMessageByClientIDRequest.$Properties);
+
+                /** Unknown fields preserved while decoding when enabled */
+                $unknowns?: Uint8Array[];
+
+                /** GetMessageByClientIDRequest topic. */
+                topic: string;
+
+                /** GetMessageByClientIDRequest clientMsgId. */
+                clientMsgId: string;
+
+                /**
+                 * Creates a new GetMessageByClientIDRequest instance using the specified properties.
+                 * @param [properties] Properties to set
+                 * @returns GetMessageByClientIDRequest instance
+                 */
+                static create(properties: api.im.v1.GetMessageByClientIDRequest.$Shape): api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape;
+                static create(properties?: api.im.v1.GetMessageByClientIDRequest.$Properties): api.im.v1.GetMessageByClientIDRequest;
+
+                /**
+                 * Encodes the specified GetMessageByClientIDRequest message. Does not implicitly {@link api.im.v1.GetMessageByClientIDRequest.verify|verify} messages.
+                 * @param message GetMessageByClientIDRequest message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encode(message: api.im.v1.GetMessageByClientIDRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Encodes the specified GetMessageByClientIDRequest message, length delimited. Does not implicitly {@link api.im.v1.GetMessageByClientIDRequest.verify|verify} messages.
+                 * @param message GetMessageByClientIDRequest message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encodeDelimited(message: api.im.v1.GetMessageByClientIDRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Decodes a GetMessageByClientIDRequest message from the specified reader or buffer.
+                 * @param reader Reader or buffer to decode from
+                 * @param [length] Message length if known beforehand
+                 * @returns {api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape} GetMessageByClientIDRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape;
+
+                /**
+                 * Decodes a GetMessageByClientIDRequest message from the specified reader or buffer, length delimited.
+                 * @param reader Reader or buffer to decode from
+                 * @returns {api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape} GetMessageByClientIDRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape;
+
+                /**
+                 * Verifies a GetMessageByClientIDRequest message.
+                 * @param message Plain object to verify
+                 * @returns `null` if valid, otherwise the reason why it is not
+                 */
+                static verify(message: { [k: string]: any }): (string|null);
+
+                /**
+                 * Creates a GetMessageByClientIDRequest message from a plain object. Also converts values to their respective internal types.
+                 * @param object Plain object
+                 * @returns GetMessageByClientIDRequest
+                 */
+                static fromObject(object: { [k: string]: any }): api.im.v1.GetMessageByClientIDRequest;
+
+                /**
+                 * Creates a plain object from a GetMessageByClientIDRequest message. Also converts values to other types if specified.
+                 * @param message GetMessageByClientIDRequest
+                 * @param [options] Conversion options
+                 * @returns Plain object
+                 */
+                static toObject(message: api.im.v1.GetMessageByClientIDRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+                /**
+                 * Converts this GetMessageByClientIDRequest to JSON.
+                 * @returns JSON object
+                 */
+                toJSON(): { [k: string]: any };
+
+                /**
+                 * Gets the type url for GetMessageByClientIDRequest
+                 * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns The type url
+                 */
+                static getTypeUrl(prefix?: string): string;
+            }
+
+            namespace GetMessageByClientIDRequest {
+
+                /** Properties of a GetMessageByClientIDRequest. */
+                interface $Properties {
+
+                    /** GetMessageByClientIDRequest topic */
+                    topic?: (string|null);
+
+                    /** GetMessageByClientIDRequest clientMsgId */
+                    clientMsgId?: (string|null);
+
+                    /** Unknown fields preserved while decoding when enabled */
+                    $unknowns?: Uint8Array[];
+                }
+
+                /** Shape of a GetMessageByClientIDRequest. */
+                type $Shape = api.im.v1.GetMessageByClientIDRequest.$Properties;
             }
 
             /**
@@ -7535,6 +7686,9 @@ export namespace api {
                 /** Calls BatchPushToUsers. */
                 batchPushToUsers: api.im.v1.PushService.BatchPushToUsers;
 
+                /** Calls BatchPushMessages. */
+                batchPushMessages: api.im.v1.PushService.BatchPushMessages;
+
                 /** Calls PushReceiptToUser. */
                 pushReceiptToUser: api.im.v1.PushService.PushReceiptToUser;
 
@@ -7587,6 +7741,25 @@ export namespace api {
                   readonly path: "/api.im.v1.PushService/BatchPushToUsers";
                   readonly requestType: "BatchPushToUsersRequest";
                   readonly responseType: "BatchPushToUsersReply";
+                  readonly requestStream: undefined;
+                  readonly responseStream: undefined;
+                };
+
+                /**
+                 * Callback as used by {@link api.im.v1.PushService#batchPushMessages}.
+                 * @param error Error, if any
+                 * @param [response] BatchPushMessagesReply
+                 */
+                type BatchPushMessagesCallback = (error: (Error|null), response?: api.im.v1.BatchPushMessagesReply) => void;
+
+                /** Calls BatchPushMessages. */
+                type BatchPushMessages = {
+                  (request: api.im.v1.IBatchPushMessagesRequest, callback: api.im.v1.PushService.BatchPushMessagesCallback): void;
+                  (request: api.im.v1.IBatchPushMessagesRequest): Promise<api.im.v1.BatchPushMessagesReply>;
+                  readonly name: "BatchPushMessages";
+                  readonly path: "/api.im.v1.PushService/BatchPushMessages";
+                  readonly requestType: "BatchPushMessagesRequest";
+                  readonly responseType: "BatchPushMessagesReply";
                   readonly requestStream: undefined;
                   readonly responseStream: undefined;
                 };
@@ -8177,6 +8350,258 @@ export namespace api {
 
                 /** Shape of a BatchPushToUsersReply. */
                 type $Shape = api.im.v1.BatchPushToUsersReply.$Properties;
+            }
+
+            /**
+             * Properties of a BatchPushMessagesRequest.
+             * @deprecated Use api.im.v1.BatchPushMessagesRequest.$Properties instead.
+             */
+            interface IBatchPushMessagesRequest extends api.im.v1.BatchPushMessagesRequest.$Properties {
+            }
+
+            /** Represents a BatchPushMessagesRequest. */
+            class BatchPushMessagesRequest {
+
+                /**
+                 * Constructs a new BatchPushMessagesRequest.
+                 * @param [properties] Properties to set
+                 */
+                constructor(properties?: api.im.v1.BatchPushMessagesRequest.$Properties);
+
+                /** Unknown fields preserved while decoding when enabled */
+                $unknowns?: Uint8Array[];
+
+                /** BatchPushMessagesRequest topic. */
+                topic: string;
+
+                /** BatchPushMessagesRequest messages. */
+                messages: api.im.v1.MessagePush.$Properties[];
+
+                /** BatchPushMessagesRequest userIds. */
+                userIds: (number|Long)[];
+
+                /**
+                 * Creates a new BatchPushMessagesRequest instance using the specified properties.
+                 * @param [properties] Properties to set
+                 * @returns BatchPushMessagesRequest instance
+                 */
+                static create(properties: api.im.v1.BatchPushMessagesRequest.$Shape): api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape;
+                static create(properties?: api.im.v1.BatchPushMessagesRequest.$Properties): api.im.v1.BatchPushMessagesRequest;
+
+                /**
+                 * Encodes the specified BatchPushMessagesRequest message. Does not implicitly {@link api.im.v1.BatchPushMessagesRequest.verify|verify} messages.
+                 * @param message BatchPushMessagesRequest message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encode(message: api.im.v1.BatchPushMessagesRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Encodes the specified BatchPushMessagesRequest message, length delimited. Does not implicitly {@link api.im.v1.BatchPushMessagesRequest.verify|verify} messages.
+                 * @param message BatchPushMessagesRequest message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encodeDelimited(message: api.im.v1.BatchPushMessagesRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Decodes a BatchPushMessagesRequest message from the specified reader or buffer.
+                 * @param reader Reader or buffer to decode from
+                 * @param [length] Message length if known beforehand
+                 * @returns {api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape} BatchPushMessagesRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape;
+
+                /**
+                 * Decodes a BatchPushMessagesRequest message from the specified reader or buffer, length delimited.
+                 * @param reader Reader or buffer to decode from
+                 * @returns {api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape} BatchPushMessagesRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape;
+
+                /**
+                 * Verifies a BatchPushMessagesRequest message.
+                 * @param message Plain object to verify
+                 * @returns `null` if valid, otherwise the reason why it is not
+                 */
+                static verify(message: { [k: string]: any }): (string|null);
+
+                /**
+                 * Creates a BatchPushMessagesRequest message from a plain object. Also converts values to their respective internal types.
+                 * @param object Plain object
+                 * @returns BatchPushMessagesRequest
+                 */
+                static fromObject(object: { [k: string]: any }): api.im.v1.BatchPushMessagesRequest;
+
+                /**
+                 * Creates a plain object from a BatchPushMessagesRequest message. Also converts values to other types if specified.
+                 * @param message BatchPushMessagesRequest
+                 * @param [options] Conversion options
+                 * @returns Plain object
+                 */
+                static toObject(message: api.im.v1.BatchPushMessagesRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+                /**
+                 * Converts this BatchPushMessagesRequest to JSON.
+                 * @returns JSON object
+                 */
+                toJSON(): { [k: string]: any };
+
+                /**
+                 * Gets the type url for BatchPushMessagesRequest
+                 * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns The type url
+                 */
+                static getTypeUrl(prefix?: string): string;
+            }
+
+            namespace BatchPushMessagesRequest {
+
+                /** Properties of a BatchPushMessagesRequest. */
+                interface $Properties {
+
+                    /** BatchPushMessagesRequest topic */
+                    topic?: (string|null);
+
+                    /** BatchPushMessagesRequest messages */
+                    messages?: (api.im.v1.MessagePush.$Properties[]|null);
+
+                    /** BatchPushMessagesRequest userIds */
+                    userIds?: ((number|Long)[]|null);
+
+                    /** Unknown fields preserved while decoding when enabled */
+                    $unknowns?: Uint8Array[];
+                }
+
+                /** Shape of a BatchPushMessagesRequest. */
+                type $Shape = api.im.v1.BatchPushMessagesRequest.$Properties;
+            }
+
+            /**
+             * Properties of a BatchPushMessagesReply.
+             * @deprecated Use api.im.v1.BatchPushMessagesReply.$Properties instead.
+             */
+            interface IBatchPushMessagesReply extends api.im.v1.BatchPushMessagesReply.$Properties {
+            }
+
+            /** Represents a BatchPushMessagesReply. */
+            class BatchPushMessagesReply {
+
+                /**
+                 * Constructs a new BatchPushMessagesReply.
+                 * @param [properties] Properties to set
+                 */
+                constructor(properties?: api.im.v1.BatchPushMessagesReply.$Properties);
+
+                /** Unknown fields preserved while decoding when enabled */
+                $unknowns?: Uint8Array[];
+
+                /** BatchPushMessagesReply totalDelivered. */
+                totalDelivered: number;
+
+                /** BatchPushMessagesReply failedUserIds. */
+                failedUserIds: (number|Long)[];
+
+                /**
+                 * Creates a new BatchPushMessagesReply instance using the specified properties.
+                 * @param [properties] Properties to set
+                 * @returns BatchPushMessagesReply instance
+                 */
+                static create(properties: api.im.v1.BatchPushMessagesReply.$Shape): api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape;
+                static create(properties?: api.im.v1.BatchPushMessagesReply.$Properties): api.im.v1.BatchPushMessagesReply;
+
+                /**
+                 * Encodes the specified BatchPushMessagesReply message. Does not implicitly {@link api.im.v1.BatchPushMessagesReply.verify|verify} messages.
+                 * @param message BatchPushMessagesReply message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encode(message: api.im.v1.BatchPushMessagesReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Encodes the specified BatchPushMessagesReply message, length delimited. Does not implicitly {@link api.im.v1.BatchPushMessagesReply.verify|verify} messages.
+                 * @param message BatchPushMessagesReply message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encodeDelimited(message: api.im.v1.BatchPushMessagesReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Decodes a BatchPushMessagesReply message from the specified reader or buffer.
+                 * @param reader Reader or buffer to decode from
+                 * @param [length] Message length if known beforehand
+                 * @returns {api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape} BatchPushMessagesReply
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape;
+
+                /**
+                 * Decodes a BatchPushMessagesReply message from the specified reader or buffer, length delimited.
+                 * @param reader Reader or buffer to decode from
+                 * @returns {api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape} BatchPushMessagesReply
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape;
+
+                /**
+                 * Verifies a BatchPushMessagesReply message.
+                 * @param message Plain object to verify
+                 * @returns `null` if valid, otherwise the reason why it is not
+                 */
+                static verify(message: { [k: string]: any }): (string|null);
+
+                /**
+                 * Creates a BatchPushMessagesReply message from a plain object. Also converts values to their respective internal types.
+                 * @param object Plain object
+                 * @returns BatchPushMessagesReply
+                 */
+                static fromObject(object: { [k: string]: any }): api.im.v1.BatchPushMessagesReply;
+
+                /**
+                 * Creates a plain object from a BatchPushMessagesReply message. Also converts values to other types if specified.
+                 * @param message BatchPushMessagesReply
+                 * @param [options] Conversion options
+                 * @returns Plain object
+                 */
+                static toObject(message: api.im.v1.BatchPushMessagesReply, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+                /**
+                 * Converts this BatchPushMessagesReply to JSON.
+                 * @returns JSON object
+                 */
+                toJSON(): { [k: string]: any };
+
+                /**
+                 * Gets the type url for BatchPushMessagesReply
+                 * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns The type url
+                 */
+                static getTypeUrl(prefix?: string): string;
+            }
+
+            namespace BatchPushMessagesReply {
+
+                /** Properties of a BatchPushMessagesReply. */
+                interface $Properties {
+
+                    /** BatchPushMessagesReply totalDelivered */
+                    totalDelivered?: (number|null);
+
+                    /** BatchPushMessagesReply failedUserIds */
+                    failedUserIds?: ((number|Long)[]|null);
+
+                    /** Unknown fields preserved while decoding when enabled */
+                    $unknowns?: Uint8Array[];
+                }
+
+                /** Shape of a BatchPushMessagesReply. */
+                type $Shape = api.im.v1.BatchPushMessagesReply.$Properties;
             }
 
             /**

@@ -3561,6 +3561,7 @@ export const api = $root.api = (() => {
                  * Properties of a MarkConversationReadRequest.
                  * @typedef {Object} api.im.v1.MarkConversationReadRequest.$Properties
                  * @property {string|null} [topic] MarkConversationReadRequest topic
+                 * @property {number|Long|null} [upToSeq] MarkConversationReadRequest upToSeq
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
@@ -3601,6 +3602,14 @@ export const api = $root.api = (() => {
                 MarkConversationReadRequest.prototype.topic = "";
 
                 /**
+                 * MarkConversationReadRequest upToSeq.
+                 * @member {number|Long} upToSeq
+                 * @memberof api.im.v1.MarkConversationReadRequest
+                 * @instance
+                 */
+                MarkConversationReadRequest.prototype.upToSeq = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+                /**
                  * Creates a new MarkConversationReadRequest instance using the specified properties.
                  * @function create
                  * @memberof api.im.v1.MarkConversationReadRequest
@@ -3634,6 +3643,8 @@ export const api = $root.api = (() => {
                         throw $Error("max depth exceeded");
                     if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
                         writer.uint32(/* id 1, wireType 2 =*/10).string(message.topic);
+                    if (message.upToSeq != null && $Object.hasOwnProperty.call(message, "upToSeq"))
+                        writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.upToSeq);
                     if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                         for (let i = 0; i < message.$unknowns.length; ++i)
                             writer.raw(message.$unknowns[i]);
@@ -3690,6 +3701,15 @@ export const api = $root.api = (() => {
                                     delete message.topic;
                                 continue;
                             }
+                        case 2: {
+                                if (wireType !== 0)
+                                    break;
+                                if (typeof (value = reader.uint64()) === "object" ? value.low || value.high : value !== 0)
+                                    message.upToSeq = value;
+                                else
+                                    delete message.upToSeq;
+                                continue;
+                            }
                         }
                         reader.skipType(wireType, _depth, tag);
                         if (!reader.discardUnknown) {
@@ -3736,6 +3756,9 @@ export const api = $root.api = (() => {
                     if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
                         if (!$util.isString(message.topic))
                             return "topic: string expected";
+                    if (message.upToSeq != null && $Object.hasOwnProperty.call(message, "upToSeq"))
+                        if (!$util.isInteger(message.upToSeq) && !(message.upToSeq && $util.isInteger(message.upToSeq.low) && $util.isInteger(message.upToSeq.high)))
+                            return "upToSeq: integer|Long expected";
                     return null;
                 };
 
@@ -3760,6 +3783,16 @@ export const api = $root.api = (() => {
                     if (object.topic != null)
                         if (typeof object.topic !== "string" || object.topic.length)
                             message.topic = $String(object.topic);
+                    if (object.upToSeq != null)
+                        if (typeof object.upToSeq === "object" ? object.upToSeq.low || object.upToSeq.high : $Number(object.upToSeq) !== 0)
+                            if ($util.Long)
+                                message.upToSeq = $util.Long.fromValue(object.upToSeq, true);
+                            else if (typeof object.upToSeq === "string")
+                                message.upToSeq = $parseInt(object.upToSeq, 10);
+                            else if (typeof object.upToSeq === "number")
+                                message.upToSeq = object.upToSeq;
+                            else if (typeof object.upToSeq === "object")
+                                message.upToSeq = new $util.LongBits(object.upToSeq.low >>> 0, object.upToSeq.high >>> 0).toNumber(true);
                     return message;
                 };
 
@@ -3780,10 +3813,23 @@ export const api = $root.api = (() => {
                     if (_depth > $util.recursionLimit)
                         throw $Error("max depth exceeded");
                     let object = {};
-                    if (options.defaults)
+                    if (options.defaults) {
                         object.topic = "";
+                        if ($util.Long) {
+                            let long = new $util.Long(0, 0, true);
+                            object.upToSeq = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+                        } else
+                            object.upToSeq = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    }
                     if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
                         object.topic = message.topic;
+                    if (message.upToSeq != null && $Object.hasOwnProperty.call(message, "upToSeq"))
+                        if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                            object.upToSeq = typeof message.upToSeq === "number" ? $BigInt(message.upToSeq) : $util.Long.fromBits(message.upToSeq.low >>> 0, message.upToSeq.high >>> 0, true).toBigInt();
+                        else if (typeof message.upToSeq === "number")
+                            object.upToSeq = options.longs === $String ? $String(message.upToSeq) : message.upToSeq;
+                        else
+                            object.upToSeq = options.longs === $String ? $util.Long.prototype.toString.call(message.upToSeq) : options.longs === $Number ? new $util.LongBits(message.upToSeq.low >>> 0, message.upToSeq.high >>> 0).toNumber(true) : message.upToSeq;
                     return object;
                 };
 
@@ -9307,6 +9353,47 @@ export const api = $root.api = (() => {
                 });
 
                 /**
+                 * Callback as used by {@link api.im.v1.MessageService#getMessageByClientID}.
+                 * @memberof api.im.v1.MessageService
+                 * @typedef GetMessageByClientIDCallback
+                 * @type {function}
+                 * @param {Error|null} error Error, if any
+                 * @param {api.im.v1.SendMessageReply} [response] SendMessageReply
+                 */
+
+                /**
+                 * Calls GetMessageByClientID.
+                 * @memberof api.im.v1.MessageService
+                 * @typedef GetMessageByClientID
+                 * @type {{
+                 *   (request: api.im.v1.IGetMessageByClientIDRequest, callback: api.im.v1.MessageService.GetMessageByClientIDCallback): void;
+                 *   (request: api.im.v1.IGetMessageByClientIDRequest): Promise<api.im.v1.SendMessageReply>;
+                 *   readonly name: "GetMessageByClientID";
+                 *   readonly path: "/api.im.v1.MessageService/GetMessageByClientID";
+                 *   readonly requestType: "GetMessageByClientIDRequest";
+                 *   readonly responseType: "SendMessageReply";
+                 *   readonly requestStream: undefined;
+                 *   readonly responseStream: undefined;
+                 * }}
+                 */
+
+                /**
+                 * Calls GetMessageByClientID.
+                 * @name api.im.v1.MessageService#getMessageByClientID
+                 * @type {api.im.v1.MessageService.GetMessageByClientID}
+                 */
+                $Object.defineProperties(MessageService.prototype.getMessageByClientID = function(request, callback) {
+                    return $protobuf.rpc.Service.prototype.rpcCall.call(this, MessageService.prototype.getMessageByClientID, $root.api.im.v1.GetMessageByClientIDRequest, $root.api.im.v1.SendMessageReply, request, callback);
+                }, {
+                    name: { value: "GetMessageByClientID" },
+                    path: { value: "/api.im.v1.MessageService/GetMessageByClientID" },
+                    requestType: { value: "GetMessageByClientIDRequest" },
+                    responseType: { value: "SendMessageReply" },
+                    requestStream: { value: $undefined },
+                    responseStream: { value: $undefined }
+                });
+
+                /**
                  * Callback as used by {@link api.im.v1.MessageService#searchMessages}.
                  * @memberof api.im.v1.MessageService
                  * @typedef SearchMessagesCallback
@@ -10227,6 +10314,296 @@ export const api = $root.api = (() => {
                 };
 
                 return SendMessageReply;
+            })();
+
+            v1.GetMessageByClientIDRequest = (function() {
+
+                /**
+                 * Properties of a GetMessageByClientIDRequest.
+                 * @typedef {Object} api.im.v1.GetMessageByClientIDRequest.$Properties
+                 * @property {string|null} [topic] GetMessageByClientIDRequest topic
+                 * @property {string|null} [clientMsgId] GetMessageByClientIDRequest clientMsgId
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of a GetMessageByClientIDRequest.
+                 * @memberof api.im.v1
+                 * @interface IGetMessageByClientIDRequest
+                 * @augments api.im.v1.GetMessageByClientIDRequest.$Properties
+                 * @deprecated Use api.im.v1.GetMessageByClientIDRequest.$Properties instead.
+                 */
+
+                /**
+                 * Shape of a GetMessageByClientIDRequest.
+                 * @typedef {api.im.v1.GetMessageByClientIDRequest.$Properties} api.im.v1.GetMessageByClientIDRequest.$Shape
+                 */
+
+                /**
+                 * Constructs a new GetMessageByClientIDRequest.
+                 * @memberof api.im.v1
+                 * @classdesc Represents a GetMessageByClientIDRequest.
+                 * @constructor
+                 * @param {api.im.v1.GetMessageByClientIDRequest.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const GetMessageByClientIDRequest = function (properties) {
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * GetMessageByClientIDRequest topic.
+                 * @member {string} topic
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @instance
+                 */
+                GetMessageByClientIDRequest.prototype.topic = "";
+
+                /**
+                 * GetMessageByClientIDRequest clientMsgId.
+                 * @member {string} clientMsgId
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @instance
+                 */
+                GetMessageByClientIDRequest.prototype.clientMsgId = "";
+
+                /**
+                 * Creates a new GetMessageByClientIDRequest instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {api.im.v1.GetMessageByClientIDRequest.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.GetMessageByClientIDRequest} GetMessageByClientIDRequest instance
+                 * @type {{
+                 *   (properties: api.im.v1.GetMessageByClientIDRequest.$Shape): api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape;
+                 *   (properties?: api.im.v1.GetMessageByClientIDRequest.$Properties): api.im.v1.GetMessageByClientIDRequest;
+                 * }}
+                 */
+                GetMessageByClientIDRequest.create = function(properties) {
+                    return new GetMessageByClientIDRequest(properties);
+                };
+
+                /**
+                 * Encodes the specified GetMessageByClientIDRequest message. Does not implicitly {@link api.im.v1.GetMessageByClientIDRequest.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {api.im.v1.GetMessageByClientIDRequest.$Properties} message GetMessageByClientIDRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                GetMessageByClientIDRequest.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        writer.uint32(/* id 1, wireType 2 =*/10).string(message.topic);
+                    if (message.clientMsgId != null && $Object.hasOwnProperty.call(message, "clientMsgId"))
+                        writer.uint32(/* id 2, wireType 2 =*/18).string(message.clientMsgId);
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified GetMessageByClientIDRequest message, length delimited. Does not implicitly {@link api.im.v1.GetMessageByClientIDRequest.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {api.im.v1.GetMessageByClientIDRequest.$Properties} message GetMessageByClientIDRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                GetMessageByClientIDRequest.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes a GetMessageByClientIDRequest message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape} GetMessageByClientIDRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                GetMessageByClientIDRequest.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.GetMessageByClientIDRequest(), value;
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 2)
+                                    break;
+                                if ((value = reader.stringVerify()).length)
+                                    message.topic = value;
+                                else
+                                    delete message.topic;
+                                continue;
+                            }
+                        case 2: {
+                                if (wireType !== 2)
+                                    break;
+                                if ((value = reader.stringVerify()).length)
+                                    message.clientMsgId = value;
+                                else
+                                    delete message.clientMsgId;
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes a GetMessageByClientIDRequest message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.GetMessageByClientIDRequest & api.im.v1.GetMessageByClientIDRequest.$Shape} GetMessageByClientIDRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                GetMessageByClientIDRequest.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies a GetMessageByClientIDRequest message.
+                 * @function verify
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                GetMessageByClientIDRequest.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        if (!$util.isString(message.topic))
+                            return "topic: string expected";
+                    if (message.clientMsgId != null && $Object.hasOwnProperty.call(message, "clientMsgId"))
+                        if (!$util.isString(message.clientMsgId))
+                            return "clientMsgId: string expected";
+                    return null;
+                };
+
+                /**
+                 * Creates a GetMessageByClientIDRequest message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.GetMessageByClientIDRequest} GetMessageByClientIDRequest
+                 */
+                GetMessageByClientIDRequest.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.GetMessageByClientIDRequest)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.GetMessageByClientIDRequest: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.GetMessageByClientIDRequest();
+                    if (object.topic != null)
+                        if (typeof object.topic !== "string" || object.topic.length)
+                            message.topic = $String(object.topic);
+                    if (object.clientMsgId != null)
+                        if (typeof object.clientMsgId !== "string" || object.clientMsgId.length)
+                            message.clientMsgId = $String(object.clientMsgId);
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from a GetMessageByClientIDRequest message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {api.im.v1.GetMessageByClientIDRequest} message GetMessageByClientIDRequest
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                GetMessageByClientIDRequest.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.defaults) {
+                        object.topic = "";
+                        object.clientMsgId = "";
+                    }
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        object.topic = message.topic;
+                    if (message.clientMsgId != null && $Object.hasOwnProperty.call(message, "clientMsgId"))
+                        object.clientMsgId = message.clientMsgId;
+                    return object;
+                };
+
+                /**
+                 * Converts this GetMessageByClientIDRequest to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                GetMessageByClientIDRequest.prototype.toJSON = function() {
+                    return GetMessageByClientIDRequest.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for GetMessageByClientIDRequest
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.GetMessageByClientIDRequest
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                GetMessageByClientIDRequest.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.GetMessageByClientIDRequest";
+                };
+
+                return GetMessageByClientIDRequest;
             })();
 
             v1.MessagePush = (function() {
@@ -20764,6 +21141,47 @@ export const api = $root.api = (() => {
                 });
 
                 /**
+                 * Callback as used by {@link api.im.v1.PushService#batchPushMessages}.
+                 * @memberof api.im.v1.PushService
+                 * @typedef BatchPushMessagesCallback
+                 * @type {function}
+                 * @param {Error|null} error Error, if any
+                 * @param {api.im.v1.BatchPushMessagesReply} [response] BatchPushMessagesReply
+                 */
+
+                /**
+                 * Calls BatchPushMessages.
+                 * @memberof api.im.v1.PushService
+                 * @typedef BatchPushMessages
+                 * @type {{
+                 *   (request: api.im.v1.IBatchPushMessagesRequest, callback: api.im.v1.PushService.BatchPushMessagesCallback): void;
+                 *   (request: api.im.v1.IBatchPushMessagesRequest): Promise<api.im.v1.BatchPushMessagesReply>;
+                 *   readonly name: "BatchPushMessages";
+                 *   readonly path: "/api.im.v1.PushService/BatchPushMessages";
+                 *   readonly requestType: "BatchPushMessagesRequest";
+                 *   readonly responseType: "BatchPushMessagesReply";
+                 *   readonly requestStream: undefined;
+                 *   readonly responseStream: undefined;
+                 * }}
+                 */
+
+                /**
+                 * Calls BatchPushMessages.
+                 * @name api.im.v1.PushService#batchPushMessages
+                 * @type {api.im.v1.PushService.BatchPushMessages}
+                 */
+                $Object.defineProperties(PushService.prototype.batchPushMessages = function(request, callback) {
+                    return $protobuf.rpc.Service.prototype.rpcCall.call(this, PushService.prototype.batchPushMessages, $root.api.im.v1.BatchPushMessagesRequest, $root.api.im.v1.BatchPushMessagesReply, request, callback);
+                }, {
+                    name: { value: "BatchPushMessages" },
+                    path: { value: "/api.im.v1.PushService/BatchPushMessages" },
+                    requestType: { value: "BatchPushMessagesRequest" },
+                    responseType: { value: "BatchPushMessagesReply" },
+                    requestStream: { value: $undefined },
+                    responseStream: { value: $undefined }
+                });
+
+                /**
                  * Callback as used by {@link api.im.v1.PushService#pushReceiptToUser}.
                  * @memberof api.im.v1.PushService
                  * @typedef PushReceiptToUserCallback
@@ -22217,6 +22635,703 @@ export const api = $root.api = (() => {
                 };
 
                 return BatchPushToUsersReply;
+            })();
+
+            v1.BatchPushMessagesRequest = (function() {
+
+                /**
+                 * Properties of a BatchPushMessagesRequest.
+                 * @typedef {Object} api.im.v1.BatchPushMessagesRequest.$Properties
+                 * @property {string|null} [topic] BatchPushMessagesRequest topic
+                 * @property {Array.<api.im.v1.MessagePush.$Properties>|null} [messages] BatchPushMessagesRequest messages
+                 * @property {Array.<number|Long>|null} [userIds] BatchPushMessagesRequest userIds
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of a BatchPushMessagesRequest.
+                 * @memberof api.im.v1
+                 * @interface IBatchPushMessagesRequest
+                 * @augments api.im.v1.BatchPushMessagesRequest.$Properties
+                 * @deprecated Use api.im.v1.BatchPushMessagesRequest.$Properties instead.
+                 */
+
+                /**
+                 * Shape of a BatchPushMessagesRequest.
+                 * @typedef {api.im.v1.BatchPushMessagesRequest.$Properties} api.im.v1.BatchPushMessagesRequest.$Shape
+                 */
+
+                /**
+                 * Constructs a new BatchPushMessagesRequest.
+                 * @memberof api.im.v1
+                 * @classdesc Represents a BatchPushMessagesRequest.
+                 * @constructor
+                 * @param {api.im.v1.BatchPushMessagesRequest.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const BatchPushMessagesRequest = function (properties) {
+                    this.messages = [];
+                    this.userIds = [];
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * BatchPushMessagesRequest topic.
+                 * @member {string} topic
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @instance
+                 */
+                BatchPushMessagesRequest.prototype.topic = "";
+
+                /**
+                 * BatchPushMessagesRequest messages.
+                 * @member {Array.<api.im.v1.MessagePush.$Properties>} messages
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @instance
+                 */
+                BatchPushMessagesRequest.prototype.messages = $util.emptyArray;
+
+                /**
+                 * BatchPushMessagesRequest userIds.
+                 * @member {Array.<number|Long>} userIds
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @instance
+                 */
+                BatchPushMessagesRequest.prototype.userIds = $util.emptyArray;
+
+                /**
+                 * Creates a new BatchPushMessagesRequest instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesRequest.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.BatchPushMessagesRequest} BatchPushMessagesRequest instance
+                 * @type {{
+                 *   (properties: api.im.v1.BatchPushMessagesRequest.$Shape): api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape;
+                 *   (properties?: api.im.v1.BatchPushMessagesRequest.$Properties): api.im.v1.BatchPushMessagesRequest;
+                 * }}
+                 */
+                BatchPushMessagesRequest.create = function(properties) {
+                    return new BatchPushMessagesRequest(properties);
+                };
+
+                /**
+                 * Encodes the specified BatchPushMessagesRequest message. Does not implicitly {@link api.im.v1.BatchPushMessagesRequest.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesRequest.$Properties} message BatchPushMessagesRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                BatchPushMessagesRequest.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        writer.uint32(/* id 1, wireType 2 =*/10).string(message.topic);
+                    if (message.messages != null && message.messages.length)
+                        for (let i = 0; i < message.messages.length; ++i)
+                            $root.api.im.v1.MessagePush.encode(message.messages[i], writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+                    if (message.userIds != null && message.userIds.length) {
+                        writer.uint32(/* id 3, wireType 2 =*/26).fork();
+                        for (let i = 0; i < message.userIds.length; ++i)
+                            writer.int64(message.userIds[i]);
+                        writer.ldelim();
+                    }
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified BatchPushMessagesRequest message, length delimited. Does not implicitly {@link api.im.v1.BatchPushMessagesRequest.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesRequest.$Properties} message BatchPushMessagesRequest message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                BatchPushMessagesRequest.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes a BatchPushMessagesRequest message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape} BatchPushMessagesRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                BatchPushMessagesRequest.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.BatchPushMessagesRequest(), value;
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 2)
+                                    break;
+                                if ((value = reader.stringVerify()).length)
+                                    message.topic = value;
+                                else
+                                    delete message.topic;
+                                continue;
+                            }
+                        case 2: {
+                                if (wireType !== 2)
+                                    break;
+                                if (!(message.messages && message.messages.length))
+                                    message.messages = [];
+                                message.messages.push($root.api.im.v1.MessagePush.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                                continue;
+                            }
+                        case 3: {
+                                if (wireType === 2) {
+                                    if (!(message.userIds && message.userIds.length))
+                                        message.userIds = [];
+                                    let end2 = reader.uint32() + reader.pos;
+                                    while (reader.pos < end2)
+                                        message.userIds.push(reader.int64());
+                                    continue;
+                                }
+                                if (wireType !== 0)
+                                    break;
+                                if (!(message.userIds && message.userIds.length))
+                                    message.userIds = [];
+                                message.userIds.push(reader.int64());
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes a BatchPushMessagesRequest message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.BatchPushMessagesRequest & api.im.v1.BatchPushMessagesRequest.$Shape} BatchPushMessagesRequest
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                BatchPushMessagesRequest.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies a BatchPushMessagesRequest message.
+                 * @function verify
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                BatchPushMessagesRequest.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        if (!$util.isString(message.topic))
+                            return "topic: string expected";
+                    if (message.messages != null && $Object.hasOwnProperty.call(message, "messages")) {
+                        if (!$Array.isArray(message.messages))
+                            return "messages: array expected";
+                        for (let i = 0; i < message.messages.length; ++i) {
+                            let error = $root.api.im.v1.MessagePush.verify(message.messages[i], _depth + 1);
+                            if (error)
+                                return "messages." + error;
+                        }
+                    }
+                    if (message.userIds != null && $Object.hasOwnProperty.call(message, "userIds")) {
+                        if (!$Array.isArray(message.userIds))
+                            return "userIds: array expected";
+                        for (let i = 0; i < message.userIds.length; ++i)
+                            if (!$util.isInteger(message.userIds[i]) && !(message.userIds[i] && $util.isInteger(message.userIds[i].low) && $util.isInteger(message.userIds[i].high)))
+                                return "userIds: integer|Long[] expected";
+                    }
+                    return null;
+                };
+
+                /**
+                 * Creates a BatchPushMessagesRequest message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.BatchPushMessagesRequest} BatchPushMessagesRequest
+                 */
+                BatchPushMessagesRequest.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.BatchPushMessagesRequest)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.BatchPushMessagesRequest: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.BatchPushMessagesRequest();
+                    if (object.topic != null)
+                        if (typeof object.topic !== "string" || object.topic.length)
+                            message.topic = $String(object.topic);
+                    if (object.messages) {
+                        if (!$Array.isArray(object.messages))
+                            throw $TypeError(".api.im.v1.BatchPushMessagesRequest.messages: array expected");
+                        message.messages = $Array(object.messages.length);
+                        for (let i = 0; i < object.messages.length; ++i) {
+                            if (!$util.isObject(object.messages[i]))
+                                throw $TypeError(".api.im.v1.BatchPushMessagesRequest.messages: object expected");
+                            message.messages[i] = $root.api.im.v1.MessagePush.fromObject(object.messages[i], _depth + 1);
+                        }
+                    }
+                    if (object.userIds) {
+                        if (!$Array.isArray(object.userIds))
+                            throw $TypeError(".api.im.v1.BatchPushMessagesRequest.userIds: array expected");
+                        message.userIds = $Array(object.userIds.length);
+                        for (let i = 0; i < object.userIds.length; ++i)
+                            if ($util.Long)
+                                message.userIds[i] = $util.Long.fromValue(object.userIds[i], false);
+                            else if (typeof object.userIds[i] === "string")
+                                message.userIds[i] = $parseInt(object.userIds[i], 10);
+                            else if (typeof object.userIds[i] === "number")
+                                message.userIds[i] = object.userIds[i];
+                            else if (typeof object.userIds[i] === "object")
+                                message.userIds[i] = new $util.LongBits(object.userIds[i].low >>> 0, object.userIds[i].high >>> 0).toNumber();
+                    }
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from a BatchPushMessagesRequest message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesRequest} message BatchPushMessagesRequest
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                BatchPushMessagesRequest.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.arrays || options.defaults) {
+                        object.messages = [];
+                        object.userIds = [];
+                    }
+                    if (options.defaults)
+                        object.topic = "";
+                    if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
+                        object.topic = message.topic;
+                    if (message.messages && message.messages.length) {
+                        object.messages = $Array(message.messages.length);
+                        for (let j = 0; j < message.messages.length; ++j)
+                            object.messages[j] = $root.api.im.v1.MessagePush.toObject(message.messages[j], options, _depth + 1);
+                    }
+                    if (message.userIds && message.userIds.length) {
+                        object.userIds = $Array(message.userIds.length);
+                        for (let j = 0; j < message.userIds.length; ++j)
+                            if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                                object.userIds[j] = typeof message.userIds[j] === "number" ? $BigInt(message.userIds[j]) : $util.Long.fromBits(message.userIds[j].low >>> 0, message.userIds[j].high >>> 0, false).toBigInt();
+                            else if (typeof message.userIds[j] === "number")
+                                object.userIds[j] = options.longs === $String ? $String(message.userIds[j]) : message.userIds[j];
+                            else
+                                object.userIds[j] = options.longs === $String ? $util.Long.prototype.toString.call(message.userIds[j]) : options.longs === $Number ? new $util.LongBits(message.userIds[j].low >>> 0, message.userIds[j].high >>> 0).toNumber() : message.userIds[j];
+                    }
+                    return object;
+                };
+
+                /**
+                 * Converts this BatchPushMessagesRequest to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                BatchPushMessagesRequest.prototype.toJSON = function() {
+                    return BatchPushMessagesRequest.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for BatchPushMessagesRequest
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.BatchPushMessagesRequest
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                BatchPushMessagesRequest.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.BatchPushMessagesRequest";
+                };
+
+                return BatchPushMessagesRequest;
+            })();
+
+            v1.BatchPushMessagesReply = (function() {
+
+                /**
+                 * Properties of a BatchPushMessagesReply.
+                 * @typedef {Object} api.im.v1.BatchPushMessagesReply.$Properties
+                 * @property {number|null} [totalDelivered] BatchPushMessagesReply totalDelivered
+                 * @property {Array.<number|Long>|null} [failedUserIds] BatchPushMessagesReply failedUserIds
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of a BatchPushMessagesReply.
+                 * @memberof api.im.v1
+                 * @interface IBatchPushMessagesReply
+                 * @augments api.im.v1.BatchPushMessagesReply.$Properties
+                 * @deprecated Use api.im.v1.BatchPushMessagesReply.$Properties instead.
+                 */
+
+                /**
+                 * Shape of a BatchPushMessagesReply.
+                 * @typedef {api.im.v1.BatchPushMessagesReply.$Properties} api.im.v1.BatchPushMessagesReply.$Shape
+                 */
+
+                /**
+                 * Constructs a new BatchPushMessagesReply.
+                 * @memberof api.im.v1
+                 * @classdesc Represents a BatchPushMessagesReply.
+                 * @constructor
+                 * @param {api.im.v1.BatchPushMessagesReply.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const BatchPushMessagesReply = function (properties) {
+                    this.failedUserIds = [];
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * BatchPushMessagesReply totalDelivered.
+                 * @member {number} totalDelivered
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @instance
+                 */
+                BatchPushMessagesReply.prototype.totalDelivered = 0;
+
+                /**
+                 * BatchPushMessagesReply failedUserIds.
+                 * @member {Array.<number|Long>} failedUserIds
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @instance
+                 */
+                BatchPushMessagesReply.prototype.failedUserIds = $util.emptyArray;
+
+                /**
+                 * Creates a new BatchPushMessagesReply instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesReply.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.BatchPushMessagesReply} BatchPushMessagesReply instance
+                 * @type {{
+                 *   (properties: api.im.v1.BatchPushMessagesReply.$Shape): api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape;
+                 *   (properties?: api.im.v1.BatchPushMessagesReply.$Properties): api.im.v1.BatchPushMessagesReply;
+                 * }}
+                 */
+                BatchPushMessagesReply.create = function(properties) {
+                    return new BatchPushMessagesReply(properties);
+                };
+
+                /**
+                 * Encodes the specified BatchPushMessagesReply message. Does not implicitly {@link api.im.v1.BatchPushMessagesReply.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesReply.$Properties} message BatchPushMessagesReply message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                BatchPushMessagesReply.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.totalDelivered != null && $Object.hasOwnProperty.call(message, "totalDelivered"))
+                        writer.uint32(/* id 1, wireType 0 =*/8).int32(message.totalDelivered);
+                    if (message.failedUserIds != null && message.failedUserIds.length) {
+                        writer.uint32(/* id 2, wireType 2 =*/18).fork();
+                        for (let i = 0; i < message.failedUserIds.length; ++i)
+                            writer.int64(message.failedUserIds[i]);
+                        writer.ldelim();
+                    }
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified BatchPushMessagesReply message, length delimited. Does not implicitly {@link api.im.v1.BatchPushMessagesReply.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesReply.$Properties} message BatchPushMessagesReply message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                BatchPushMessagesReply.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes a BatchPushMessagesReply message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape} BatchPushMessagesReply
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                BatchPushMessagesReply.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.BatchPushMessagesReply(), value;
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 0)
+                                    break;
+                                if (value = reader.int32())
+                                    message.totalDelivered = value;
+                                else
+                                    delete message.totalDelivered;
+                                continue;
+                            }
+                        case 2: {
+                                if (wireType === 2) {
+                                    if (!(message.failedUserIds && message.failedUserIds.length))
+                                        message.failedUserIds = [];
+                                    let end2 = reader.uint32() + reader.pos;
+                                    while (reader.pos < end2)
+                                        message.failedUserIds.push(reader.int64());
+                                    continue;
+                                }
+                                if (wireType !== 0)
+                                    break;
+                                if (!(message.failedUserIds && message.failedUserIds.length))
+                                    message.failedUserIds = [];
+                                message.failedUserIds.push(reader.int64());
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes a BatchPushMessagesReply message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.BatchPushMessagesReply & api.im.v1.BatchPushMessagesReply.$Shape} BatchPushMessagesReply
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                BatchPushMessagesReply.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies a BatchPushMessagesReply message.
+                 * @function verify
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                BatchPushMessagesReply.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.totalDelivered != null && $Object.hasOwnProperty.call(message, "totalDelivered"))
+                        if (!$util.isInteger(message.totalDelivered))
+                            return "totalDelivered: integer expected";
+                    if (message.failedUserIds != null && $Object.hasOwnProperty.call(message, "failedUserIds")) {
+                        if (!$Array.isArray(message.failedUserIds))
+                            return "failedUserIds: array expected";
+                        for (let i = 0; i < message.failedUserIds.length; ++i)
+                            if (!$util.isInteger(message.failedUserIds[i]) && !(message.failedUserIds[i] && $util.isInteger(message.failedUserIds[i].low) && $util.isInteger(message.failedUserIds[i].high)))
+                                return "failedUserIds: integer|Long[] expected";
+                    }
+                    return null;
+                };
+
+                /**
+                 * Creates a BatchPushMessagesReply message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.BatchPushMessagesReply} BatchPushMessagesReply
+                 */
+                BatchPushMessagesReply.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.BatchPushMessagesReply)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.BatchPushMessagesReply: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.BatchPushMessagesReply();
+                    if (object.totalDelivered != null)
+                        if ($Number(object.totalDelivered) !== 0)
+                            message.totalDelivered = object.totalDelivered | 0;
+                    if (object.failedUserIds) {
+                        if (!$Array.isArray(object.failedUserIds))
+                            throw $TypeError(".api.im.v1.BatchPushMessagesReply.failedUserIds: array expected");
+                        message.failedUserIds = $Array(object.failedUserIds.length);
+                        for (let i = 0; i < object.failedUserIds.length; ++i)
+                            if ($util.Long)
+                                message.failedUserIds[i] = $util.Long.fromValue(object.failedUserIds[i], false);
+                            else if (typeof object.failedUserIds[i] === "string")
+                                message.failedUserIds[i] = $parseInt(object.failedUserIds[i], 10);
+                            else if (typeof object.failedUserIds[i] === "number")
+                                message.failedUserIds[i] = object.failedUserIds[i];
+                            else if (typeof object.failedUserIds[i] === "object")
+                                message.failedUserIds[i] = new $util.LongBits(object.failedUserIds[i].low >>> 0, object.failedUserIds[i].high >>> 0).toNumber();
+                    }
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from a BatchPushMessagesReply message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {api.im.v1.BatchPushMessagesReply} message BatchPushMessagesReply
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                BatchPushMessagesReply.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.arrays || options.defaults)
+                        object.failedUserIds = [];
+                    if (options.defaults)
+                        object.totalDelivered = 0;
+                    if (message.totalDelivered != null && $Object.hasOwnProperty.call(message, "totalDelivered"))
+                        object.totalDelivered = message.totalDelivered;
+                    if (message.failedUserIds && message.failedUserIds.length) {
+                        object.failedUserIds = $Array(message.failedUserIds.length);
+                        for (let j = 0; j < message.failedUserIds.length; ++j)
+                            if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                                object.failedUserIds[j] = typeof message.failedUserIds[j] === "number" ? $BigInt(message.failedUserIds[j]) : $util.Long.fromBits(message.failedUserIds[j].low >>> 0, message.failedUserIds[j].high >>> 0, false).toBigInt();
+                            else if (typeof message.failedUserIds[j] === "number")
+                                object.failedUserIds[j] = options.longs === $String ? $String(message.failedUserIds[j]) : message.failedUserIds[j];
+                            else
+                                object.failedUserIds[j] = options.longs === $String ? $util.Long.prototype.toString.call(message.failedUserIds[j]) : options.longs === $Number ? new $util.LongBits(message.failedUserIds[j].low >>> 0, message.failedUserIds[j].high >>> 0).toNumber() : message.failedUserIds[j];
+                    }
+                    return object;
+                };
+
+                /**
+                 * Converts this BatchPushMessagesReply to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                BatchPushMessagesReply.prototype.toJSON = function() {
+                    return BatchPushMessagesReply.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for BatchPushMessagesReply
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.BatchPushMessagesReply
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                BatchPushMessagesReply.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.BatchPushMessagesReply";
+                };
+
+                return BatchPushMessagesReply;
             })();
 
             v1.PushReceiptToUserRequest = (function() {
