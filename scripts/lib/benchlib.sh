@@ -159,6 +159,71 @@ bench_capture_metrics() {
   (( captured > 0 ))
 }
 
+# Emits one name|container|pprof-port line per gateway/msgworker container.
+# pprof shares the gateway HTTP listener (:8000) and the msgworker probe
+# listener (:9001). Requires BENCH_DOCKER_OK=1; output is cached per process.
+bench_profile_targets() {
+  if [[ -n "${BENCH_PROFILE_TARGETS_CACHED+x}" ]]; then
+    [[ -n "$BENCH_PROFILE_TARGETS_CACHED" ]] && printf '%s\n' "$BENCH_PROFILE_TARGETS_CACHED"
+    return 0
+  fi
+  local name port out=""
+  if (( ${BENCH_DOCKER_OK:-0} == 1 )); then
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      case "$name" in
+        *gateway*) port=8000 ;;
+        *msgworker*) port=9001 ;;
+        *) continue ;;
+      esac
+      out+="${name}|${name}|${port}"$'\n'
+    done < <(bench_with_timeout 5 docker ps --format '{{.Names}}' 2>/dev/null | sort)
+  fi
+  BENCH_PROFILE_TARGETS_CACHED="${out%$'\n'}"
+  [[ -n "$BENCH_PROFILE_TARGETS_CACHED" ]] && printf '%s\n' "$BENCH_PROFILE_TARGETS_CACHED"
+  return 0
+}
+
+# Snapshots cgroup CPU accounting for every profiled container into
+# <dir>/<name>.cpu.stat. Handles cgroup v2 and the v1 cpu/cpuacct layouts.
+# Returns 0 when at least one snapshot was written.
+bench_capture_cgroup_cpu() {
+  local dir="$1"
+  local name container port safe captured=0
+  mkdir -p "$dir"
+  while IFS='|' read -r name container port; do
+    [[ -z "$container" ]] && continue
+    safe="$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')"
+    if bench_with_timeout 5 docker exec "$container" sh -c \
+      'for f in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu/cpu.stat /sys/fs/cgroup/cpuacct/cpu.stat; do if [ -r "$f" ]; then cat "$f"; exit 0; fi; done; exit 1' \
+      > "$dir/$safe.cpu.stat" 2>/dev/null && [[ -s "$dir/$safe.cpu.stat" ]]; then
+      captured=$((captured + 1))
+    else
+      rm -f "$dir/$safe.cpu.stat"
+    fi
+  done < <(bench_profile_targets)
+  (( captured > 0 ))
+}
+
+# Writes a CPU profile into <file>. The sample window is server-side via the
+# pprof seconds parameter; the docker-exec timeout only guards a hung client.
+# Returns non-zero when the endpoint is disabled or the container has no wget.
+bench_capture_cpu_profile() {
+  local file="$1"
+  local container="$2"
+  local port="$3"
+  local seconds="${4:-30}"
+  local tmp="${file}.tmp"
+  if bench_with_timeout "$((seconds + 15))" docker exec "$container" sh -c \
+    "wget -qO- 'http://127.0.0.1:$port/debug/pprof/profile?seconds=$seconds' 2>/dev/null || curl -fsS 'http://127.0.0.1:$port/debug/pprof/profile?seconds=$seconds' 2>/dev/null" \
+    > "$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+    mv "$tmp" "$file"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
 # Sums all samples whose metric name exactly matches <family> in one .prom
 # file. Prints 0 and returns 1 when the family is absent (for example an
 # unlabelled CounterVec with no children). Histogram suffixes do not match.

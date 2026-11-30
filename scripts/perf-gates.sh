@@ -55,7 +55,13 @@
 #
 #   METRICS_URLS         name=url[,name=url]; disables discovery
 #   METRICS_DISCOVER=0   disable docker-based discovery
+#   PROFILE=1            capture CPU profiles and cgroup cpu.stat per scenario
+#   PROFILE_SECONDS      pprof CPU sample window in seconds         (30)
 #   DRY_RUN=1            print the plan; no build/network/load commands
+#
+# PROFILE=1 needs Docker and gateway/msgworker pprof endpoints (the lean stack
+# leaves OBSERVABILITY_PPROF_DISABLED unset). Profiling is best-effort: a failed
+# capture is reported but does not fail a scenario gate.
 #
 # Usage:
 #   ./scripts/perf-gates.sh
@@ -63,6 +69,7 @@
 #   GATEWAYS='ws://127.0.0.1:8001/ws,ws://127.0.0.1:8002/ws' \
 #     METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metrics' \
 #     ./scripts/perf-gates.sh
+#   PROFILE=1 SCENARIOS=ack-50k ./scripts/perf-gates.sh
 #   DRY_RUN=1 ./scripts/perf-gates.sh
 #
 set -euo pipefail
@@ -115,6 +122,10 @@ METRICS_URLS="${METRICS_URLS:-}"
 METRICS_DISCOVER="${METRICS_DISCOVER:-1}"
 BENCH_METRICS_URLS="$METRICS_URLS"
 BENCH_METRICS_DISCOVER="$METRICS_DISCOVER"
+
+PROFILE="${PROFILE:-0}"
+PROFILE_SECONDS="${PROFILE_SECONDS:-30}"
+PROFILE_PIDS=()
 
 DRY_RUN="${DRY_RUN:-0}"
 FAILED=0
@@ -185,7 +196,7 @@ scenario_selected() {
 
 validate_env() {
   local item scenario
-  for item in SKIP_SETUP REUSE_GROUP DRY_RUN LAG_GATE REQUIRE_LAG_ZERO METRICS_DISCOVER; do
+  for item in SKIP_SETUP REUSE_GROUP DRY_RUN LAG_GATE REQUIRE_LAG_ZERO METRICS_DISCOVER PROFILE; do
     case "${!item}" in 0|1) ;; *) fail "$item must be 0 or 1 (got '${!item}')" ;; esac
   done
   [[ "$USERS" =~ ^[0-9]+$ ]] || fail "USERS must be a positive integer"
@@ -198,7 +209,9 @@ validate_env() {
   [[ "$LAG_POLL_INTERVAL" =~ ^[0-9]+$ ]] || fail "LAG_POLL_INTERVAL must be an integer"
   [[ "$TOKEN_MAX_AGE_SECONDS" =~ ^[0-9]+$ ]] || fail "TOKEN_MAX_AGE_SECONDS must be an integer"
   [[ "$FAILURES_MAX" =~ ^[0-9]+$ ]] || fail "FAILURES_MAX must be an integer"
+  [[ "$PROFILE_SECONDS" =~ ^[0-9]+$ ]] || fail "PROFILE_SECONDS must be an integer"
   (( LAG_POLL_INTERVAL >= 1 )) || fail "LAG_POLL_INTERVAL must be >= 1"
+  (( PROFILE_SECONDS >= 1 )) || fail "PROFILE_SECONDS must be >= 1"
   if [[ -n "$SCENARIOS" ]]; then
     local -a items=()
     IFS=',' read -r -a items <<< "$SCENARIOS"
@@ -528,6 +541,63 @@ wait_for_lag_zero() {
 }
 
 # ---------------------------------------------------------------------------
+# Optional CPU profiling (PROFILE=1)
+# ---------------------------------------------------------------------------
+
+# Starts one background CPU profile per gateway/msgworker container and takes
+# the pre-run cgroup cpu.stat snapshot. Profiles run concurrently with the load
+# generator; finish_profile_capture waits for them after the measured run.
+start_profile_capture() {
+  local scenario_dir="$1"
+  PROFILE_PIDS=()
+  [[ "$PROFILE" == "1" ]] || return 0
+  if (( DOCKER_OK == 0 )); then
+    warn "PROFILE=1 needs Docker; skipping CPU profiles and cgroup snapshots"
+    return 0
+  fi
+  local profile_dir="$scenario_dir/metrics/profiles"
+  local cgroup_dir="$scenario_dir/metrics/cgroup/before"
+  mkdir -p "$profile_dir"
+  if ! bench_capture_cgroup_cpu "$cgroup_dir"; then
+    warn "no gateway/msgworker cgroup cpu.stat captured before $(basename "$scenario_dir")"
+  fi
+  local name container port safe
+  while IFS='|' read -r name container port; do
+    [[ -z "$container" ]] && continue
+    safe="$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')"
+    info "Capturing ${PROFILE_SECONDS}s CPU profile from $name"
+    (
+      if ! bench_capture_cpu_profile "$profile_dir/$safe.pprof" "$container" "$port" "$PROFILE_SECONDS"; then
+        echo "profile capture failed for $name ($container:$port)" > "$profile_dir/$safe.failed"
+      fi
+    ) &
+    PROFILE_PIDS+=("$!")
+  done < <(bench_profile_targets)
+  if (( ${#PROFILE_PIDS[@]} == 0 )); then
+    warn "no gateway/msgworker containers found; skipping CPU profiles"
+  fi
+}
+
+# Takes the post-run cgroup snapshot immediately, then waits for the background
+# profile captures so all artifacts are on disk before the scenario report.
+finish_profile_capture() {
+  local scenario_dir="$1"
+  [[ "$PROFILE" == "1" ]] || return 0
+  if (( DOCKER_OK == 0 )); then
+    return 0
+  fi
+  if ! bench_capture_cgroup_cpu "$scenario_dir/metrics/cgroup/after"; then
+    warn "no gateway/msgworker cgroup cpu.stat captured after $(basename "$scenario_dir")"
+  fi
+  local pid
+  for pid in "${PROFILE_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    wait "$pid" 2>/dev/null || true
+  done
+  PROFILE_PIDS=()
+}
+
+# ---------------------------------------------------------------------------
 # Scenario execution and gates
 # ---------------------------------------------------------------------------
 
@@ -551,6 +621,7 @@ run_scenario() {
   if ! bench_capture_metrics "$before_dir"; then
     add_failure "no /metrics endpoint captured before the run"
   fi
+  start_profile_capture "$scenario_dir"
 
   local load_ok=1
   if ! (
@@ -565,6 +636,7 @@ run_scenario() {
     add_failure "loadtest-group.sh failed; see $scenario_dir/loadtest.log"
   fi
 
+  finish_profile_capture "$scenario_dir"
   if ! bench_capture_metrics "$after_dir"; then
     add_failure "no /metrics endpoint captured after the run"
   fi
@@ -806,6 +878,9 @@ run_scenario() {
     echo "- Publish ACK ratio: ${ack_ratio_pct}%"
     echo "- Expected fan-out: ${expected_push_rate}/s; gateway push delta: $gateway_push_delta"
     echo "- Kafka lag after run: $LAST_LAG"
+    if [[ "$PROFILE" == "1" ]]; then
+      echo "- CPU profiles: \`$scenario_dir/metrics/profiles/\` (${PROFILE_SECONDS}s); cgroup cpu.stat: \`$scenario_dir/metrics/cgroup/{before,after}/\`"
+    fi
     echo
     echo "| Gate | Result |"
     echo "| --- | --- |"
@@ -887,6 +962,10 @@ main() {
   COOLDOWN="$(normalize_duration "$COOLDOWN")"
 
   if (( DRY_RUN == 1 )); then
+    local profile_desc="off"
+    if [[ "$PROFILE" == "1" ]]; then
+      profile_desc="${PROFILE_SECONDS}s CPU profile + cgroup cpu.stat"
+    fi
     cat <<EOF
 Perf gates (dry run)
   base/ws:     $BASE_URL / ${GATEWAYS:-$WS_URL}
@@ -896,6 +975,7 @@ Perf gates (dry run)
   group topic: ${GROUP_TOPIC:-<created once>}
   kafka gate:  $KAFKA_GROUP container=${KAFKA_CONTAINER:-auto} bootstrap=${KAFKA_BOOTSTRAP:-auto}
   metrics:     ${METRICS_URLS:-auto-discover}
+  profiles:    $profile_desc
   output:      $OUT_DIR
 EOF
     for name in push-100k ack-100k ack-50k; do
