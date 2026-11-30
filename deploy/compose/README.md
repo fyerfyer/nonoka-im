@@ -17,6 +17,7 @@ connection budgets and resource limits.
 | `scale.yml` | Scale demo: nginx → 2 gateways, N msgworkers, 3-node MongoDB replica set, explicit Kafka topics via `kafka-init`, optional PgBouncer. |
 | `cluster.yml` | Self-contained cluster benchmark: Redis Cluster, 3-node MongoDB replica set, 3 msgworkers. See `CLUSTER_BENCH.md`. |
 | `test.yml` | Integration-test dependencies: PostgreSQL, OpenFGA, Redis, MongoDB, Meilisearch and KRaft Kafka. |
+| `kafka-ha.yml` | Standalone 3-broker KRaft Kafka lab (RF=3, min ISR=2) for broker fault drills; not included by any app topology. See `KAFKA_HA.md`. |
 | `base/infra-single.yml` | Include fragment with the single-host infrastructure used by `demo.yml`. |
 | `base/infra-scale.yml` | Include fragment with the replica-set infrastructure used by `scale.yml`. |
 | `base/app-env.yml` | `extends` fragment for environment values every app process must share (OpenFGA, internal push, worker secrets, pprof). |
@@ -112,6 +113,16 @@ MSG_WORKERS=6 AGENT_WORKER_REPLICAS=2 make demo-scale
   results.
 - It publishes the same `18000` / `8001` / `8002` ports as scale; run
   `make demo-down` before switching.
+
+### Kafka HA fault lab (`deploy/compose/kafka-ha.yml`)
+
+- A standalone 3-broker KRaft cluster with RF=3 and `min.insync.replicas=2`,
+  used by `scripts/fault-kafka.sh`. It is not part of demo, scale or cluster.
+- Host listeners are loopback-only on `39092`–`39094`; containers on the lab
+  network use `<broker>:19092`.
+- See `KAFKA_HA.md` for wiring the IM stack to the lab, running the broker-kill
+  drill, checking consumer lag and metrics, and the limits of a single-host
+  fault test.
 
 ### HA (production reference)
 
