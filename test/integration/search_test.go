@@ -236,3 +236,69 @@ func waitForSearch(t *testing.T, token, topic, query string, want int) {
 	}
 	t.Fatalf("search %q returned %d hits, want at least %d", query, last, want)
 }
+
+// TestMessageSearch_RecallRemovesDocument verifies the recall path enqueues a
+// Meilisearch delete and the relay removes the document. This covers the
+// gateway's SetSearchEnabled wiring, which previously left recalls searchable.
+func TestMessageSearch_RecallRemovesDocument(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+
+	aliceToken, aliceID := registerAndLogin(t, "search-recall-alice", "123456")
+	_, bobID := registerAndLogin(t, "search-recall-bob", "123456")
+	topic := fmt.Sprintf("p2p_%d_%d", aliceID, bobID)
+	ctx := context.Background()
+	for _, uid := range []int64{aliceID, bobID} {
+		if err := ts.openFGA.EnsureTopicForSend(ctx, uid, topic); err != nil {
+			t.Fatalf("grant topic: %v", err)
+		}
+	}
+
+	persisted, err := ts.messageApp.HandleIncoming(ctx, domain.Message{
+		Topic: topic, SenderID: aliceID, Type: domain.MessageTypeText,
+		Content: []byte("recallable needle"), ClientMsgID: "search-recall-1",
+		Timestamp: time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatalf("persist message: %v", err)
+	}
+	relay := &search.Relay{Repo: ts.storage, Index: ts.searchIndex}
+	if _, err := relay.Relay(ctx, 100); err != nil {
+		t.Fatalf("index relay: %v", err)
+	}
+	waitForSearch(t, aliceToken, topic, "needle", 1)
+
+	if err := ts.query.Recall(ctx, aliceID, topic, persisted.Message.TopicSeq, persisted.Message.ID, time.Hour); err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := relay.Relay(ctx, 100); err != nil {
+			t.Fatalf("delete relay: %v", err)
+		}
+	}
+	waitForNoSearch(t, aliceToken, topic, "needle")
+}
+
+func waitForNoSearch(t *testing.T, token, topic, query string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var last int
+	for time.Now().Before(deadline) {
+		resp := httpGet(t, fmt.Sprintf("%s/v1/message/search?topic=%s&query=%s", testBaseURL, topic, query), token)
+		if resp.StatusCode == http.StatusOK {
+			var reply struct {
+				Messages []json.RawMessage `json:"messages"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&reply)
+			resp.Body.Close()
+			last = len(reply.Messages)
+			if last == 0 {
+				return
+			}
+		} else {
+			resp.Body.Close()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("search %q still returned %d hits", query, last)
+}

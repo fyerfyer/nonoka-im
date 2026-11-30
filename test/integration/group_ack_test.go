@@ -7,6 +7,7 @@ import (
 	"time"
 
 	v1 "nonoka-im/api/im/v1"
+	imdata "nonoka-im/internal/data/im"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"
@@ -99,4 +100,26 @@ func TestGroupAckCoalescesDeliveryReceipts(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("delivery_status rows for group topic = %d, want 0", count)
 	}
+
+	// A WS read receipt must converge the PostgreSQL conversation unread badge,
+	// not only the Mongo inbox flags.
+	wsSendPacket(t, wsB, &v1.Packet{
+		Cmd: v1.Command_CMD_READ_RECEIPT, Seq: 3,
+		Payload: &v1.Packet_ReadReceipt{ReadReceipt: &v1.ReadReceipt{
+			Topic: topic, UpToSeq: pushB.GetTopicSeq(),
+		}},
+	})
+	convRepo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rows, listErr := convRepo.ListConversations(context.Background(), userB, 10, 0)
+		if listErr != nil {
+			t.Fatalf("list conversations: %v", listErr)
+		}
+		if len(rows) == 1 && rows[0].UnreadCount == 0 && rows[0].LastReadSeq >= pushB.GetTopicSeq() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("WS read receipt did not converge conversation unread state")
 }
