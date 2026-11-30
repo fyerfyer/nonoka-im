@@ -108,7 +108,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	sessionManager := gateway.NewSessionManager(universalClient, string2)
 	gatewayRegistryConfig := provideGatewayRegistryConfig(dispatch)
 	userService := provideUserService(authUsecase, sessionManager, gatewayRegistryConfig)
-	conversationService := provideIMConversationService(conversationRepo)
+	conversationService := provideIMConversationService(conversationRepo, queryService)
 	serviceConversationService := service.NewConversationService(conversationService)
 	v := provideMetricsSlice(metrics)
 	manager := gateway.NewManager(logger, v...)
@@ -418,8 +418,8 @@ func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorize
 	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
 }
 
-func provideIMConversationService(repo imdata.ConversationRepo) *app.ConversationService {
-	return &app.ConversationService{Repo: repo}
+func provideIMConversationService(repo imdata.ConversationRepo, query *app.QueryService) *app.ConversationService {
+	return &app.ConversationService{Repo: repo, Query: query}
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *group.Service) *app.GroupService {

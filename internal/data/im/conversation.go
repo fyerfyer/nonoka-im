@@ -344,9 +344,9 @@ func (r *conversationRepo) AdvanceRead(ctx context.Context, userID int64, topic 
 	insert := r.db.WithContext(ctx).Exec(`
 		INSERT INTO conversations
 			(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
-		VALUES (?, ?, ?, ?, '', '', 0, ?, ?, 0, ?, ?)
+		VALUES (?, ?, ?, ?, '', '', 0, 0, ?, 0, ?, ?)
 		ON CONFLICT (user_id, topic) DO NOTHING`,
-		userID, topic, topicTypeString(topicType), peerID, upToSeq, upToSeq, now, now)
+		userID, topic, topicTypeString(topicType), peerID, upToSeq, now, now)
 	if insert.Error != nil {
 		return false, fmt.Errorf("record conversation read cursor: %w", insert.Error)
 	}

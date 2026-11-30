@@ -247,6 +247,12 @@ func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string,
 	if err != nil {
 		return ErrInvalidTopic
 	}
+	// Read receipts are user-authored writes. Authorize the topic before
+	// touching read flags or the conversation counter; P2P/system topics are
+	// checked locally and group topics use the shared authorizer.
+	if _, err := s.authorize(ctx, userID, normalized); err != nil {
+		return err
+	}
 	if s.Reader == nil {
 		return errors.New("message reader unavailable")
 	}

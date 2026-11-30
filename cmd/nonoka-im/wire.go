@@ -282,8 +282,8 @@ func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorize
 	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
 }
 
-func provideIMConversationService(repo imdata.ConversationRepo) *imapp.ConversationService {
-	return &imapp.ConversationService{Repo: repo}
+func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.QueryService) *imapp.ConversationService {
+	return &imapp.ConversationService{Repo: repo, Query: query}
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *imgroup.Service) *imapp.GroupService {

@@ -227,7 +227,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 
 	msgSvc := service.NewMessageService(messageApp, query, testLogger)
 	userSvc := service.NewUserService(authUC)
-	conversationSvc := service.NewConversationService(&imapp.ConversationService{Repo: conversationRepo})
+	conversationSvc := service.NewConversationService(&imapp.ConversationService{Repo: conversationRepo, Query: query})
 	groupSvc := service.NewGroupService(&imapp.GroupService{Repo: groupRepo, Authorizer: fgaAuthorizer, Invalidator: groupMembers})
 	agentStore := agentdata.NewStore(d.DB())
 	platformStore := platformdata.NewStore(d.DB())

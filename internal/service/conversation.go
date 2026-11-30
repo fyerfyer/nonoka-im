@@ -54,6 +54,8 @@ func (s *ConversationService) MarkConversationRead(ctx context.Context, req *pb.
 			return nil, errors.Unauthorized("AUTH_REQUIRED", "authentication required")
 		case stderrors.Is(err, app.ErrInvalidTopic):
 			return nil, errors.BadRequest("INVALID_TOPIC", "invalid topic format")
+		case stderrors.Is(err, app.ErrTopicDenied):
+			return nil, errors.Forbidden("FORBIDDEN", "topic access denied")
 		default:
 			return nil, errors.InternalServer("DB_ERROR", "mark read failed")
 		}
