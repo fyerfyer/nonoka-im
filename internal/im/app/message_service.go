@@ -346,13 +346,32 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 		return nil, fmt.Errorf("group batch was not inserted")
 	}
 
+	// Fold the whole batch into one summary update. Membership is already
+	// resolved above, so the coalescer does not rebuild the same recipient set
+	// for every message in the batch. Enqueue before the best-effort mention
+	// writes: the messages are already durable, and a retry of this batch is
+	// marked duplicate so it cannot double-count unread.
+	conversationBatch := ConversationBatchUpdate{
+		Messages:     make([]domain.Message, len(msgs)),
+		Inserted:     make([]bool, len(msgs)),
+		RecipientIDs: members,
+		IsGroup:      true,
+		GroupMembers: members,
+	}
+	for i, msg := range msgs {
+		_, isNew := insertedSet[i]
+		conversationBatch.Messages[i] = *msg
+		conversationBatch.Inserted[i] = isNew
+	}
+	s.upsertConversationsBatch(ctx, conversationBatch)
+
 	results := make([]HandleResult, len(msgs))
 	for i, msg := range msgs {
 		_, isNew := insertedSet[i]
 		// Duplicates are canonicalized in storage. Re-running the idempotent
 		// side effects repairs a share/mention/summary lost between the
-		// original insert and its enqueue; the Duplicate flag suppresses the
-		// unread increment.
+		// original insert and its enqueue; the batch's Inserted flag suppresses
+		// the unread increment.
 		if s.Attachments != nil {
 			s.Attachments.ShareToTopic(ctx, msg.SenderID, msg.Type, msg.Content, msg.Topic)
 		}
@@ -361,7 +380,6 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 				return nil, fmt.Errorf("save mention inbox: %w", err)
 			}
 		}
-		s.upsertConversations(ctx, msg, members, true, members, !isNew)
 		if isNew {
 			if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
 				if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
@@ -472,6 +490,41 @@ func (s *MessageService) upsertConversations(ctx context.Context, msg *domain.Me
 	}
 	if err := s.Conversations.UpsertConversations(ctx, userIDs, msg, msg.TopicSeq); err != nil {
 		s.log().Warnf("upsert conversations failed: topic=%s users=%d err=%v", msg.Topic, len(userIDs), err)
+	}
+}
+
+// upsertConversationsBatch enqueues one coalesced update for a persisted group
+// batch. The synchronous fallback (tests/simple embedders) has no per-topic
+// pending entry, so it replays the new messages one by one; duplicates are
+// skipped exactly like the single-message fallback.
+func (s *MessageService) upsertConversationsBatch(ctx context.Context, update ConversationBatchUpdate) {
+	if len(update.Messages) == 0 {
+		return
+	}
+	if s.ConversationQueue != nil {
+		s.ConversationQueue.EnqueueBatch(update)
+		return
+	}
+	if s.Conversations == nil {
+		return
+	}
+	allNew := len(update.Inserted) != len(update.Messages)
+	for i := range update.Messages {
+		if !allNew && !update.Inserted[i] {
+			continue
+		}
+		msg := &update.Messages[i]
+		var userIDs []int64
+		if update.IsGroup {
+			userIDs = append(userIDs, update.GroupMembers...)
+			userIDs = append(userIDs, msg.SenderID)
+		} else {
+			userIDs = append(userIDs, msg.SenderID)
+			userIDs = append(userIDs, update.RecipientIDs...)
+		}
+		if err := s.Conversations.UpsertConversations(ctx, userIDs, msg, msg.TopicSeq); err != nil {
+			s.log().Warnf("upsert conversations failed: topic=%s users=%d err=%v", msg.Topic, len(userIDs), err)
+		}
 	}
 }
 
