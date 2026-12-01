@@ -296,7 +296,8 @@ func main() {
 	harness := &app.Harness{
 		Store: store, Runtime: rt, Authorizer: az, Sender: replySender, MaxAttempts: int(aw.MaxAttempts),
 		Files: toolsBackend.Files, Quota: quotaService, Stream: broadcaster, Audience: directory,
-		Metrics: agentMetrics, Log: log.NewHelper(logger),
+		StreamGroupAudience: envBool("AGENT_STREAM_GROUP_AUDIENCE", false),
+		Metrics:             agentMetrics, Log: log.NewHelper(logger),
 	}
 	quotaNotifier := &app.QuotaNotifier{Quota: quotaService, Sender: replySender}
 	exec := &executor.Executor{

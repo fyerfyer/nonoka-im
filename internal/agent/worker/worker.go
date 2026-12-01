@@ -273,6 +273,7 @@ func (w *Worker) metricsLoop(ctx context.Context) {
 				continue
 			}
 			if queued, oldest, err := w.Store.QueueStats(ctx); err == nil {
+				w.Metrics.QueueDepth.Set(float64(queued))
 				w.Metrics.SetQueueStats(queued, oldest.Seconds())
 			}
 		}
