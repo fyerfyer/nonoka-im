@@ -14,6 +14,8 @@ const emptyLimits: QuotaLimits = {
   dailyRuns: 0,
   dailyTokens: 0,
   dailyCostUsd: 0,
+  monthlyTokens: 0,
+  monthlyCostUsd: 0,
   maxToolTurns: 0,
 };
 
@@ -62,9 +64,12 @@ export function AdminQuotas() {
       dailyRuns: q.dailyRuns ?? 0,
       dailyTokens: q.dailyTokens ?? 0,
       dailyCostUsd: q.dailyCostUsd ?? 0,
+      monthlyTokens: q.monthlyTokens ?? 0,
+      monthlyCostUsd: q.monthlyCostUsd ?? 0,
       maxToolTurns: q.maxToolTurns ?? 0,
     });
   };
+  const defaults = quotas.data?.defaults?.[scope];
 
   return (
     <div className="space-y-6">
@@ -77,10 +82,18 @@ export function AdminQuotas() {
         <span className="text-xs text-muted-foreground">
           0 = unlimited. Use Reset to return to platform defaults. Changes are audited.
         </span>
+        {defaults && (
+          <p className="w-full text-[11px] text-muted-foreground">
+            Platform defaults: {defaults.maxConcurrentRuns} concurrent ·{" "}
+            {defaults.dailyRuns} runs/day · {defaults.dailyTokens} tokens/day · $
+            {defaults.dailyCostUsd}/day · {defaults.monthlyTokens} tokens/month ·
+            ${defaults.monthlyCostUsd}/month · {defaults.maxToolTurns} tool turns
+          </p>
+        )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <table className="w-full text-left text-sm">
+      <div className="overflow-x-auto rounded-xl border bg-card">
+        <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
             <tr>
               <th className="px-4 py-2">Scope key</th>
@@ -88,6 +101,8 @@ export function AdminQuotas() {
               <th>Daily runs</th>
               <th>Daily tokens</th>
               <th>Daily cost</th>
+              <th>Monthly tokens</th>
+              <th>Monthly cost</th>
               <th>Tool turns</th>
               <th className="pr-4 text-right">Actions</th>
             </tr>
@@ -100,6 +115,8 @@ export function AdminQuotas() {
                 <td className="text-xs">{q.dailyRuns ?? "-"}</td>
                 <td className="text-xs">{q.dailyTokens ?? "-"}</td>
                 <td className="text-xs">{q.dailyCostUsd != null ? `$${q.dailyCostUsd}` : "-"}</td>
+                <td className="text-xs">{q.monthlyTokens ?? "-"}</td>
+                <td className="text-xs">{q.monthlyCostUsd != null ? `$${q.monthlyCostUsd}` : "-"}</td>
                 <td className="text-xs">{q.maxToolTurns ?? "-"}</td>
                 <td className="pr-4 text-right">
                   <Button size="xs" variant="outline" onClick={() => startEdit(q)}>Edit</Button>
@@ -126,6 +143,8 @@ export function AdminQuotas() {
                 ["dailyRuns", "Daily runs"],
                 ["dailyTokens", "Daily tokens"],
                 ["dailyCostUsd", "Daily cost USD"],
+                ["monthlyTokens", "Monthly tokens"],
+                ["monthlyCostUsd", "Monthly cost USD"],
                 ["maxToolTurns", "Max tool turns"],
               ] as const).map(([key, label]) => (
                 <label key={key} className="block text-xs font-medium">{label}

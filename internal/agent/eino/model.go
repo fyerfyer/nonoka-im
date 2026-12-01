@@ -26,10 +26,10 @@ import (
 
 const modelCacheLimit = 64
 
-// modelRetryMax is the number of in-process ChatModel retries. It covers
-// provider 429/5xx and network errors without replaying the whole run (and its
-// already-executed tools). Run-level retry remains for infra/crash recovery.
-const modelRetryMax = 2
+// modelRetryMax is the number of Eino-level ChatModel retries. Provider
+// 429/5xx/network retries are handled once by providerTransport; nested retry
+// loops multiply provider load, so Eino itself does not retry.
+const modelRetryMax = 0
 
 type modelCacheKey struct {
 	baseURL         string

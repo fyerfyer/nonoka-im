@@ -224,6 +224,11 @@ func main() {
 	defer mcpProvider.Close()
 
 	builtinRegistry := builtin.NewRegistry(toolsBackend, az, 8192)
+	modelPool := httpx.DefaultPoolConfig()
+	// Non-streaming provider calls can spend a long time generating before
+	// response headers; the run context still enforces the overall deadline.
+	modelPool.ResponseHeaderTimeout = 120 * time.Second
+	modelHTTP := httpx.NewClient(modelPool, 0)
 	deps := eino.Deps{
 		MCPToolProvider: mcpProvider.Tools,
 		ToolCatalog:     builtinRegistry,
@@ -233,7 +238,7 @@ func main() {
 		},
 		Checkpoints: &agentstore.CheckPoints{Store: store},
 		Ledger:      store,
-		HTTPClient:  httpx.NewClient(httpx.DefaultPoolConfig(), 0),
+		HTTPClient:  modelHTTP,
 		ProviderRetry: eino.ProviderRetryConfig{
 			MaxRetries: envInt("LLM_RETRY_MAX", 2),
 			BaseDelay:  envDuration("LLM_RETRY_BASE_DELAY", 500*time.Millisecond),
@@ -279,6 +284,16 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
+		nodeTTL := 30 * time.Second
+		if bc.Dispatch != nil && bc.Dispatch.NodeTtl != nil {
+			nodeTTL = bc.Dispatch.NodeTtl.AsDuration()
+		}
+		router := realtime.NewGatewayRouter(dataLayer.Redis, nodeTTL, logger)
+		if err := router.Start(ctx); err != nil {
+			panic(fmt.Errorf("start gateway router: %w", err))
+		}
+		defer func() { _ = router.Stop() }()
+		pusher.SetRouter(router)
 		eventBatcher = realtime.NewRunEventBatcher(pusher, realtime.RunEventBatcherConfig{
 			FlushInterval: envDuration("AGENT_STREAM_BATCH_FLUSH", 10*time.Millisecond),
 			MaxEvents:     envInt("AGENT_STREAM_BATCH_EVENTS", 64),

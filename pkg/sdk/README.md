@@ -87,7 +87,7 @@ for _, hit := range result.Hits {
 | `Groups`        | create, list, members                                                           |
 | `Files`         | upload, download, share                                                         |
 | `Agents`        | CRUD, draft, publish, restore, versions, shares, runs, tool catalog |
-| `Models`        | read-only Bifrost catalog, administration sync/curation                         |
+| `Models`        | direct-provider catalog, admin create/update/delete/probe                         |
 | `Quotas`        | admin user/agent quota CRUD and top usage                                       |
 | `Audit`         | admin append-only audit event query                                             |
 | `MCP`           | register, discover, test, review, connections                                   |
@@ -109,8 +109,9 @@ agent, err := client.Agents.Create(ctx, sdk.AgentInput{
 versions, err := client.Agents.Versions(ctx, agent.ID)
 ```
 
-Agents select one curated model ID; provider credentials, routing and
-virtual-key lifetimes stay in Bifrost. Use `Models.Sync` / `Models.Update`
+Agents select one curated model ID. The catalog stores the provider base URL
+and a `keyRef` (environment variable name), never the provider credential
+value. Use `Models.Create` / `Models.Update` / `Models.Delete` / `Models.Probe`
 behind a platform-admin token.
 
 ## Typed errors

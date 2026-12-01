@@ -116,7 +116,7 @@ func TestProviderTransportMapsTypedErrors(t *testing.T) {
 		}},
 		{status: http.StatusTooManyRequests, body: `{"error":{"message":"Rate limit reached: resets every 30s"}}`, check: func(err error) bool {
 			var target *domain.RateLimitError
-			return errors.As(err, &target) && target.RetryAfter > 0
+			return errors.As(err, &target) && target.RetryAfter >= 30*time.Second
 		}},
 		{status: http.StatusUnauthorized, body: `{"error":{"message":"bad key"}}`, check: func(err error) bool {
 			var target *port.Error

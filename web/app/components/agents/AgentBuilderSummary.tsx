@@ -136,8 +136,10 @@ export function AgentBuilderSummary({
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         )}
         <span>
-          Provider credentials stay in Bifrost. Tool calls are authorized per
-          actor and topic, and write actions follow the policies above.
+          Models are provided by the platform. Provider credentials are managed
+          by the platform admin and are never exposed to agents. Tool calls are
+          authorized per actor and topic, and write actions follow the policies
+          above.
         </span>
       </div>
     </aside>

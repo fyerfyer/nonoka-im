@@ -2,16 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ExternalLink,
-  Loader2,
-  Settings2,
-  ShieldAlert,
-} from "lucide-react";
+import { Loader2, Settings2, ShieldAlert } from "lucide-react";
 import { usePlatformAdminState } from "@/hooks/useIsPlatformAdmin";
 import { PageHeader } from "@/components/workspace/PageHeader";
 import { EmptyState } from "@/components/workspace/EmptyState";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AdminOverview } from "@/components/admin/AdminOverview";
 import { AdminModels } from "@/components/admin/AdminModels";
@@ -32,9 +27,6 @@ const TABS = [
 ] as const;
 
 type Tab = (typeof TABS)[number]["key"];
-
-const BIFROST_DASHBOARD_URL =
-  process.env.NEXT_PUBLIC_BIFROST_DASHBOARD_URL || "http://localhost:8088";
 
 function isTab(value: string | null): value is Tab {
   return !!value && TABS.some((tab) => tab.key === value);
@@ -104,17 +96,6 @@ function AdminPageInner() {
         title="Operator console"
         description="Gateway state, model catalog and platform controls"
         icon={Settings2}
-        actions={
-          <a
-            href={BIFROST_DASHBOARD_URL}
-            target="_blank"
-            rel="noreferrer"
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            <ExternalLink />
-            Open Bifrost
-          </a>
-        }
       />
 
       <div className="shrink-0 overflow-x-auto border-b bg-background px-2 sm:px-4">

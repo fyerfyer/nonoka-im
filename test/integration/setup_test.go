@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -243,7 +244,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		MaxTokensField: domain.MaxTokensFieldMaxTokens,
 		DisplayName:    "Fixture", MaxOutputTokens: 8192, SupportsTools: true,
 		Enabled: true, Curated: true,
-	}); err != nil {
+	}); err != nil && !errors.Is(err, domain.ErrModelExists) {
 		t.Fatalf("seed model: %v", err)
 	}
 	models, err := platformStore.ListModels(ctx, true)

@@ -82,7 +82,11 @@ func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 				}
 				continue
 			}
-			return nil, mapProviderError(resp.StatusCode, payload, delay)
+			// Retries clamp the wait to MaxDelay; the final typed error keeps
+			// the provider's Retry-After (bounded to 5 minutes) so the run can
+			// be requeued at the right time.
+			finalDelay := responseRetryAfter(resp, payload, 60*time.Second)
+			return nil, mapProviderError(resp.StatusCode, payload, finalDelay)
 		}
 		if resp.StatusCode >= 400 {
 			payload := readErrorBody(resp)
@@ -196,6 +200,24 @@ func responseRetryDelay(resp *http.Response, payload []byte, attempt int, retry 
 		return clampDelay(d, minRetryDelay, retry.MaxDelay)
 	}
 	return retryDelay(attempt, retry)
+}
+
+// responseRetryAfter returns the provider's requested wait without clamping to
+// the per-attempt retry budget. The caller clamps the final value to a sane
+// queue delay before using it in a RateLimitError.
+func responseRetryAfter(resp *http.Response, payload []byte, fallback time.Duration) time.Duration {
+	if d, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok && d > 0 {
+		return d
+	}
+	for _, header := range []string{"x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"} {
+		if d, ok := parseResetValue(resp.Header.Get(header)); ok {
+			return d
+		}
+	}
+	if d, ok := parseResetMessage(string(payload)); ok {
+		return d
+	}
+	return fallback
 }
 
 func parseRetryAfter(value string) (time.Duration, bool) {

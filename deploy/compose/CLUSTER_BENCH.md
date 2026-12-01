@@ -42,7 +42,7 @@ keep secrets in the root `.env`.
 | `postgres` | IM database | internal |
 | `openfga` + `openfga-postgres` | authorization service and its database | internal |
 
-Web, agent-worker, bot-worker, Bifrost and Meilisearch are intentionally
+Web, agent-worker, bot-worker, Meilisearch and Jaeger are intentionally
 omitted. The load test only needs auth, IM, Kafka, MongoDB, Redis and OpenFGA.
 
 ## Start and stop
