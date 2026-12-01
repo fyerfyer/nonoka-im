@@ -60,41 +60,59 @@ func (d *Dispatcher) Dispatch(ctx context.Context, ev messaging.MessageEvent) er
 	if err != nil {
 		return err
 	}
+	agentByID := make(map[int64]domain.Agent, len(agents))
+	candidates := make([]*domain.AgentRun, 0, len(agents))
 	for _, agent := range agents {
 		if ev.SenderID == agent.BotUserID {
 			continue
 		}
-		candidate := &domain.AgentRun{
+		agentByID[agent.ID] = agent
+		candidates = append(candidates, &domain.AgentRun{
 			EventID: ev.EventID, AgentID: agent.ID, AgentVersion: agent.CurrentVersion,
 			ActorUserID: ev.SenderID, Topic: ev.Topic, MsgID: ev.MsgID, TopicSeq: ev.TopicSeq,
 			Status: domain.RunQueued, CreatedAt: time.Now(),
+		})
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if d.Quota == nil {
+		for _, candidate := range candidates {
+			if _, err := d.Store.EnqueueRun(ctx, candidate); err != nil {
+				return fmt.Errorf("enqueue run for agent %d: %w", candidate.AgentID, err)
+			}
 		}
-		if d.Quota != nil {
-			created, quotaErr, err := d.Quota.AdmitEnqueue(ctx, candidate)
-			if err != nil {
-				return fmt.Errorf("quota admit for agent %d: %w", agent.ID, err)
-			}
-			if quotaErr != nil {
-				if quotaErr.Metric == "queued_runs" {
-					if derr := d.Quota.Defer(ctx, candidate, quotaErr.RetryAt); derr != nil {
-						return fmt.Errorf("defer run for agent %d: %w", agent.ID, derr)
-					}
-					d.notify(ctx, agent, candidate, ev, quotaErr.Message)
-					continue
-				}
-				if rerr := d.Quota.Reject(ctx, candidate, "quota_exceeded", "quota", quotaErr, &quotaErr.RetryAt); rerr != nil {
-					return fmt.Errorf("record quota rejection for agent %d: %w", agent.ID, rerr)
-				}
-				d.notify(ctx, agent, candidate, ev, quotaErr.Message)
-				continue
-			}
-			if !created {
-				continue
-			}
+		return nil
+	}
+	results, err := d.Quota.AdmitBatch(ctx, candidates)
+	if err != nil {
+		return fmt.Errorf("batch quota admit: %w", err)
+	}
+	for _, result := range results {
+		run := result.Run
+		if run == nil {
 			continue
 		}
-		if _, err := d.Store.EnqueueRun(ctx, candidate); err != nil {
-			return fmt.Errorf("enqueue run for agent %d: %w", agent.ID, err)
+		agent, ok := agentByID[run.AgentID]
+		if !ok {
+			continue
+		}
+		if result.QuotaErr != nil {
+			if result.QuotaErr.Metric == "queued_runs" {
+				if derr := d.Quota.Defer(ctx, run, result.QuotaErr.RetryAt); derr != nil {
+					return fmt.Errorf("defer run for agent %d: %w", run.AgentID, derr)
+				}
+				d.notify(ctx, agent, run, ev, result.QuotaErr.Message)
+				continue
+			}
+			if rerr := d.Quota.Reject(ctx, run, "quota_exceeded", "quota", result.QuotaErr, &result.QuotaErr.RetryAt); rerr != nil {
+				return fmt.Errorf("record quota rejection for agent %d: %w", run.AgentID, rerr)
+			}
+			d.notify(ctx, agent, run, ev, result.QuotaErr.Message)
+			continue
+		}
+		if !result.Created {
+			continue
 		}
 	}
 	return nil

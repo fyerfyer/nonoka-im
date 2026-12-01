@@ -33,7 +33,10 @@ func (p *Publisher) Publish(ctx context.Context, e messaging.MessageEvent) error
 	if traceparent := kafka.TraceParent(ctx); traceparent != "" {
 		headers = append(headers, segmentio.Header{Key: kafka.TraceParentHeader, Value: []byte(traceparent)})
 	}
-	return p.publisher.Publish(ctx, []byte(e.Topic), b, headers...)
+	// Session ordering is enforced by agent_runs claim fencing, not by Kafka.
+	// Keying by event ID spreads a hot topic across all partitions instead of
+	// pinning every trigger for one conversation to a single dispatch lane.
+	return p.publisher.Publish(ctx, []byte(e.EventID), b, headers...)
 }
 
 func (p *Publisher) Close() error { return p.publisher.Close() }

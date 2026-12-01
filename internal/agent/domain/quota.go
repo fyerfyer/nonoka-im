@@ -63,6 +63,52 @@ type UsageEvent struct {
 	CostUSD      float64
 }
 
+// RunClaim carries the effective limits for one candidate in a batch claim.
+// The application resolves quotas (normally through its short TTL cache) and
+// the data layer performs one transaction for the whole batch.
+type RunClaim struct {
+	RunID       uint64
+	ActorUserID int64
+	AgentID     int64
+	SessionID   uint64
+	TopicSeq    uint64
+	UserLimits  QuotaLimits
+	AgentLimits QuotaLimits
+}
+
+// ClaimDenial is one run that could not be claimed because a daily token/cost
+// budget was already exhausted. Concurrency/session-order misses are not
+// denials; those runs simply stay queued.
+type ClaimDenial struct {
+	Run AgentRun
+	Err *BudgetError
+}
+
+// ClaimBatchResult is the outcome of one batch claim. Claimed runs have already
+// been moved to running with a lease and attempt fence.
+type ClaimBatchResult struct {
+	Claimed []AgentRun
+	Denied  []ClaimDenial
+}
+
+// EnqueueCandidate is one trigger target with its effective limits. The
+// application resolves limits once per (user, agent) and the data layer
+// performs one transaction for the whole event's targets.
+type EnqueueCandidate struct {
+	Run         *AgentRun
+	UserLimits  QuotaLimits
+	AgentLimits QuotaLimits
+}
+
+// AdmissionResult is the outcome of one candidate in a batch enqueue.
+// QuotaErr is set when the run was refused before insert; the caller decides
+// whether to defer it (queue full) or record a terminal rejection.
+type AdmissionResult struct {
+	Run      *AgentRun
+	Created  bool
+	QuotaErr *QuotaError
+}
+
 // QuotaError is a terminal quota denial. It is safe to expose its message to
 // the end user; RetryAt tells the client when the quota resets.
 type QuotaError struct {

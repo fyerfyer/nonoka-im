@@ -17,6 +17,20 @@ const (
 	runEventKeyPrefix = "agent:run:"
 )
 
+// appendRunEventScript assigns the sequence and appends the event in one
+// round-trip. The event body is marshaled with Seq 0; the script replaces the
+// first occurrence (the seq field, which is serialized before any free-form
+// text) with the INCR result, then bounds and expires both keys.
+var appendRunEventScript = redis.NewScript(`
+local seq = redis.call('INCR', KEYS[1])
+local body = string.gsub(ARGV[1], '"seq":0', '"seq":' .. tostring(seq), 1)
+redis.call('RPUSH', KEYS[2], body)
+redis.call('LTRIM', KEYS[2], -tonumber(ARGV[2]), -1)
+redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+return seq
+`)
+
 // RedisRunEventStore assigns sequence numbers with INCR and keeps a bounded
 // per-run replay buffer. Delta events are never persisted to PostgreSQL.
 type RedisRunEventStore struct {
@@ -42,11 +56,9 @@ func (s *RedisRunEventStore) Append(ctx context.Context, event RunEvent) (RunEve
 	if s == nil || s.client == nil {
 		return event, fmt.Errorf("redis run event store unavailable")
 	}
-	seq, err := s.client.Incr(ctx, s.seqKey(event.RunID)).Result()
-	if err != nil {
-		return event, err
-	}
-	event.Seq = uint64(seq)
+	// Seq is assigned inside the script. Keep the marshaled body in a stable
+	// shape so the script can substitute the first "seq" field.
+	event.Seq = 0
 	if event.TimestampMs == 0 {
 		event.TimestampMs = time.Now().UnixMilli()
 	}
@@ -54,14 +66,14 @@ func (s *RedisRunEventStore) Append(ctx context.Context, event RunEvent) (RunEve
 	if err != nil {
 		return event, err
 	}
-	pipe := s.client.TxPipeline()
-	pipe.RPush(ctx, s.listKey(event.RunID), body)
-	pipe.LTrim(ctx, s.listKey(event.RunID), -runEventMaxPerRun, -1)
-	pipe.Expire(ctx, s.listKey(event.RunID), runEventTTL)
-	pipe.Expire(ctx, s.seqKey(event.RunID), runEventTTL)
-	if _, err := pipe.Exec(ctx); err != nil {
+	seq, err := appendRunEventScript.Run(ctx, s.client,
+		[]string{s.seqKey(event.RunID), s.listKey(event.RunID)},
+		body, runEventMaxPerRun, int64(runEventTTL/time.Second),
+	).Int64()
+	if err != nil {
 		return event, err
 	}
+	event.Seq = uint64(seq)
 	return event, nil
 }
 

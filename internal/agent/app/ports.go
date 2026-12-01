@@ -94,9 +94,10 @@ type FileReader interface {
 
 // ReplySender posts agent output and approval cards into an IM topic. It is
 // implemented over the internal HTTP API so the harness has no transport
-// dependency.
+// dependency. SendReply is non-blocking: it may return msgID 0 when the
+// gateway accepted the message but has not assigned the durable ID yet.
 type ReplySender interface {
 	Send(ctx context.Context, topic, content, clientID string) error
-	SendWithReceipt(ctx context.Context, topic, content, clientID string) (int64, error)
+	SendReply(ctx context.Context, topic, content, clientID string) (int64, error)
 	SendCard(ctx context.Context, topic, content, clientID string) (int64, error)
 }

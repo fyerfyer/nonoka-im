@@ -17,7 +17,7 @@ func (r *idRecordingSender) Send(_ context.Context, _, _ string, clientID string
 	return nil
 }
 
-func (r *idRecordingSender) SendWithReceipt(ctx context.Context, topic, content, clientID string) (int64, error) {
+func (r *idRecordingSender) SendReply(ctx context.Context, topic, content, clientID string) (int64, error) {
 	return 0, r.Send(ctx, topic, content, clientID)
 }
 

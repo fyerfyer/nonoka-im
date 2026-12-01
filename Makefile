@@ -55,6 +55,11 @@ api:
 search-reindex:
 	@go run ./cmd/search-index -conf ./configs/config.yaml
 
+.PHONY: agent-bench
+# run the Agent queue/claim/poll lab benchmark (starts and stops test deps)
+agent-bench:
+	@./scripts/agent-perf.sh
+
 .PHONY: test-deps-up test-deps-down
 # start test dependencies (postgres, redis, kafka)
 test-deps-up:

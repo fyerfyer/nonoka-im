@@ -174,8 +174,11 @@ func main() {
 			MaxToolTurns:      envInt("AGENT_MAX_TOOL_TURNS", 8),
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
-		MaxGlobalQueued:  envInt("AGENT_MAX_GLOBAL_QUEUED", 200),
-		UsageCacheTTL:    time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
+		// The global cap is a soft admission guard now; it no longer serializes
+		// every dispatcher on one advisory lock. Keep it high enough for a
+		// multi-replica worker pool to drain a burst without deferring runs.
+		MaxGlobalQueued: envInt("AGENT_MAX_GLOBAL_QUEUED", 10000),
+		UsageCacheTTL:   time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
 	})
 
 	replySender := &adapters.Sender{
@@ -202,9 +205,10 @@ func main() {
 		}
 	}
 	query := &imapp.QueryService{Reader: messageStorage, Search: searchIndex, Authorizer: az, Log: log.NewHelper(logger)}
+	imReader := messagingim.NewReader(query)
 	fileStore := mongostore.NewFileStore(mongoDB)
 	toolsBackend := &app.MessageTools{
-		Reader:     adapters.Messages{Reader: messagingim.NewReader(query)},
+		Reader:     adapters.Messages{Reader: imReader},
 		Authorizer: az,
 		Sender:     replySender,
 		Files:      adapters.Files{Reader: messagingmongo.NewFiles(fileStore)},
@@ -261,12 +265,18 @@ func main() {
 		}
 	}
 	var runTransport realtime.RunEventTransport
+	var eventBatcher *realtime.RunEventBatcher
 	if len(gatewayAddrs) > 0 {
 		pusher, err := realtime.NewGatewayPusher(gatewayAddrs, logger)
 		if err != nil {
 			panic(err)
 		}
-		runTransport = pusher
+		eventBatcher = realtime.NewRunEventBatcher(pusher, realtime.RunEventBatcherConfig{
+			FlushInterval: envDuration("AGENT_STREAM_BATCH_FLUSH", 10*time.Millisecond),
+			MaxEvents:     envInt("AGENT_STREAM_BATCH_EVENTS", 64),
+			MaxBytes:      envInt("AGENT_STREAM_BATCH_BYTES", 256<<10),
+		}, logger)
+		runTransport = eventBatcher
 	}
 	broadcaster := realtime.NewRunBroadcaster(
 		realtime.NewRedisRunEventStore(dataLayer.Redis),
@@ -287,12 +297,18 @@ func main() {
 	// Redis INCR + gateway gRPC round trip for every chunk. Durable and
 	// terminal events still flush the buffer synchronously.
 	broadcaster.DeltaFlushInterval = envDuration("AGENT_STREAM_DELTA_FLUSH", 25*time.Millisecond)
+	if eventBatcher != nil {
+		// Registered before broadcaster.Close so LIFO shutdown flushes the
+		// broadcaster into the batcher first, then drains the batcher to gRPC.
+		defer eventBatcher.Close()
+	}
 	defer broadcaster.Close()
 
 	harness := &app.Harness{
 		Store: store, Runtime: rt, Authorizer: az, Sender: replySender, MaxAttempts: int(aw.MaxAttempts),
 		Files: toolsBackend.Files, Quota: quotaService, Stream: broadcaster, Audience: directory,
-		Metrics: agentMetrics, Log: log.NewHelper(logger),
+		StreamGroupAudience: envBool("AGENT_STREAM_GROUP_AUDIENCE", false),
+		Metrics:             agentMetrics, Log: log.NewHelper(logger),
 	}
 	quotaNotifier := &app.QuotaNotifier{Quota: quotaService, Sender: replySender}
 	exec := &executor.Executor{
@@ -311,6 +327,13 @@ func main() {
 		Log:       log.NewHelper(logger),
 		BatchSize: envInt("AUDIT_OUTBOX_BATCH_SIZE", 50),
 		Interval:  envDuration("AUDIT_OUTBOX_RELAY_INTERVAL", 2*time.Second),
+	}
+	replyReconciler := &app.ReplyReconciler{
+		Store:     store,
+		Resolver:  adapters.ReplyResolver{Reader: imReader},
+		Interval:  envDuration("AGENT_REPLY_RECONCILE_INTERVAL", 10*time.Second),
+		BatchSize: envInt("AGENT_REPLY_RECONCILE_BATCH", 100),
+		Log:       log.NewHelper(logger),
 	}
 	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, llm.EnvSealer{Key: sealKey}, auditSvc, logger)
 	mcpAdmin.Metrics = agentMetrics
@@ -343,15 +366,29 @@ func main() {
 			Interval:    durationOrZero(bc.Data.Kafka.DlqReplayInterval),
 		}, logger)
 	}
+	claimBatchSize := int(aw.ClaimBatchSize)
+	if claimBatchSize <= 0 {
+		claimBatchSize = 16
+	}
+	claimBatchSize = envInt("AGENT_CLAIM_BATCH_SIZE", claimBatchSize)
+	queueMetricsInterval := aw.QueueMetricsInterval.AsDuration()
+	if queueMetricsInterval <= 0 {
+		queueMetricsInterval = 10 * time.Second
+	}
+	queueMetricsInterval = envDuration("AGENT_QUEUE_METRICS_INTERVAL", queueMetricsInterval)
 	runner := &worker.Worker{
 		Store: store, Dispatcher: dispatcher, Executor: exec, Sweeper: sweeperRunner, Consumer: consumer,
 		Metrics: agentMetrics, Log: log.NewHelper(logger),
-		RunWorkers: int(aw.RunWorkers), QueuedPoll: aw.QueuedPoll.AsDuration(), StopGrace: envDuration("AGENT_SHUTDOWN_GRACE", 30*time.Second),
+		RunWorkers: int(aw.RunWorkers), QueuedPoll: aw.QueuedPoll.AsDuration(),
+		ClaimBatchSize: claimBatchSize,
+		MetricsEvery:   queueMetricsInterval,
+		StopGrace:      envDuration("AGENT_SHUTDOWN_GRACE", 30*time.Second),
 		Background: []func(context.Context){
 			func(ctx context.Context) { groupMembers.StartInvalidationSubscriber(ctx) },
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },
 			func(ctx context.Context) { mcpAdmin.HealthCheckLoop(ctx, 5*time.Minute) },
 			func(ctx context.Context) { auditRelay.Run(ctx) },
+			func(ctx context.Context) { replyReconciler.Run(ctx) },
 			func(ctx context.Context) {
 				if dlqReplayer != nil {
 					_ = dlqReplayer.Start(ctx)

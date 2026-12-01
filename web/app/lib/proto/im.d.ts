@@ -5589,9 +5589,6 @@ export namespace api {
                 /** CMD_RECALL value */
                 CMD_RECALL = 10,
 
-                /** CMD_AGENT_RUN_EVENT value */
-                CMD_AGENT_RUN_EVENT = 11,
-
                 /** CMD_BOT_STREAM_EVENT value */
                 CMD_BOT_STREAM_EVENT = 12,
 
@@ -5599,7 +5596,10 @@ export namespace api {
                 CMD_NOTIFY_BATCH = 13,
 
                 /** CMD_ACK_BATCH value */
-                CMD_ACK_BATCH = 14
+                CMD_ACK_BATCH = 14,
+
+                /** CMD_AGENT_RUN_EVENT_BATCH value */
+                CMD_AGENT_RUN_EVENT_BATCH = 15
             }
 
             /** AgentRunEventType enum. */
@@ -6041,6 +6041,123 @@ export namespace api {
                 type $Shape = api.im.v1.AgentRunEvent.$Properties;
             }
 
+            /**
+             * Properties of an AgentRunEventBatch.
+             * @deprecated Use api.im.v1.AgentRunEventBatch.$Properties instead.
+             */
+            interface IAgentRunEventBatch extends api.im.v1.AgentRunEventBatch.$Properties {
+            }
+
+            /** Represents an AgentRunEventBatch. */
+            class AgentRunEventBatch {
+
+                /**
+                 * Constructs a new AgentRunEventBatch.
+                 * @param [properties] Properties to set
+                 */
+                constructor(properties?: api.im.v1.AgentRunEventBatch.$Properties);
+
+                /** Unknown fields preserved while decoding when enabled */
+                $unknowns?: Uint8Array[];
+
+                /** AgentRunEventBatch events. */
+                events: api.im.v1.AgentRunEvent.$Properties[];
+
+                /**
+                 * Creates a new AgentRunEventBatch instance using the specified properties.
+                 * @param [properties] Properties to set
+                 * @returns AgentRunEventBatch instance
+                 */
+                static create(properties: api.im.v1.AgentRunEventBatch.$Shape): api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape;
+                static create(properties?: api.im.v1.AgentRunEventBatch.$Properties): api.im.v1.AgentRunEventBatch;
+
+                /**
+                 * Encodes the specified AgentRunEventBatch message. Does not implicitly {@link api.im.v1.AgentRunEventBatch.verify|verify} messages.
+                 * @param message AgentRunEventBatch message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encode(message: api.im.v1.AgentRunEventBatch.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Encodes the specified AgentRunEventBatch message, length delimited. Does not implicitly {@link api.im.v1.AgentRunEventBatch.verify|verify} messages.
+                 * @param message AgentRunEventBatch message or plain object to encode
+                 * @param [writer] Writer to encode to
+                 * @returns Writer
+                 */
+                static encodeDelimited(message: api.im.v1.AgentRunEventBatch.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+                /**
+                 * Decodes an AgentRunEventBatch message from the specified reader or buffer.
+                 * @param reader Reader or buffer to decode from
+                 * @param [length] Message length if known beforehand
+                 * @returns {api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape} AgentRunEventBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape;
+
+                /**
+                 * Decodes an AgentRunEventBatch message from the specified reader or buffer, length delimited.
+                 * @param reader Reader or buffer to decode from
+                 * @returns {api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape} AgentRunEventBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape;
+
+                /**
+                 * Verifies an AgentRunEventBatch message.
+                 * @param message Plain object to verify
+                 * @returns `null` if valid, otherwise the reason why it is not
+                 */
+                static verify(message: { [k: string]: any }): (string|null);
+
+                /**
+                 * Creates an AgentRunEventBatch message from a plain object. Also converts values to their respective internal types.
+                 * @param object Plain object
+                 * @returns AgentRunEventBatch
+                 */
+                static fromObject(object: { [k: string]: any }): api.im.v1.AgentRunEventBatch;
+
+                /**
+                 * Creates a plain object from an AgentRunEventBatch message. Also converts values to other types if specified.
+                 * @param message AgentRunEventBatch
+                 * @param [options] Conversion options
+                 * @returns Plain object
+                 */
+                static toObject(message: api.im.v1.AgentRunEventBatch, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+                /**
+                 * Converts this AgentRunEventBatch to JSON.
+                 * @returns JSON object
+                 */
+                toJSON(): { [k: string]: any };
+
+                /**
+                 * Gets the type url for AgentRunEventBatch
+                 * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns The type url
+                 */
+                static getTypeUrl(prefix?: string): string;
+            }
+
+            namespace AgentRunEventBatch {
+
+                /** Properties of an AgentRunEventBatch. */
+                interface $Properties {
+
+                    /** AgentRunEventBatch events */
+                    events?: (api.im.v1.AgentRunEvent.$Properties[]|null);
+
+                    /** Unknown fields preserved while decoding when enabled */
+                    $unknowns?: Uint8Array[];
+                }
+
+                /** Shape of an AgentRunEventBatch. */
+                type $Shape = api.im.v1.AgentRunEventBatch.$Properties;
+            }
+
             /** BotStreamEventType enum. */
             enum BotStreamEventType {
 
@@ -6298,17 +6415,17 @@ export namespace api {
                 /** Packet recallNotice. */
                 recallNotice?: (api.im.v1.RecallNotice.$Properties|null);
 
-                /** Packet agentRunEvent. */
-                agentRunEvent?: (api.im.v1.AgentRunEvent.$Properties|null);
-
                 /** Packet botStreamEvent. */
                 botStreamEvent?: (api.im.v1.BotStreamEvent.$Properties|null);
+
+                /** Packet agentRunEventBatch. */
+                agentRunEventBatch?: (api.im.v1.AgentRunEventBatch.$Properties|null);
 
                 /** Packet error. */
                 error?: (api.im.v1.ErrorResponse.$Properties|null);
 
                 /** Packet payload. */
-                payload?: ("authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error");
+                payload?: ("authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"botStreamEvent"|"agentRunEventBatch"|"error");
 
                 /**
                  * Creates a new Packet instance using the specified properties.
@@ -6442,17 +6559,17 @@ export namespace api {
                     /** Packet recallNotice */
                     recallNotice?: (api.im.v1.RecallNotice.$Properties|null);
 
-                    /** Packet agentRunEvent */
-                    agentRunEvent?: (api.im.v1.AgentRunEvent.$Properties|null);
-
                     /** Packet botStreamEvent */
                     botStreamEvent?: (api.im.v1.BotStreamEvent.$Properties|null);
+
+                    /** Packet agentRunEventBatch */
+                    agentRunEventBatch?: (api.im.v1.AgentRunEventBatch.$Properties|null);
 
                     /** Packet error */
                     error?: (api.im.v1.ErrorResponse.$Properties|null);
 
                     /** Packet payload */
-                    payload?: ("authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error");
+                    payload?: ("authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"botStreamEvent"|"agentRunEventBatch"|"error");
 
                     /** Unknown fields preserved while decoding when enabled */
                     $unknowns?: Uint8Array[];
@@ -6476,12 +6593,12 @@ export namespace api {
                   sendReceipt?: api.im.v1.SendReceipt.$Shape|null;
                   recallReq?: api.im.v1.RecallRequest.$Shape|null;
                   recallNotice?: api.im.v1.RecallNotice.$Shape|null;
-                  agentRunEvent?: api.im.v1.AgentRunEvent.$Shape|null;
                   botStreamEvent?: api.im.v1.BotStreamEvent.$Shape|null;
+                  agentRunEventBatch?: api.im.v1.AgentRunEventBatch.$Shape|null;
                   error?: api.im.v1.ErrorResponse.$Shape|null;
                   $unknowns?: Uint8Array[];
                 } & (
-                  ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackBatchReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq: api.im.v1.AckBatchRequest.$Shape; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "notifyBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch: api.im.v1.NotifyBatch.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "agentRunEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent: api.im.v1.AgentRunEvent.$Shape; botStreamEvent?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error: api.im.v1.ErrorResponse.$Shape })
+                  ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "ackBatchReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq: api.im.v1.AckBatchRequest.$Shape; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "notifyBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch: api.im.v1.NotifyBatch.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; agentRunEventBatch?: null; error?: null }|{ payload?: "agentRunEventBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch: api.im.v1.AgentRunEventBatch.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error: api.im.v1.ErrorResponse.$Shape })
                 );
             }
 
@@ -7948,8 +8065,8 @@ export namespace api {
                 /** Calls BatchPushReceiptsToUsers. */
                 batchPushReceiptsToUsers: api.im.v1.PushService.BatchPushReceiptsToUsers;
 
-                /** Calls PushRunEventToUser. */
-                pushRunEventToUser: api.im.v1.PushService.PushRunEventToUser;
+                /** Calls PushRunEventsToUser. */
+                pushRunEventsToUser: api.im.v1.PushService.PushRunEventsToUser;
 
                 /** Calls PushBotStreamEventToUser. */
                 pushBotStreamEventToUser: api.im.v1.PushService.PushBotStreamEventToUser;
@@ -8072,20 +8189,20 @@ export namespace api {
                 };
 
                 /**
-                 * Callback as used by {@link api.im.v1.PushService#pushRunEventToUser}.
+                 * Callback as used by {@link api.im.v1.PushService#pushRunEventsToUser}.
                  * @param error Error, if any
-                 * @param [response] PushRunEventToUserReply
+                 * @param [response] PushRunEventsToUserReply
                  */
-                type PushRunEventToUserCallback = (error: (Error|null), response?: api.im.v1.PushRunEventToUserReply) => void;
+                type PushRunEventsToUserCallback = (error: (Error|null), response?: api.im.v1.PushRunEventsToUserReply) => void;
 
-                /** Calls PushRunEventToUser. */
-                type PushRunEventToUser = {
-                  (request: api.im.v1.IPushRunEventToUserRequest, callback: api.im.v1.PushService.PushRunEventToUserCallback): void;
-                  (request: api.im.v1.IPushRunEventToUserRequest): Promise<api.im.v1.PushRunEventToUserReply>;
-                  readonly name: "PushRunEventToUser";
-                  readonly path: "/api.im.v1.PushService/PushRunEventToUser";
-                  readonly requestType: "PushRunEventToUserRequest";
-                  readonly responseType: "PushRunEventToUserReply";
+                /** Calls PushRunEventsToUser. */
+                type PushRunEventsToUser = {
+                  (request: api.im.v1.IPushRunEventsToUserRequest, callback: api.im.v1.PushService.PushRunEventsToUserCallback): void;
+                  (request: api.im.v1.IPushRunEventsToUserRequest): Promise<api.im.v1.PushRunEventsToUserReply>;
+                  readonly name: "PushRunEventsToUser";
+                  readonly path: "/api.im.v1.PushService/PushRunEventsToUser";
+                  readonly requestType: "PushRunEventsToUserRequest";
+                  readonly responseType: "PushRunEventsToUserReply";
                   readonly requestStream: undefined;
                   readonly responseStream: undefined;
                 };
@@ -9710,249 +9827,249 @@ export namespace api {
             }
 
             /**
-             * Properties of a PushRunEventToUserRequest.
-             * @deprecated Use api.im.v1.PushRunEventToUserRequest.$Properties instead.
+             * Properties of a PushRunEventsToUserRequest.
+             * @deprecated Use api.im.v1.PushRunEventsToUserRequest.$Properties instead.
              */
-            interface IPushRunEventToUserRequest extends api.im.v1.PushRunEventToUserRequest.$Properties {
+            interface IPushRunEventsToUserRequest extends api.im.v1.PushRunEventsToUserRequest.$Properties {
             }
 
-            /** Represents a PushRunEventToUserRequest. */
-            class PushRunEventToUserRequest {
+            /** Represents a PushRunEventsToUserRequest. */
+            class PushRunEventsToUserRequest {
 
                 /**
-                 * Constructs a new PushRunEventToUserRequest.
+                 * Constructs a new PushRunEventsToUserRequest.
                  * @param [properties] Properties to set
                  */
-                constructor(properties?: api.im.v1.PushRunEventToUserRequest.$Properties);
+                constructor(properties?: api.im.v1.PushRunEventsToUserRequest.$Properties);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
 
-                /** PushRunEventToUserRequest userId. */
+                /** PushRunEventsToUserRequest userId. */
                 userId: (number|Long);
 
-                /** PushRunEventToUserRequest event. */
-                event?: (api.im.v1.AgentRunEvent.$Properties|null);
+                /** PushRunEventsToUserRequest events. */
+                events: api.im.v1.AgentRunEvent.$Properties[];
 
                 /**
-                 * Creates a new PushRunEventToUserRequest instance using the specified properties.
+                 * Creates a new PushRunEventsToUserRequest instance using the specified properties.
                  * @param [properties] Properties to set
-                 * @returns PushRunEventToUserRequest instance
+                 * @returns PushRunEventsToUserRequest instance
                  */
-                static create(properties: api.im.v1.PushRunEventToUserRequest.$Shape): api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape;
-                static create(properties?: api.im.v1.PushRunEventToUserRequest.$Properties): api.im.v1.PushRunEventToUserRequest;
+                static create(properties: api.im.v1.PushRunEventsToUserRequest.$Shape): api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape;
+                static create(properties?: api.im.v1.PushRunEventsToUserRequest.$Properties): api.im.v1.PushRunEventsToUserRequest;
 
                 /**
-                 * Encodes the specified PushRunEventToUserRequest message. Does not implicitly {@link api.im.v1.PushRunEventToUserRequest.verify|verify} messages.
-                 * @param message PushRunEventToUserRequest message or plain object to encode
+                 * Encodes the specified PushRunEventsToUserRequest message. Does not implicitly {@link api.im.v1.PushRunEventsToUserRequest.verify|verify} messages.
+                 * @param message PushRunEventsToUserRequest message or plain object to encode
                  * @param [writer] Writer to encode to
                  * @returns Writer
                  */
-                static encode(message: api.im.v1.PushRunEventToUserRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+                static encode(message: api.im.v1.PushRunEventsToUserRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
 
                 /**
-                 * Encodes the specified PushRunEventToUserRequest message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventToUserRequest.verify|verify} messages.
-                 * @param message PushRunEventToUserRequest message or plain object to encode
+                 * Encodes the specified PushRunEventsToUserRequest message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventsToUserRequest.verify|verify} messages.
+                 * @param message PushRunEventsToUserRequest message or plain object to encode
                  * @param [writer] Writer to encode to
                  * @returns Writer
                  */
-                static encodeDelimited(message: api.im.v1.PushRunEventToUserRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+                static encodeDelimited(message: api.im.v1.PushRunEventsToUserRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
 
                 /**
-                 * Decodes a PushRunEventToUserRequest message from the specified reader or buffer.
+                 * Decodes a PushRunEventsToUserRequest message from the specified reader or buffer.
                  * @param reader Reader or buffer to decode from
                  * @param [length] Message length if known beforehand
-                 * @returns {api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape} PushRunEventToUserRequest
+                 * @returns {api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape} PushRunEventsToUserRequest
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape;
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape;
 
                 /**
-                 * Decodes a PushRunEventToUserRequest message from the specified reader or buffer, length delimited.
+                 * Decodes a PushRunEventsToUserRequest message from the specified reader or buffer, length delimited.
                  * @param reader Reader or buffer to decode from
-                 * @returns {api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape} PushRunEventToUserRequest
+                 * @returns {api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape} PushRunEventsToUserRequest
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape;
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape;
 
                 /**
-                 * Verifies a PushRunEventToUserRequest message.
+                 * Verifies a PushRunEventsToUserRequest message.
                  * @param message Plain object to verify
                  * @returns `null` if valid, otherwise the reason why it is not
                  */
                 static verify(message: { [k: string]: any }): (string|null);
 
                 /**
-                 * Creates a PushRunEventToUserRequest message from a plain object. Also converts values to their respective internal types.
+                 * Creates a PushRunEventsToUserRequest message from a plain object. Also converts values to their respective internal types.
                  * @param object Plain object
-                 * @returns PushRunEventToUserRequest
+                 * @returns PushRunEventsToUserRequest
                  */
-                static fromObject(object: { [k: string]: any }): api.im.v1.PushRunEventToUserRequest;
+                static fromObject(object: { [k: string]: any }): api.im.v1.PushRunEventsToUserRequest;
 
                 /**
-                 * Creates a plain object from a PushRunEventToUserRequest message. Also converts values to other types if specified.
-                 * @param message PushRunEventToUserRequest
+                 * Creates a plain object from a PushRunEventsToUserRequest message. Also converts values to other types if specified.
+                 * @param message PushRunEventsToUserRequest
                  * @param [options] Conversion options
                  * @returns Plain object
                  */
-                static toObject(message: api.im.v1.PushRunEventToUserRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
+                static toObject(message: api.im.v1.PushRunEventsToUserRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
 
                 /**
-                 * Converts this PushRunEventToUserRequest to JSON.
+                 * Converts this PushRunEventsToUserRequest to JSON.
                  * @returns JSON object
                  */
                 toJSON(): { [k: string]: any };
 
                 /**
-                 * Gets the type url for PushRunEventToUserRequest
+                 * Gets the type url for PushRunEventsToUserRequest
                  * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
                  * @returns The type url
                  */
                 static getTypeUrl(prefix?: string): string;
             }
 
-            namespace PushRunEventToUserRequest {
+            namespace PushRunEventsToUserRequest {
 
-                /** Properties of a PushRunEventToUserRequest. */
+                /** Properties of a PushRunEventsToUserRequest. */
                 interface $Properties {
 
-                    /** PushRunEventToUserRequest userId */
+                    /** PushRunEventsToUserRequest userId */
                     userId?: (number|Long|null);
 
-                    /** PushRunEventToUserRequest event */
-                    event?: (api.im.v1.AgentRunEvent.$Properties|null);
+                    /** PushRunEventsToUserRequest events */
+                    events?: (api.im.v1.AgentRunEvent.$Properties[]|null);
 
                     /** Unknown fields preserved while decoding when enabled */
                     $unknowns?: Uint8Array[];
                 }
 
-                /** Shape of a PushRunEventToUserRequest. */
-                type $Shape = api.im.v1.PushRunEventToUserRequest.$Properties;
+                /** Shape of a PushRunEventsToUserRequest. */
+                type $Shape = api.im.v1.PushRunEventsToUserRequest.$Properties;
             }
 
             /**
-             * Properties of a PushRunEventToUserReply.
-             * @deprecated Use api.im.v1.PushRunEventToUserReply.$Properties instead.
+             * Properties of a PushRunEventsToUserReply.
+             * @deprecated Use api.im.v1.PushRunEventsToUserReply.$Properties instead.
              */
-            interface IPushRunEventToUserReply extends api.im.v1.PushRunEventToUserReply.$Properties {
+            interface IPushRunEventsToUserReply extends api.im.v1.PushRunEventsToUserReply.$Properties {
             }
 
-            /** Represents a PushRunEventToUserReply. */
-            class PushRunEventToUserReply {
+            /** Represents a PushRunEventsToUserReply. */
+            class PushRunEventsToUserReply {
 
                 /**
-                 * Constructs a new PushRunEventToUserReply.
+                 * Constructs a new PushRunEventsToUserReply.
                  * @param [properties] Properties to set
                  */
-                constructor(properties?: api.im.v1.PushRunEventToUserReply.$Properties);
+                constructor(properties?: api.im.v1.PushRunEventsToUserReply.$Properties);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
 
-                /** PushRunEventToUserReply success. */
+                /** PushRunEventsToUserReply success. */
                 success: boolean;
 
-                /** PushRunEventToUserReply deliveredCount. */
+                /** PushRunEventsToUserReply deliveredCount. */
                 deliveredCount: number;
 
                 /**
-                 * Creates a new PushRunEventToUserReply instance using the specified properties.
+                 * Creates a new PushRunEventsToUserReply instance using the specified properties.
                  * @param [properties] Properties to set
-                 * @returns PushRunEventToUserReply instance
+                 * @returns PushRunEventsToUserReply instance
                  */
-                static create(properties: api.im.v1.PushRunEventToUserReply.$Shape): api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape;
-                static create(properties?: api.im.v1.PushRunEventToUserReply.$Properties): api.im.v1.PushRunEventToUserReply;
+                static create(properties: api.im.v1.PushRunEventsToUserReply.$Shape): api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape;
+                static create(properties?: api.im.v1.PushRunEventsToUserReply.$Properties): api.im.v1.PushRunEventsToUserReply;
 
                 /**
-                 * Encodes the specified PushRunEventToUserReply message. Does not implicitly {@link api.im.v1.PushRunEventToUserReply.verify|verify} messages.
-                 * @param message PushRunEventToUserReply message or plain object to encode
+                 * Encodes the specified PushRunEventsToUserReply message. Does not implicitly {@link api.im.v1.PushRunEventsToUserReply.verify|verify} messages.
+                 * @param message PushRunEventsToUserReply message or plain object to encode
                  * @param [writer] Writer to encode to
                  * @returns Writer
                  */
-                static encode(message: api.im.v1.PushRunEventToUserReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+                static encode(message: api.im.v1.PushRunEventsToUserReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
 
                 /**
-                 * Encodes the specified PushRunEventToUserReply message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventToUserReply.verify|verify} messages.
-                 * @param message PushRunEventToUserReply message or plain object to encode
+                 * Encodes the specified PushRunEventsToUserReply message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventsToUserReply.verify|verify} messages.
+                 * @param message PushRunEventsToUserReply message or plain object to encode
                  * @param [writer] Writer to encode to
                  * @returns Writer
                  */
-                static encodeDelimited(message: api.im.v1.PushRunEventToUserReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+                static encodeDelimited(message: api.im.v1.PushRunEventsToUserReply.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
 
                 /**
-                 * Decodes a PushRunEventToUserReply message from the specified reader or buffer.
+                 * Decodes a PushRunEventsToUserReply message from the specified reader or buffer.
                  * @param reader Reader or buffer to decode from
                  * @param [length] Message length if known beforehand
-                 * @returns {api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape} PushRunEventToUserReply
+                 * @returns {api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape} PushRunEventsToUserReply
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape;
+                static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape;
 
                 /**
-                 * Decodes a PushRunEventToUserReply message from the specified reader or buffer, length delimited.
+                 * Decodes a PushRunEventsToUserReply message from the specified reader or buffer, length delimited.
                  * @param reader Reader or buffer to decode from
-                 * @returns {api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape} PushRunEventToUserReply
+                 * @returns {api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape} PushRunEventsToUserReply
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape;
+                static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape;
 
                 /**
-                 * Verifies a PushRunEventToUserReply message.
+                 * Verifies a PushRunEventsToUserReply message.
                  * @param message Plain object to verify
                  * @returns `null` if valid, otherwise the reason why it is not
                  */
                 static verify(message: { [k: string]: any }): (string|null);
 
                 /**
-                 * Creates a PushRunEventToUserReply message from a plain object. Also converts values to their respective internal types.
+                 * Creates a PushRunEventsToUserReply message from a plain object. Also converts values to their respective internal types.
                  * @param object Plain object
-                 * @returns PushRunEventToUserReply
+                 * @returns PushRunEventsToUserReply
                  */
-                static fromObject(object: { [k: string]: any }): api.im.v1.PushRunEventToUserReply;
+                static fromObject(object: { [k: string]: any }): api.im.v1.PushRunEventsToUserReply;
 
                 /**
-                 * Creates a plain object from a PushRunEventToUserReply message. Also converts values to other types if specified.
-                 * @param message PushRunEventToUserReply
+                 * Creates a plain object from a PushRunEventsToUserReply message. Also converts values to other types if specified.
+                 * @param message PushRunEventsToUserReply
                  * @param [options] Conversion options
                  * @returns Plain object
                  */
-                static toObject(message: api.im.v1.PushRunEventToUserReply, options?: $protobuf.IConversionOptions): { [k: string]: any };
+                static toObject(message: api.im.v1.PushRunEventsToUserReply, options?: $protobuf.IConversionOptions): { [k: string]: any };
 
                 /**
-                 * Converts this PushRunEventToUserReply to JSON.
+                 * Converts this PushRunEventsToUserReply to JSON.
                  * @returns JSON object
                  */
                 toJSON(): { [k: string]: any };
 
                 /**
-                 * Gets the type url for PushRunEventToUserReply
+                 * Gets the type url for PushRunEventsToUserReply
                  * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
                  * @returns The type url
                  */
                 static getTypeUrl(prefix?: string): string;
             }
 
-            namespace PushRunEventToUserReply {
+            namespace PushRunEventsToUserReply {
 
-                /** Properties of a PushRunEventToUserReply. */
+                /** Properties of a PushRunEventsToUserReply. */
                 interface $Properties {
 
-                    /** PushRunEventToUserReply success */
+                    /** PushRunEventsToUserReply success */
                     success?: (boolean|null);
 
-                    /** PushRunEventToUserReply deliveredCount */
+                    /** PushRunEventsToUserReply deliveredCount */
                     deliveredCount?: (number|null);
 
                     /** Unknown fields preserved while decoding when enabled */
                     $unknowns?: Uint8Array[];
                 }
 
-                /** Shape of a PushRunEventToUserReply. */
-                type $Shape = api.im.v1.PushRunEventToUserReply.$Properties;
+                /** Shape of a PushRunEventsToUserReply. */
+                type $Shape = api.im.v1.PushRunEventsToUserReply.$Properties;
             }
 
             /**

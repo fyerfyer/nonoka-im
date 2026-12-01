@@ -86,6 +86,15 @@ type AgentRunStep struct {
 	CreatedAt  time.Time
 }
 
+// PendingReply is a completed run whose IM reply was accepted with a stable
+// client message ID but has not had its durable msg_id reconciled yet.
+type PendingReply struct {
+	RunID       uint64
+	BotUserID   int64
+	Topic       string
+	ClientMsgID string
+}
+
 // AgentRunCitation is one message source consulted by a run. It stores only a
 // message reference and a short excerpt; the message itself stays in IM
 // storage and remains subject to the conversation ACL.

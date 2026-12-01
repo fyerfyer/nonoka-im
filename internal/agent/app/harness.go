@@ -47,8 +47,13 @@ type Harness struct {
 	MaxAttempts int
 	Stream      realtime.RunEventSink
 	Audience    RunAudience
-	Metrics     *agentmetrics.Metrics
-	Log         *log.Helper
+	// StreamGroupAudience controls whether started events are fanned out to
+	// every group member. The default is actor-only: the final reply still
+	// goes through the normal group message fan-out, and a 1000-member group
+	// must not pay 1000 stream pushes for every agent run.
+	StreamGroupAudience bool
+	Metrics             *agentmetrics.Metrics
+	Log                 *log.Helper
 }
 
 type ResolvedAgent struct {
@@ -124,7 +129,7 @@ func (h *Harness) HandleResolved(ctx context.Context, ev messaging.MessageEvent,
 	}
 	builder := h.Builder
 
-	h.emitRunEvent(ctx, run, agent, realtime.RunEvent{Type: realtime.RunStarted, Status: domain.RunRunning}, true)
+	h.emitRunEvent(ctx, run, agent, realtime.RunEvent{Type: realtime.RunStarted, Status: domain.RunRunning}, h.StreamGroupAudience)
 	stopHeartbeat := h.startHeartbeat(ctx, run, agent, 10*time.Second)
 	defer stopHeartbeat()
 
@@ -251,7 +256,7 @@ func (h *Harness) HandleResume(ctx context.Context, ev messaging.MessageEvent, a
 	h.emitRunEvent(ctx, run, agent, realtime.RunEvent{
 		Type: realtime.RunApprovalResolved, ApprovalID: approval.ID, Tool: approval.Tool, Status: decision,
 	}, false)
-	h.emitRunEvent(ctx, run, agent, realtime.RunEvent{Type: realtime.RunStarted, Status: domain.RunRunning}, true)
+	h.emitRunEvent(ctx, run, agent, realtime.RunEvent{Type: realtime.RunStarted, Status: domain.RunRunning}, h.StreamGroupAudience)
 	stopHeartbeat := h.startHeartbeat(ctx, run, agent, 10*time.Second)
 	defer stopHeartbeat()
 	resumeIn := port.Input{
@@ -405,7 +410,7 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(sendCtx), 10*time.Second)
 	defer sendCancel()
 	replyCtx, replySpan := otel.Tracer("nonoka-im/agent/harness").Start(sendCtx, "agent.reply.submit")
-	replyMsgID, err := h.Sender.SendWithReceipt(replyCtx, ev.Topic, res.Text, clientID)
+	replyMsgID, err := h.Sender.SendReply(replyCtx, ev.Topic, res.Text, clientID)
 	replySpan.End()
 	if err != nil {
 		class, retryable := port.Classify(err)

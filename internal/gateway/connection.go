@@ -32,6 +32,15 @@ const (
 	// parsing. Application content is limited to 64 KiB, so 1 MiB leaves room
 	// for envelopes without allowing a memory DoS.
 	maxWebSocketFrameBytes = 1 << 20
+	// defaultStreamBufferSize bounds the transient stream lane (agent run
+	// events, bot stream events). Stream traffic is lossy by design: dropping
+	// a delta is safe because the client can replay and the final answer still
+	// arrives through the durable message pipeline.
+	defaultStreamBufferSize = 256
+	// maxQueuedStreamBytes bounds the stream lane by bytes as well as frames.
+	// One agent batch frame is capped at 256 KiB, so 1 MiB absorbs a short
+	// burst without pinning unbounded memory per slow connection.
+	maxQueuedStreamBytes = 1 << 20
 )
 
 // sendLane selects which per-connection queue a frame is written to.
@@ -40,6 +49,7 @@ type sendLane uint8
 const (
 	sendLaneData sendLane = iota
 	sendLaneControl
+	sendLaneStream
 )
 
 // ConnState represents the current state of a connection.
@@ -70,6 +80,12 @@ type Connection struct {
 	// heartbeat, receipts, recall). writeLoop drains it before sendCh so a
 	// saturated notification lane cannot head-of-line block control packets.
 	controlCh chan []byte
+	// streamCh carries transient stream traffic (agent run event batches,
+	// bot stream events). It is drained after control but before the durable
+	// notification lane so a large CMD_NOTIFY_BATCH backlog cannot delay live
+	// token deltas. Full stream lanes drop frames instead of blocking.
+	streamCh          chan []byte
+	queuedStreamBytes atomic.Int64
 
 	// writeFn is an unexported test seam. Production connections write
 	// through wsConn; nil means use the real websocket.
@@ -106,6 +122,7 @@ func NewConnection(wsConn *websocket.Conn, connID string, readTimeout time.Durat
 		connID:       connID,
 		sendCh:       make(chan []byte, defaultSendBufferSize),
 		controlCh:    make(chan []byte, defaultControlBufferSize),
+		streamCh:     make(chan []byte, defaultStreamBufferSize),
 		closeCh:      make(chan struct{}),
 		onClose:      onClose,
 		readTimeout:  readTimeout,
@@ -163,40 +180,36 @@ func (c *Connection) readLoop(handler func(*v1.Packet)) {
 }
 
 // writeLoop sends pre-marshaled packets to the client.
-// Control frames have priority over notification frames: when both lanes hold
-// data the control lane is drained first, so a publish ACK cannot sit behind
-// hundreds of queued CMD_NOTIFY_BATCH frames. The nested select is deliberate; a
-// single select over both channels would pick randomly.
+// Lane priority is control > stream > data: when several lanes hold data, a
+// publish ACK cannot sit behind stream deltas, and live token deltas cannot sit
+// behind hundreds of queued CMD_NOTIFY_BATCH frames. The nested selects are
+// deliberate; a single select over all channels would pick randomly.
 // Note: we do NOT defer c.Close() here because readLoop already does it.
 // Both loops exiting will trigger Close via readLoop's defer.
 func (c *Connection) writeLoop() {
 	for {
-		// Fast path: drain a queued control frame before considering data.
+		if !c.drainPriorityLanes() {
+			return
+		}
+
+		// Park until any lane or close is ready. If a higher-priority lane
+		// became ready while parked, select may still wake on data; re-check
+		// control and stream before writing it so priority does not depend on
+		// select's random choice.
 		select {
 		case data := <-c.controlCh:
 			if !c.writeFrame(data) {
 				return
 			}
-			continue
-		default:
-		}
-
-		// Park until either lane or close is ready. If both lanes became ready
-		// while parked, select may wake on data; re-check control before
-		// writing it so priority does not depend on select's random choice.
-		select {
-		case data := <-c.controlCh:
+		case data := <-c.streamCh:
+			c.queuedStreamBytes.Add(-int64(len(data)))
 			if !c.writeFrame(data) {
 				return
 			}
 		case data := <-c.sendCh:
 			c.queuedDataBytes.Add(-int64(len(data)))
-			select {
-			case control := <-c.controlCh:
-				if !c.writeFrame(control) {
-					return
-				}
-			default:
+			if !c.drainPriorityLanes() {
+				return
 			}
 			if !c.writeFrame(data) {
 				return
@@ -205,6 +218,29 @@ func (c *Connection) writeLoop() {
 			return
 		}
 	}
+}
+
+// drainPriorityLanes writes at most one queued control and one queued stream
+// frame. It returns false when the socket is no longer usable. Writing one
+// frame per lane per iteration keeps durable data moving even if stream
+// producers refill their lane continuously.
+func (c *Connection) drainPriorityLanes() bool {
+	select {
+	case control := <-c.controlCh:
+		if !c.writeFrame(control) {
+			return false
+		}
+	default:
+	}
+	select {
+	case stream := <-c.streamCh:
+		c.queuedStreamBytes.Add(-int64(len(stream)))
+		if !c.writeFrame(stream) {
+			return false
+		}
+	default:
+	}
+	return true
 }
 
 // writeFrame writes one binary frame. It returns false when the socket is no
@@ -234,9 +270,10 @@ func (c *Connection) writeFrame(data []byte) bool {
 
 // Send marshals and sends a packet to the client asynchronously (non-blocking).
 // The lane is selected by command: control replies (publish ACK, auth,
-// heartbeat, receipts, recall) use controlCh and notification traffic uses
-// sendCh. Returns ErrSendChannelFull or ErrControlChannelFull when the
-// corresponding buffer is full.
+// heartbeat, receipts, recall) use controlCh, transient stream events use
+// streamCh and notification traffic uses sendCh. Returns ErrSendChannelFull,
+// ErrStreamChannelFull or ErrControlChannelFull when the corresponding buffer
+// is full.
 func (c *Connection) Send(packet *v1.Packet) error {
 	data, err := proto.Marshal(packet)
 	if err != nil {
@@ -244,6 +281,9 @@ func (c *Connection) Send(packet *v1.Packet) error {
 	}
 	if isControlCommand(packet.GetCmd()) {
 		return c.SendRawBytesControl(data)
+	}
+	if isStreamCommand(packet.GetCmd()) {
+		return c.SendRawBytesStream(data)
 	}
 	return c.SendRawBytes(data)
 }
@@ -301,6 +341,50 @@ func (c *Connection) SendRawBytesControlUnsafe(data []byte) error {
 	return c.sendRawBytesControlInternal(data)
 }
 
+// SendRawBytesStream sends pre-marshaled data on the stream lane. The data is
+// copied before sending to avoid modification by the caller. Stream sends never
+// block: when the stream buffer is full the frame is dropped and
+// ErrStreamChannelFull is returned.
+func (c *Connection) SendRawBytesStream(data []byte) error {
+	if c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
+
+	buf := make([]byte, len(data))
+	copy(buf, data)
+
+	return c.sendRawBytesStreamInternal(buf)
+}
+
+// SendRawBytesStreamUnsafe sends pre-marshaled data on the stream lane without
+// copying. The caller MUST ensure the data is not modified after this call.
+func (c *Connection) SendRawBytesStreamUnsafe(data []byte) error {
+	if c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
+	return c.sendRawBytesStreamInternal(data)
+}
+
+func (c *Connection) sendRawBytesStreamInternal(data []byte) error {
+	size := int64(len(data))
+	if c.queuedStreamBytes.Add(size) > maxQueuedStreamBytes {
+		c.queuedStreamBytes.Add(-size)
+		c.metrics.IncGatewayStreamDropped()
+		return ErrStreamChannelFull
+	}
+	select {
+	case c.streamCh <- data:
+		return nil
+	case <-c.closeCh:
+		c.queuedStreamBytes.Add(-size)
+		return ErrConnectionClosed
+	default:
+		c.queuedStreamBytes.Add(-size)
+		c.metrics.IncGatewayStreamDropped()
+		return ErrStreamChannelFull
+	}
+}
+
 func (c *Connection) sendRawBytesInternal(data []byte) error {
 	size := int64(len(data))
 	if c.queuedDataBytes.Add(size) > maxQueuedDataBytes {
@@ -350,8 +434,22 @@ func isControlCommand(cmd v1.Command) bool {
 		v1.Command_CMD_RECALL: // recall ACK and recall notice
 		return true
 	default:
-		// CMD_NOTIFY_BATCH, CMD_AGENT_RUN_EVENT, CMD_BOT_STREAM_EVENT,
-		// CMD_PULL replies and any future bulk push stay on the data lane.
+		// CMD_NOTIFY_BATCH, CMD_PULL replies and any future bulk push stay on
+		// the data lane.
+		return false
+	}
+}
+
+// isStreamCommand reports whether a server-to-client packet is transient
+// stream traffic that should use the lossy but low-latency stream lane. Stream
+// frames may be dropped when the client is slow; clients recover through the
+// run replay API and the final answer still arrives as a durable message.
+func isStreamCommand(cmd v1.Command) bool {
+	switch cmd {
+	case v1.Command_CMD_AGENT_RUN_EVENT_BATCH,
+		v1.Command_CMD_BOT_STREAM_EVENT:
+		return true
+	default:
 		return false
 	}
 }
@@ -367,6 +465,11 @@ func (c *Connection) SendWithTimeout(packet *v1.Packet, timeout time.Duration) e
 	}
 	if isControlCommand(packet.GetCmd()) {
 		return c.SendRawBytesControl(data)
+	}
+	if isStreamCommand(packet.GetCmd()) {
+		// Stream traffic must never wait for a slow client; dropping is
+		// preferable to blocking a caller on a lossy lane.
+		return c.SendRawBytesStream(data)
 	}
 	return c.SendRawBytesWithTimeout(data, timeout)
 }

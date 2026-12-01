@@ -26,6 +26,13 @@ const (
 	// maxBatchPushBytes approximates the marshaled payload to keep one gRPC
 	// message well below the default receive limit.
 	maxBatchPushBytes = 1 << 20
+	// maxRunEventBatchEvents bounds one internal agent run event push. The
+	// agent worker's batcher splits larger queues.
+	maxRunEventBatchEvents = 64
+	// maxRunEventBatchBytes caps one AgentRunEventBatch frame. Stream frames
+	// are transient; an oversized batch is rejected so one user cannot force
+	// the gateway to marshal a multi-megabyte frame.
+	maxRunEventBatchBytes = 256 << 10
 )
 
 // getPushWorkerCount returns a dynamic worker count based on CPU cores.
@@ -268,22 +275,43 @@ func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs [
 	return totalDelivered, failedUserIDs
 }
 
-// PushRunEventToUser delivers one transient agent run event to all online
-// devices of a user.
-func (s *PushService) PushRunEventToUser(ctx context.Context, req *pb.PushRunEventToUserRequest) (*pb.PushRunEventToUserReply, error) {
-	event := req.GetEvent()
-	if event == nil {
-		return &pb.PushRunEventToUserReply{Success: false}, nil
+// PushRunEventsToUser delivers an ordered batch of transient agent run events
+// to all online devices of a user. The frame is marshaled once and broadcast on
+// the lossy stream lane so it can never head-of-line block durable messages.
+func (s *PushService) PushRunEventsToUser(ctx context.Context, req *pb.PushRunEventsToUserRequest) (*pb.PushRunEventsToUserReply, error) {
+	events := req.GetEvents()
+	if len(events) == 0 {
+		return &pb.PushRunEventsToUserReply{Success: false}, nil
 	}
-	packet := &pb.Packet{
-		Cmd: pb.Command_CMD_AGENT_RUN_EVENT,
-		Payload: &pb.Packet_AgentRunEvent{
-			AgentRunEvent: event,
+	if len(events) > maxRunEventBatchEvents {
+		return nil, status.Errorf(codes.InvalidArgument, "run event batch has %d events, limit is %d", len(events), maxRunEventBatchEvents)
+	}
+	for _, event := range events {
+		if event == nil {
+			return nil, status.Error(codes.InvalidArgument, "run event batch contains a nil event")
+		}
+	}
+
+	frame, err := proto.Marshal(&pb.Packet{
+		Cmd: pb.Command_CMD_AGENT_RUN_EVENT_BATCH,
+		Payload: &pb.Packet_AgentRunEventBatch{
+			AgentRunEventBatch: &pb.AgentRunEventBatch{Events: events},
 		},
+	})
+	if err != nil {
+		s.log.Errorf("marshal run event batch failed: %v", err)
+		return nil, status.Error(codes.Internal, "marshal run event batch")
 	}
-	delivered := s.manager.BroadcastToUser(req.GetUserId(), packet)
-	s.log.Debugf("push run event: user_id=%d run_id=%d type=%s delivered=%d", req.GetUserId(), event.GetRunId(), event.GetType(), delivered)
-	return &pb.PushRunEventToUserReply{Success: delivered > 0, DeliveredCount: int32(delivered)}, nil
+	if len(frame) > maxRunEventBatchBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "run event batch frame is %d bytes, limit is %d", len(frame), maxRunEventBatchBytes)
+	}
+
+	delivered := s.manager.BroadcastToUserRawStream(req.GetUserId(), frame)
+	first := events[0]
+	last := events[len(events)-1]
+	s.log.Debugf("push run event batch: user_id=%d events=%d run_id=%d first_type=%s last_type=%s bytes=%d delivered=%d",
+		req.GetUserId(), len(events), first.GetRunId(), first.GetType(), last.GetType(), len(frame), delivered)
+	return &pb.PushRunEventsToUserReply{Success: delivered > 0, DeliveredCount: int32(delivered)}, nil
 }
 
 // PushBotStreamEventToUser delivers one transient external-bot reply event to

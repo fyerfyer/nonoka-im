@@ -304,6 +304,41 @@ func (s *Store) MarkRunSideEffect(ctx context.Context, id uint64, attemptID stri
 	return result.RowsAffected == 1, nil
 }
 
+// TrySweepLock elects one sweeper replica. The lock is session-scoped on a
+// dedicated database connection, so a crashed process releases it when the
+// connection closes. All other replicas return ok=false and skip the pass.
+func (s *Store) TrySweepLock(ctx context.Context) (func(), bool, error) {
+	sqlDB, err := s.db.DB()
+	if err != nil {
+		return nil, false, err
+	}
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	var locked bool
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended('nonoka:agent:sweeper', 0))").Scan(&locked); err != nil {
+		_ = conn.Close()
+		return nil, false, err
+	}
+	if !locked {
+		_ = conn.Close()
+		return nil, false, nil
+	}
+	var released bool
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended('nonoka:agent:sweeper', 0))")
+		_ = conn.Close()
+	}
+	return release, true, nil
+}
+
 // SweepStaleRuns recovers runs whose worker stopped heartbeating. Runs under
 // the attempt limit are requeued; exhausted runs are failed. The decision is
 // based on the lease, not a hard-coded elapsed time.
@@ -488,6 +523,12 @@ func (s *Store) QueueStats(ctx context.Context) (int64, time.Duration, error) {
 // QueuedRuns returns runs that are due and not blocked by an earlier run in
 // the same session. Claiming is still required: multiple workers may see the
 // same candidates.
+//
+// The query is deliberately ordered by enqueue time, not topic_seq. topic_seq
+// is only meaningful inside one session; using it as a global order forced a
+// full sort and a hash anti-join over every active run. The partial index
+// idx_agent_runs_queued_due lets PostgreSQL walk a small ordered candidate
+// stream and stop as soon as the limit is satisfied.
 func (s *Store) QueuedRuns(ctx context.Context, limit int) ([]domain.AgentRun, error) {
 	if limit <= 0 {
 		limit = 32
@@ -503,7 +544,7 @@ func (s *Store) QueuedRuns(ctx context.Context, limit int) ([]domain.AgentRun, e
 		      AND (p.topic_seq < r.topic_seq OR (p.topic_seq = r.topic_seq AND p.id < r.id))
 		      AND p.status IN ('queued','running','waiting_approval')
 		  )`, domain.RunQueued).
-		Order("r.topic_seq asc, r.id asc").Limit(limit).Scan(&rows).Error
+		Order("r.created_at asc, r.id asc").Limit(limit).Scan(&rows).Error
 	if err != nil {
 		return nil, transientOrDomain(err)
 	}

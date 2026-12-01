@@ -651,16 +651,32 @@ func provideRunEventBroadcaster(redisClient redis.UniversalClient, dispatch *con
 		}
 	}
 	var transport realtime.RunEventTransport
+	var batcher *realtime.RunEventBatcher
+	var pusher *realtime.GatewayPusher
 	cleanup := func() {}
 	if len(addrs) > 0 {
-		pusher, err := realtime.NewGatewayPusher(addrs, logger)
+		var err error
+		pusher, err = realtime.NewGatewayPusher(addrs, logger)
 		if err != nil {
 			return nil, nil, err
 		}
-		transport = pusher
-		cleanup = func() { _ = pusher.Close() }
+		batcher = realtime.NewRunEventBatcher(pusher, realtime.RunEventBatcherConfig{
+			FlushInterval: 10 * time.Millisecond,
+			MaxEvents:     64,
+			MaxBytes:      256 << 10,
+		}, logger)
+		transport = batcher
 	}
 	broadcaster := realtime.NewRunBroadcaster(realtime.NewRedisRunEventStore(redisClient), transport, nil, logger)
+	cleanup = func() {
+		broadcaster.Close()
+		if batcher != nil {
+			batcher.Close()
+		}
+		if pusher != nil {
+			_ = pusher.Close()
+		}
+	}
 	return broadcaster, cleanup, nil
 }
 

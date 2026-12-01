@@ -122,25 +122,54 @@ func (s *Sender) token(ctx context.Context, topic string) (string, error) {
 }
 
 func (s *Sender) Send(ctx context.Context, topic, content, clientID string) error {
-	_, err := s.send(ctx, topic, content, clientID, httpclient.MsgTypeText)
+	_, err := s.SendReply(ctx, topic, content, clientID)
 	return err
 }
 
+// SendReply posts a final agent reply without waiting for the durable receipt.
+// The stable client message ID is enough to reconcile reply_msg_id later.
+func (s *Sender) SendReply(ctx context.Context, topic, content, clientID string) (int64, error) {
+	client := s.client(topic)
+	return client.SendAccepted(ctx, topic, content, clientID)
+}
+
 func (s *Sender) SendWithReceipt(ctx context.Context, topic, content, clientID string) (int64, error) {
-	return s.send(ctx, topic, content, clientID, httpclient.MsgTypeText)
+	client := s.client(topic)
+	return client.SendWithReceipt(ctx, topic, content, clientID)
 }
 
 func (s *Sender) SendCard(ctx context.Context, topic, content, clientID string) (int64, error) {
-	return s.send(ctx, topic, content, clientID, httpclient.MsgTypeAgentCard)
+	client := s.client(topic)
+	return client.SendCard(ctx, topic, content, clientID)
 }
 
-func (s *Sender) send(ctx context.Context, topic, content, clientID string, msgType int32) (int64, error) {
+func (s *Sender) client(topic string) *httpclient.Client {
 	client := *s.Client
 	client.Token = func(ctx context.Context) (string, error) { return s.token(ctx, topic) }
-	if msgType == httpclient.MsgTypeAgentCard {
-		return client.SendCard(ctx, topic, content, clientID)
+	return &client
+}
+
+// ReplyResolver resolves an agent reply's durable message ID from the IM read
+// model. The lookup is keyed by the stable client_msg_id, so it works no
+// matter when the message worker persists the message.
+type ReplyResolver struct {
+	Reader interface {
+		MessageByClientID(ctx context.Context, userID int64, topic, clientMsgID string) (messaging.Message, error)
 	}
-	return client.SendWithReceipt(ctx, topic, content, clientID)
+}
+
+func (r ReplyResolver) ResolveReplyMsgID(ctx context.Context, botUserID int64, topic, clientMsgID string) (int64, error) {
+	if r.Reader == nil {
+		return 0, fmt.Errorf("reply resolver unavailable")
+	}
+	msg, err := r.Reader.MessageByClientID(ctx, botUserID, topic, clientMsgID)
+	if errors.Is(err, messaging.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return msg.ID, nil
 }
 
 // Directory adapts the PostgreSQL repositories to app.Directory. Members is

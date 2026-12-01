@@ -88,6 +88,39 @@ const BOT_STREAM_TYPES: Record<number, BotStreamPayload["type"]> = {
   [BotStreamEventType.BOT_STREAM_ABORTED]: "aborted",
 };
 
+function agentRunEventPayload(e: api.im.v1.AgentRunEvent.$Shape): RunEvent {
+  const type = RUN_EVENT_TYPES[Number(e.type)] || "heartbeat";
+  return {
+    runId: Number(e.runId),
+    seq: Number(e.seq),
+    type,
+    topic: e.topic,
+    agentId: Number(e.agentId),
+    botUserId: Number(e.botUserId),
+    actorUserId: Number(e.actorUserId),
+    triggerMsgId: Number(e.triggerMsgId) || undefined,
+    delta: e.delta || undefined,
+    tool: e.tool || undefined,
+    toolCallId: e.toolCallId || undefined,
+    summary: e.summary || undefined,
+    status: e.status || undefined,
+    approvalId: Number(e.approvalId) || undefined,
+    replyMsgId: Number(e.replyMsgId) || undefined,
+    clientMessageId: e.clientMsgId || undefined,
+    errorCode: e.errorCode || undefined,
+    errorClass: e.errorClass || undefined,
+    errorMessage: e.errorMessage || undefined,
+    retryAfterAt:
+      Number(e.retryAfterAtMs) > 0
+        ? new Date(Number(e.retryAfterAtMs)).toISOString()
+        : undefined,
+    retryable: !!e.retryable,
+    inputTokens: Number(e.inputTokens) || undefined,
+    outputTokens: Number(e.outputTokens) || undefined,
+    timestampMs: Number(e.timestampMs) || undefined,
+  } as RunEvent;
+}
+
 const HEARTBEAT_INTERVAL_MS = 30000;
 const HEARTBEAT_TIMEOUT_MS = 10000;
 const MAX_RECONNECT_DELAY_MS = 30000;
@@ -474,38 +507,10 @@ export class RealtimeClient extends EventTarget {
         return;
       }
 
-      if (Number(pkt.cmd) === Command.CMD_AGENT_RUN_EVENT && pkt.agentRunEvent) {
-        const e = pkt.agentRunEvent;
-        const type = RUN_EVENT_TYPES[Number(e.type)] || "heartbeat";
-        this.dispatch("agentRunEvent", {
-          runId: Number(e.runId),
-          seq: Number(e.seq),
-          type,
-          topic: e.topic,
-          agentId: Number(e.agentId),
-          botUserId: Number(e.botUserId),
-          actorUserId: Number(e.actorUserId),
-          triggerMsgId: Number(e.triggerMsgId) || undefined,
-          delta: e.delta || undefined,
-          tool: e.tool || undefined,
-          toolCallId: e.toolCallId || undefined,
-          summary: e.summary || undefined,
-          status: e.status || undefined,
-          approvalId: Number(e.approvalId) || undefined,
-          replyMsgId: Number(e.replyMsgId) || undefined,
-          clientMessageId: e.clientMsgId || undefined,
-          errorCode: e.errorCode || undefined,
-          errorClass: e.errorClass || undefined,
-          errorMessage: e.errorMessage || undefined,
-          retryAfterAt:
-            Number(e.retryAfterAtMs) > 0
-              ? new Date(Number(e.retryAfterAtMs)).toISOString()
-              : undefined,
-          retryable: !!e.retryable,
-          inputTokens: Number(e.inputTokens) || undefined,
-          outputTokens: Number(e.outputTokens) || undefined,
-          timestampMs: Number(e.timestampMs) || undefined,
-        } as RunEvent);
+      if (Number(pkt.cmd) === Command.CMD_AGENT_RUN_EVENT_BATCH && pkt.agentRunEventBatch) {
+        for (const e of pkt.agentRunEventBatch.events || []) {
+          this.dispatch("agentRunEvent", agentRunEventPayload(e));
+        }
         return;
       }
 

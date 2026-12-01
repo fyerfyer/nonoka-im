@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -28,9 +29,11 @@ type QuotaStore interface {
 	RecordUsageEvent(ctx context.Context, day time.Time, event domain.UsageEvent) (bool, error)
 
 	EnqueueRunWithQuota(ctx context.Context, run *domain.AgentRun, day time.Time, retryAt time.Time, userLimits, agentLimits domain.QuotaLimits, maxSessionQueued, maxGlobalQueued int) (bool, *domain.QuotaError, error)
+	EnqueueRunsWithQuota(ctx context.Context, candidates []domain.EnqueueCandidate, day time.Time, retryAt time.Time, maxSessionQueued, maxGlobalQueued int) ([]domain.AdmissionResult, error)
 	EnqueueRejectedRun(ctx context.Context, run *domain.AgentRun, code, class, message string, retryAt *time.Time) error
 	EnqueueDeferredRun(ctx context.Context, run *domain.AgentRun, day time.Time, retryAt time.Time, maxQueued int) error
 	ClaimRunWithQuota(ctx context.Context, runID uint64, lease time.Duration, day time.Time, retryAt time.Time, userLimits, agentLimits domain.QuotaLimits) (*domain.AgentRun, bool, error)
+	ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim, lease time.Duration, day time.Time, retryAt time.Time, maxClaims int) (domain.ClaimBatchResult, error)
 	FailQueuedRun(ctx context.Context, runID uint64, code, class, message string, retryAt *time.Time) error
 	GetRun(ctx context.Context, id uint64) (*domain.AgentRun, error)
 
@@ -58,7 +61,17 @@ type QuotaService struct {
 	Audit *audit.Service
 	Cfg   QuotaConfig
 	Loc   *time.Location
+
+	mu    sync.Mutex
+	cache map[string]quotaCacheEntry
 }
+
+type quotaCacheEntry struct {
+	row     *domain.Quota
+	expires time.Time
+}
+
+const quotaCacheTTL = 5 * time.Second
 
 func NewQuotaService(store QuotaStore, cfg QuotaConfig) *QuotaService {
 	loc := time.UTC
@@ -90,25 +103,55 @@ func (s *QuotaService) NextReset(t time.Time) time.Time {
 	return s.Day(t).AddDate(0, 0, 1)
 }
 
-// Effective merges configured defaults with explicit user/agent rows.
+// Effective merges configured defaults with explicit user/agent rows. Rows are
+// cached for a short TTL because a hot agent resolves the same limits for every
+// run; admin updates invalidate the cache synchronously.
 func (s *QuotaService) Effective(ctx context.Context, userID, agentID int64) (domain.QuotaLimits, domain.QuotaLimits, error) {
 	userLimits := s.Cfg.User
 	agentLimits := s.Cfg.Agent
 	if userID > 0 {
-		row, err := s.Store.GetQuota(ctx, domain.QuotaScopeUser, key(userID))
+		row, err := s.getQuotaCached(ctx, domain.QuotaScopeUser, key(userID))
 		if err != nil {
 			return userLimits, agentLimits, err
 		}
 		applyQuota(&userLimits, row)
 	}
 	if agentID > 0 {
-		row, err := s.Store.GetQuota(ctx, domain.QuotaScopeAgent, key(agentID))
+		row, err := s.getQuotaCached(ctx, domain.QuotaScopeAgent, key(agentID))
 		if err != nil {
 			return userLimits, agentLimits, err
 		}
 		applyQuota(&agentLimits, row)
 	}
 	return userLimits, agentLimits, nil
+}
+
+func (s *QuotaService) getQuotaCached(ctx context.Context, scope, scopeKey string) (*domain.Quota, error) {
+	cacheKey := scope + ":" + scopeKey
+	now := time.Now()
+	s.mu.Lock()
+	if entry, ok := s.cache[cacheKey]; ok && entry.expires.After(now) {
+		s.mu.Unlock()
+		return entry.row, nil
+	}
+	s.mu.Unlock()
+	row, err := s.Store.GetQuota(ctx, scope, scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.cache == nil {
+		s.cache = make(map[string]quotaCacheEntry)
+	}
+	s.cache[cacheKey] = quotaCacheEntry{row: row, expires: now.Add(quotaCacheTTL)}
+	s.mu.Unlock()
+	return row, nil
+}
+
+func (s *QuotaService) invalidateQuota(scope, scopeKey string) {
+	s.mu.Lock()
+	delete(s.cache, scope+":"+scopeKey)
+	s.mu.Unlock()
 }
 
 // AdmitEnqueue applies daily run and per-session queue limits at dispatch time.
@@ -118,6 +161,49 @@ func (s *QuotaService) AdmitEnqueue(ctx context.Context, run *domain.AgentRun) (
 		return false, nil, err
 	}
 	return s.Store.EnqueueRunWithQuota(ctx, run, s.Day(time.Now()), s.NextReset(time.Now()), userLimits, agentLimits, s.Cfg.MaxSessionQueued, s.Cfg.MaxGlobalQueued)
+}
+
+// AdmitBatch resolves limits for every target of one trigger event and admits
+// them in one data-layer transaction.
+func (s *QuotaService) AdmitBatch(ctx context.Context, runs []*domain.AgentRun) ([]domain.AdmissionResult, error) {
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	candidates := make([]domain.EnqueueCandidate, 0, len(runs))
+	for _, run := range runs {
+		if run == nil {
+			continue
+		}
+		userLimits, agentLimits, err := s.Effective(ctx, run.ActorUserID, run.AgentID)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, domain.EnqueueCandidate{
+			Run: run, UserLimits: userLimits, AgentLimits: agentLimits,
+		})
+	}
+	return s.Store.EnqueueRunsWithQuota(ctx, candidates, s.Day(time.Now()), s.NextReset(time.Now()), s.Cfg.MaxSessionQueued, s.Cfg.MaxGlobalQueued)
+}
+
+// ClaimBatch resolves limits for a batch of queued candidates and claims them
+// in one data-layer transaction.
+func (s *QuotaService) ClaimBatch(ctx context.Context, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
+	if len(runs) == 0 {
+		return domain.ClaimBatchResult{}, nil
+	}
+	claims := make([]domain.RunClaim, 0, len(runs))
+	for _, run := range runs {
+		userLimits, agentLimits, err := s.Effective(ctx, run.ActorUserID, run.AgentID)
+		if err != nil {
+			return domain.ClaimBatchResult{}, err
+		}
+		claims = append(claims, domain.RunClaim{
+			RunID: run.ID, ActorUserID: run.ActorUserID, AgentID: run.AgentID,
+			SessionID: run.SessionID, TopicSeq: run.TopicSeq,
+			UserLimits: userLimits, AgentLimits: agentLimits,
+		})
+	}
+	return s.Store.ClaimRunsWithQuota(ctx, claims, lease, s.Day(time.Now()), s.NextReset(time.Now()), maxClaims)
 }
 
 // Reject records a terminal run that was refused before any model call.
@@ -223,14 +309,22 @@ func (s *QuotaService) Update(ctx context.Context, scope, scopeKey string, limit
 		DailyCostUSD:      floatPtr(limits.DailyCostUSD),
 		MaxToolTurns:      intPtr(limits.MaxToolTurns),
 	}
-	return s.Store.UpsertQuota(ctx, q)
+	row, err := s.Store.UpsertQuota(ctx, q)
+	if err == nil {
+		s.invalidateQuota(scope, scopeKey)
+	}
+	return row, err
 }
 
 func (s *QuotaService) Reset(ctx context.Context, scope, scopeKey string) error {
 	if err := validateScope(scope, scopeKey); err != nil {
 		return err
 	}
-	return s.Store.DeleteQuota(ctx, scope, scopeKey)
+	err := s.Store.DeleteQuota(ctx, scope, scopeKey)
+	if err == nil {
+		s.invalidateQuota(scope, scopeKey)
+	}
+	return err
 }
 
 func (s *QuotaService) ShouldNotify(ctx context.Context, agentID int64, topic, code string) (bool, error) {

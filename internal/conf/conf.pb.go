@@ -1084,6 +1084,12 @@ type AgentWorker struct {
 	BootstrapInstruction string                 `protobuf:"bytes,13,opt,name=bootstrap_instruction,json=bootstrapInstruction,proto3" json:"bootstrap_instruction,omitempty"`
 	BootstrapModel       string                 `protobuf:"bytes,15,opt,name=bootstrap_model,json=bootstrapModel,proto3" json:"bootstrap_model,omitempty"`
 	DispatchTimeout      *durationpb.Duration   `protobuf:"bytes,16,opt,name=dispatch_timeout,json=dispatchTimeout,proto3" json:"dispatch_timeout,omitempty"`
+	// claim_batch_size bounds one queued-run claim transaction. The worker also
+	// caps it by the number of idle execution workers.
+	ClaimBatchSize int32 `protobuf:"varint,17,opt,name=claim_batch_size,json=claimBatchSize,proto3" json:"claim_batch_size,omitempty"`
+	// queue_metrics_interval controls how often queue depth/oldest-age gauges are
+	// refreshed. It is deliberately slower than queued_poll.
+	QueueMetricsInterval *durationpb.Duration `protobuf:"bytes,18,opt,name=queue_metrics_interval,json=queueMetricsInterval,proto3" json:"queue_metrics_interval,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1219,6 +1225,20 @@ func (x *AgentWorker) GetBootstrapModel() string {
 func (x *AgentWorker) GetDispatchTimeout() *durationpb.Duration {
 	if x != nil {
 		return x.DispatchTimeout
+	}
+	return nil
+}
+
+func (x *AgentWorker) GetClaimBatchSize() int32 {
+	if x != nil {
+		return x.ClaimBatchSize
+	}
+	return 0
+}
+
+func (x *AgentWorker) GetQueueMetricsInterval() *durationpb.Duration {
+	if x != nil {
+		return x.QueueMetricsInterval
 	}
 	return nil
 }
@@ -2025,7 +2045,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x11max_content_bytes\x18\x05 \x01(\x05R\x0fmaxContentBytes\x12@\n" +
 	"\x0erelay_interval\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\rrelayInterval\x12(\n" +
 	"\x10relay_batch_size\x18\a \x01(\x05R\x0erelayBatchSize\x12\x18\n" +
-	"\abackend\x18\b \x01(\tR\abackend\"\xe6\x05\n" +
+	"\abackend\x18\b \x01(\tR\abackend\"\xe1\x06\n" +
 	"\vAgentWorker\x12\x1f\n" +
 	"\vrun_workers\x18\x01 \x01(\x05R\n" +
 	"runWorkers\x12:\n" +
@@ -2045,7 +2065,9 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x0ebootstrap_name\x18\f \x01(\tR\rbootstrapName\x123\n" +
 	"\x15bootstrap_instruction\x18\r \x01(\tR\x14bootstrapInstruction\x12'\n" +
 	"\x0fbootstrap_model\x18\x0f \x01(\tR\x0ebootstrapModel\x12D\n" +
-	"\x10dispatch_timeout\x18\x10 \x01(\v2\x19.google.protobuf.DurationR\x0fdispatchTimeoutB\x1eZ\x1cnonoka-im/internal/conf;confb\x06proto3"
+	"\x10dispatch_timeout\x18\x10 \x01(\v2\x19.google.protobuf.DurationR\x0fdispatchTimeout\x12(\n" +
+	"\x10claim_batch_size\x18\x11 \x01(\x05R\x0eclaimBatchSize\x12O\n" +
+	"\x16queue_metrics_interval\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x14queueMetricsIntervalB\x1eZ\x1cnonoka-im/internal/conf;confb\x06proto3"
 
 var (
 	file_conf_conf_proto_rawDescOnce sync.Once
@@ -2123,24 +2145,25 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 36: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
 	20, // 37: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
 	20, // 38: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
-	20, // 39: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
-	20, // 40: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
-	20, // 41: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
-	20, // 42: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
-	20, // 43: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
-	20, // 44: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
-	20, // 45: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
-	20, // 46: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
-	20, // 47: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
-	20, // 48: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
-	20, // 49: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	20, // 50: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
-	20, // 51: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
-	52, // [52:52] is the sub-list for method output_type
-	52, // [52:52] is the sub-list for method input_type
-	52, // [52:52] is the sub-list for extension type_name
-	52, // [52:52] is the sub-list for extension extendee
-	0,  // [0:52] is the sub-list for field type_name
+	20, // 39: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
+	20, // 40: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
+	20, // 41: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
+	20, // 42: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
+	20, // 43: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
+	20, // 44: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
+	20, // 45: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
+	20, // 46: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
+	20, // 47: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
+	20, // 48: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
+	20, // 49: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
+	20, // 50: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
+	20, // 51: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
+	20, // 52: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }
