@@ -74,13 +74,13 @@ WHERE r.status = 'queued'
 ORDER BY r.created_at, r.id
 LIMIT $1;
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_runs_queued_due
+CREATE INDEX IF NOT EXISTS idx_agent_runs_queued_due
     ON agent_runs (created_at, id)
     WHERE status = 'queued';
 
 -- Optional companion for QueueStats/min(created_at); the scan itself uses the
 -- (created_at, id) index above.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_runs_queued_created
+CREATE INDEX IF NOT EXISTS idx_agent_runs_queued_created
     ON agent_runs (created_at)
     WHERE status = 'queued';
 ```
@@ -304,7 +304,7 @@ Implemented shape:
   the durable ID later:
 
 ```sql
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_runs_pending_reply
+CREATE INDEX IF NOT EXISTS idx_agent_runs_pending_reply
     ON agent_runs (id)
     WHERE status = 'completed'
       AND reply_msg_id = 0
