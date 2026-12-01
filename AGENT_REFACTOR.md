@@ -555,7 +555,7 @@ Bifrost 移除后：
 - [x] 删除 `BIFROST_*` 配置和 compose `bifrost` 服务；
 - [x] 简单 monthly budget + optional Redis rate limit；
 - [x] fake OpenAI-compatible server 测试；
-- [ ] `make demo` + Playwright 验收。
+- [x] `make demo` + Playwright 验收。
 
 实现补充（2026-12-01）：
 
@@ -563,6 +563,13 @@ Bifrost 移除后：
 - `providerTransport` 负责 429/5xx/网络重试、`Retry-After`、typed error；Eino 内建重试关闭，避免嵌套重试放大。
 - 月度预算按 user/agent 聚合 `agent_usage_daily`，不新增月度表；Redis 限流默认 fail-open。
 - `agent-worker` 已接 GatewayRouter；run event Redis key 已加 hash tag；model/IM/MCP/OpenFGA HTTP client 使用 tuned transport。
+
+验收记录（2026-12-01）：
+
+- `make test`、`make test-release-gate`、`make compose-config` 通过。
+- DeepSeek 实连 `NONOKA_LLM_LIVE=1 go test ./test/agentlive -run TestDeepSeekDirect` 通过。
+- `make demo` 实测：注册/登录 → `/admin` Models（seed `deepseek-flash`、key ready、probe、新建 `deepseek-v4-pro`）→ 新建/发布 Agent → 聊天流式回复 → run 记录 `model_key=deepseek-flash`、tokens/cost、user/agent usage 均正确。
+- `agent-bench -mode=usage` 实测 hot-agent 行锁竞争明显：c8 下 distinct 约 895/s（p50 3.8ms），hot-agent 约 325/s（p50 10.7ms，p99 120ms），为后续 usage buffer 提供依据。
 
 验收：
 

@@ -104,7 +104,7 @@ tests/embedders without a coalescer.
 ## Benchmark procedure
 
 Use the lean perf stack; do not benchmark the full demo stack (web, agent,
-bot, Meilisearch, Jaeger and Bifrost compete for the same 12 vCPUs):
+bot, Meilisearch and Jaeger compete for the same 12 vCPUs):
 
 ```bash
 make demo-perf
