@@ -371,17 +371,19 @@ relative measurements, not a production SLA.
 | claim hot agent (per-ID, quota) | 8 | 143 | 197 |
 | claim hot agent (per-ID, quota) | 32 | 65 | 925 |
 | claim hot agent (batch, 16, quota) | 32 | 229 | 875 |
-| poll `QueuedRuns(64)`, 10k queued | 1 | 12.2 | 108 |
+| poll `QueuedRuns(64)`, 10k queued | 1 | 86.0 | 24 |
+| poll `QueuedRuns(64)`, 100k queued | 1 | 68.7 | 25 |
 
 The batch hot-agent path is slower than the per-ID path **without** quota
 because the batch path always performs the user/agent/session admission
 decision; compare it to `claim-hot-quota`, not to plain `ClaimRun`. Against
 the production quota path it is materially faster at c32.
 
-The 10k poll number is the end-to-end GORM call, not the SQL execution time
-(which is sub-millisecond in `EXPLAIN`). The first post-change run can still
-pick a stale plan until `ANALYZE agent_runs` runs; migration 026 and the bench
-seed both analyze the table. Re-run the deep poll on a quiesced database.
+The poll numbers are the end-to-end GORM call, not the SQL execution time
+(which is sub-millisecond in `EXPLAIN`). The first post-change run picked a
+stale plan until `ANALYZE agent_runs` ran; migrations 026/028 and the bench
+seed now analyze the table. The 100k run seeds 100k rows in ~24s and then
+measures only the poll calls (p50 ~9.7ms, p99 ~25ms on the local stack).
 
 Interpretation:
 
