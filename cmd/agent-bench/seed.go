@@ -243,6 +243,9 @@ func seedQueuedRuns(ctx context.Context, db *gorm.DB, bench benchIdentity, runs 
 	if err := db.WithContext(ctx).CreateInBatches(queued, seedBatchSize).Error; err != nil {
 		return nil, fmt.Errorf("insert runs: %w", err)
 	}
+	if err := db.WithContext(ctx).Exec("ANALYZE agent_runs").Error; err != nil {
+		return nil, fmt.Errorf("analyze seeded runs: %w", err)
+	}
 
 	ids := make([]uint64, runs)
 	missingRunIDs := false

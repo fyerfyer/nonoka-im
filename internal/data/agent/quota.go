@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"nonoka-im/internal/agent/domain"
@@ -433,11 +434,8 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 		for key := range keySet {
 			keys = append(keys, key)
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
-				return err
-			}
+		if err := lockAdvisoryKeysTx(ctx, tx, keys); err != nil {
+			return err
 		}
 
 		userIDs := int64Set(userSet)
@@ -460,6 +458,7 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 		}
 
 		claimedCount := 0
+		allowed := make([]AgentRunRow, 0, len(claims))
 		for _, claim := range claims {
 			if maxClaims > 0 && claimedCount >= maxClaims {
 				break
@@ -503,35 +502,28 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 				continue
 			}
 
-			attemptID := uuid.NewString()
-			leaseUntil := now.Add(lease)
-			res := tx.Model(&AgentRunRow{}).
-				Where("id = ? AND status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= now())", row.ID, domain.RunQueued).
-				Updates(map[string]interface{}{
-					"status": domain.RunRunning, "attempts": gorm.Expr("attempts + 1"),
-					"attempt_id": attemptID, "started_at": now, "lease_until": leaseUntil,
-					"error_code": "", "error_class": "", "last_error": "",
-					"retry_after_at": nil, "next_attempt_at": nil,
-				})
-			if res.Error != nil {
-				return res.Error
-			}
-			if res.RowsAffected != 1 {
-				continue
-			}
 			runningUsers[row.ActorUserID]++
 			runningAgents[row.AgentID]++
 			claimedCount++
-			run := row.toDomain()
-			run.Status = domain.RunRunning
-			run.Attempts = row.Attempts + 1
-			run.AttemptID = attemptID
-			run.StartedAt = &now
-			run.LeaseUntil = &leaseUntil
-			run.NextAttemptAt = nil
-			run.ErrorCode, run.ErrorClass, run.LastError = "", "", ""
-			run.RetryAfterAt = nil
-			result.Claimed = append(result.Claimed, run)
+			allowed = append(allowed, row)
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
+		updated, err := updateClaimedRowsTx(ctx, tx, allowed, lease)
+		if err != nil {
+			return err
+		}
+		updatedByID := make(map[uint64]AgentRunRow, len(updated))
+		for _, row := range updated {
+			updatedByID[row.ID] = row
+		}
+		for _, candidate := range allowed {
+			row, ok := updatedByID[candidate.ID]
+			if !ok {
+				continue
+			}
+			result.Claimed = append(result.Claimed, row.toDomain())
 		}
 		return nil
 	})
@@ -539,6 +531,54 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 		return domain.ClaimBatchResult{}, transientOrDomain(err)
 	}
 	return result, nil
+}
+
+// updateClaimedRowsTx moves all allowed rows to running in one statement. Each
+// row receives its own generated attempt token; the returned rows are the
+// fence-bearing snapshots the executor uses.
+func updateClaimedRowsTx(ctx context.Context, tx *gorm.DB, rows []AgentRunRow, lease time.Duration) ([]AgentRunRow, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, 0, len(rows))
+	args := make([]any, 0, len(rows)+2)
+	for _, row := range rows {
+		placeholders = append(placeholders, "?")
+		args = append(args, row.ID)
+	}
+	query := `UPDATE agent_runs
+		SET status = ?, attempts = attempts + 1, attempt_id = gen_random_uuid()::text,
+		    started_at = now(), lease_until = now() + (? * interval '1 millisecond'),
+		    error_code = '', error_class = '', last_error = '',
+		    retry_after_at = NULL, next_attempt_at = NULL
+		WHERE id IN (` + strings.Join(placeholders, ",") + `) AND status = ?
+		RETURNING *`
+	args = append([]any{domain.RunRunning, lease.Milliseconds()}, args...)
+	args = append(args, domain.RunQueued)
+	var updated []AgentRunRow
+	if err := tx.WithContext(ctx).Raw(query, args...).Scan(&updated).Error; err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// lockAdvisoryKeysTx acquires all transaction-scoped quota/session locks in
+// one round trip. The keys are sorted before the VALUES list, so every batch
+// uses the same lock order and cannot deadlock with another batch.
+func lockAdvisoryKeysTx(ctx context.Context, tx *gorm.DB, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	placeholders := make([]string, len(keys))
+	args := make([]any, len(keys))
+	for i, key := range keys {
+		placeholders[i] = "(?)"
+		args[i] = key
+	}
+	query := "SELECT pg_advisory_xact_lock(hashtextextended(k, 0)) FROM (VALUES " +
+		strings.Join(placeholders, ",") + ") AS v(k) ORDER BY k"
+	return tx.WithContext(ctx).Exec(query, args...).Error
 }
 
 func claimDenial(row AgentRunRow, scope, metric string, limit, used float64, retryAt time.Time) domain.ClaimDenial {
@@ -686,11 +726,8 @@ func (s *Store) EnqueueRunsWithQuota(ctx context.Context, candidates []domain.En
 		for key := range keySet {
 			keys = append(keys, key)
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
-				return err
-			}
+		if err := lockAdvisoryKeysTx(ctx, tx, keys); err != nil {
+			return err
 		}
 
 		userIDs := int64Set(userSet)

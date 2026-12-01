@@ -4,6 +4,11 @@ This note records the Agent run-queue design constraints, the local probe
 baseline, and the `cmd/agent-bench` / `scripts/agent-perf.sh` tooling used to
 compare changes. It is a lab document, not a production SLA.
 
+Status: Phase 1/2 queue work (bounded scan, batch claim/enqueue, sweeper
+leader, quota cache), reply receipt decoupling and stream batching are
+implemented on `feat/agent-concurrency`. Usage buffering is the remaining
+Phase 2 item and is marked below.
+
 The measured path is only the PostgreSQL admission/queue work:
 
 ```text
@@ -31,9 +36,9 @@ use a quiesced or dedicated database for comparable numbers.
 
 ## 1. Queue scan: FIFO ordering with a partial index
 
-The current query filters `status='queued'`, applies `next_attempt_at`, and
-enforces per-session order with a correlated `NOT EXISTS`. It orders by
-`topic_seq, id`:
+Before this change the query filtered `status='queued'`, applied
+`next_attempt_at`, enforced per-session order with a correlated `NOT EXISTS`,
+and ordered globally by `topic_seq, id`:
 
 ```sql
 SELECT r.*
@@ -57,8 +62,8 @@ anti-join inside one session, but it does not provide a global queue order.
 With a deep queue the planner must find eligible rows and sort before the
 limit; the probe measured ~476 ms for `QueuedRuns(64)` with 100k queued rows.
 
-The target query orders by admission time and gives the planner an index that
-matches the scan:
+The implemented query orders by admission time and gives the planner an index
+that matches the scan (migration `026_agent_queue_concurrency.sql`):
 
 ```sql
 SELECT r.*
@@ -100,7 +105,9 @@ Why this shape:
 Probe result on the local test stack: 100k queued, `QueuedRuns(64)` changed
 from **476 ms** to **0.43 ms** with the `created_at` rewrite and partial index.
 That is a local relative result. Re-run `agent-bench -mode poll` on the same
-host before drawing a before/after conclusion.
+host before drawing a before/after conclusion. `EXPLAIN (ANALYZE, BUFFERS)` on
+the implemented query uses `idx_agent_runs_queued_due` and a nested-loop
+anti-join instead of a parallel hash anti-join.
 
 ## 2. Batch claim
 
@@ -109,9 +116,14 @@ Each worker then performs one claim transaction per ID. A full work queue can
 receive the same ID on a later poll while an earlier copy is still waiting, so
 losers do a row read/lock attempt just to discover `status != queued`.
 
-Target primitives:
+Implemented primitive (`Store.ClaimRunsWithQuota`):
 
-1. Claim a bounded batch in the database:
+1. Claim a bounded batch in one transaction. The implementation locks the
+   candidate rows with `FOR UPDATE SKIP LOCKED`, takes user/agent/session
+   advisory locks in sorted order, reads running counts and daily usage once
+   per unique key, then updates each eligible row with its own attempt token.
+   The CTE below is the SQL shape the transaction approximates; the actual
+   code keeps the budget/session checks in Go so it can return a denial list:
 
 ```sql
 WITH candidates AS (
@@ -193,8 +205,8 @@ all replicas scan the same stale leases, then race to requeue or fail the same
 rows. Most of that work is repeated and some of it creates avoidable lock
 waits.
 
-Target: one sweeper leader per deployment, elected with a PostgreSQL session
-advisory lock:
+Implemented: one sweeper leader per deployment, elected with a PostgreSQL
+session advisory lock (`Store.TrySweepLock`):
 
 ```sql
 SELECT pg_try_advisory_lock(hashtextextended('nonoka:agent:sweeper', 0));
@@ -223,7 +235,10 @@ far from being reached. The local probe saw hot-agent claims at ~129/s (c8)
 versus ~292/s for distinct agents (c8), with advisory-lock waits above one
 second at c32. The wait is the cost of correctness, not just query latency.
 
-Target shape:
+Implemented in this branch: the quota cache (5s TTL, invalidated on admin
+updates). Still planned: usage buffering.
+
+Target shape for usage buffering:
 
 - cache effective quota rows in the worker for a short TTL (a few seconds);
   invalidate on admin writes or accept the bounded staleness for non-critical
@@ -276,17 +291,17 @@ the stream event counters, not with the queue benchmark.
 
 ## 7. Reply receipt decoupling
 
-`Harness.finalize` currently calls `Sender.SendWithReceipt` synchronously with
-a 10 s timeout before committing the turn, snapshot and terminal run state.
-A slow IM/Gateway path therefore holds a model worker slot after the model has
-finished. A send timeout followed by a run retry relies on the IM's
-`client_msg_id` dedupe to avoid duplicates.
+`Harness.finalize` used to call `Sender.SendWithReceipt` synchronously with a
+10 s timeout before committing the turn, snapshot and terminal run state. A
+slow IM/Gateway path therefore held a model worker slot after the model had
+finished. This branch makes the send non-blocking and reconciles the durable
+`reply_msg_id` asynchronously.
 
-Target shape:
+Implemented shape:
 
-- commit the run as completed with the stable `reply_client_msg_id`,
-  `reply_msg_id = 0`, and a durable pending-reply marker instead of waiting for
-  the external send; a partial index can keep the relay cheap:
+- commit the run as completed with the stable `reply_client_msg_id` and
+  `reply_msg_id = 0`; `ReplyReconciler` scans the partial index below and fills
+  the durable ID later:
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_runs_pending_reply
@@ -296,10 +311,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_runs_pending_reply
       AND reply_client_msg_id <> '';
 ```
 
-- a reply relay scans that index and sends with retry/backoff, then stores the
-  returned `reply_msg_id`; the IM's `client_msg_id` dedupe makes at-least-once
-  delivery safe. If an outbox table is preferred, it carries the same fields
-  and the same idempotency key;
+- `ReplyReconciler` scans that index, resolves by `client_msg_id`, and stores
+  the returned `reply_msg_id` idempotently; the IM's `client_msg_id` dedupe
+  makes the send safe. The reconciler can run on every replica because the
+  update is conditional on `reply_msg_id = 0`;
 - commit the turn and snapshot with the run completion. A terminal run event
   can be emitted when the run is durable; a separate reply-receipt event is
   emitted when the relay observes the send ACK;
@@ -337,6 +352,36 @@ host before and after a change.
 | Hot-agent advisory lock waits | c8/c32 | observed > 1 s |
 | `QueuedRuns(64)`, 100k queued, original query | single poll latency | ~476 ms |
 | `QueuedRuns(64)`, 100k queued, `created_at` + partial index | single poll latency | ~0.43 ms |
+
+### Post-change local matrix (200 runs)
+
+The same host/test stack after the batch claim/enqueue implementation. These
+numbers are from `scripts/agent-perf.sh` with `RUNS=200`, `POLL_RUNS=10000`,
+`POLL_POLLS=10`; latency is per operation (per batch for `-batch`). They are
+relative measurements, not a production SLA.
+
+| Scenario | c | Throughput/s | p99 ms |
+| --- | ---: | ---: | ---: |
+| enqueue distinct (plain path floor) | 8 | 631 | 97 |
+| enqueue distinct (plain path floor) | 32 | 504 | 318 |
+| claim distinct (per-ID) | 8 | 961 | 75 |
+| claim distinct (batch, 16) | 8 | 833 | 208 |
+| claim distinct (batch, 16) | 32 | 761 | 263 |
+| claim hot agent (per-ID, no quota) | 8 | 846 | 73 |
+| claim hot agent (per-ID, quota) | 8 | 143 | 197 |
+| claim hot agent (per-ID, quota) | 32 | 65 | 925 |
+| claim hot agent (batch, 16, quota) | 32 | 229 | 875 |
+| poll `QueuedRuns(64)`, 10k queued | 1 | 12.2 | 108 |
+
+The batch hot-agent path is slower than the per-ID path **without** quota
+because the batch path always performs the user/agent/session admission
+decision; compare it to `claim-hot-quota`, not to plain `ClaimRun`. Against
+the production quota path it is materially faster at c32.
+
+The 10k poll number is the end-to-end GORM call, not the SQL execution time
+(which is sub-millisecond in `EXPLAIN`). The first post-change run can still
+pick a stale plan until `ANALYZE agent_runs` runs; migration 026 and the bench
+seed both analyze the table. Re-run the deep poll on a quiesced database.
 
 Interpretation:
 
@@ -423,6 +468,8 @@ Flags:
 | `-polls` | poll mode: total `QueuedRuns(64)` calls |
 | `-hot-agent` | one agent for every run instead of one agent per run |
 | `-quota` | claim mode: use `ClaimRunWithQuota` (advisory locks) |
+| `-batch` | claim mode: use the batch claim transaction |
+| `-batch-size` | rows per batch claim (default 16) |
 | `-cleanup` | delete rows with this process's prefixes before exit |
 | `-json` | emit one compact JSON object on stdout |
 
@@ -471,11 +518,11 @@ measurements.
 | Item | Bench coverage |
 | --- | --- |
 | Queue scan order, FIFO partial index | `poll` (before/after latency at a fixed depth) |
-| Batch claim | `claim` (per-ID baseline; add a `claim-batch` scenario with the primitive) |
-| Batch enqueue | `enqueue` (plain path floor; quota path is not isolated) |
-| Sweeper leader | not covered (run two agent-worker replicas and compare sweeper metrics/logs) |
-| Quota/usage buffering | `claim -quota -hot-agent` (advisory-lock serialization) |
-| Streaming batching | not covered (Gateway `stream` lane and event counters) |
+| Batch claim | `claim -batch -batch-size=16` (batch path) and `claim` per-ID baseline |
+| Batch enqueue | `enqueue` (plain path floor); multi-agent quota path still needs a dedicated scenario |
+| Sweeper leader | not covered by the DB bench (run two agent-worker replicas and compare sweeper metrics/logs) |
+| Quota cache / usage buffering | `claim -quota -hot-agent` isolates advisory-lock serialization; usage buffering remains future work |
+| Streaming batching | not covered by the DB bench (Gateway `stream` lane and event counters) |
 | Reply receipt decoupling | not covered (reply relay age/count and an IM send-latency fault test) |
 
 The tooling is deliberately additive: it does not change the agent worker,

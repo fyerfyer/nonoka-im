@@ -78,24 +78,53 @@ func runClaim(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Sto
 	}
 
 	var claimed, notClaimed atomic.Int64
-	m := runConcurrent(ctx, len(ids), cfg.concurrency, func(ctx context.Context, i int) error {
-		_, ok, err := claimRun(ctx, store, ids[i], cfg.quota)
+	if cfg.batchClaim {
+		claims, err := loadClaimCandidates(ctx, db, bench)
 		if err != nil {
-			return err
+			return fmt.Errorf("load claim candidates: %w", err)
 		}
-		if ok {
-			claimed.Add(1)
-		} else {
-			notClaimed.Add(1)
+		batchSize := cfg.batchSize
+		if batchSize < 1 {
+			batchSize = 16
 		}
-		return nil
-	})
-	m.apply(rep)
+		batches := (len(claims) + batchSize - 1) / batchSize
+		m := runConcurrent(ctx, batches, cfg.concurrency, func(ctx context.Context, i int) error {
+			start := i * batchSize
+			end := start + batchSize
+			if end > len(claims) {
+				end = len(claims)
+			}
+			now := time.Now()
+			day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+			result, err := store.ClaimRunsWithQuota(ctx, claims[start:end], claimLease, day, day.Add(24*time.Hour), len(claims[start:end]))
+			if err != nil {
+				return err
+			}
+			claimed.Add(int64(len(result.Claimed)))
+			notClaimed.Add(int64(len(claims[start:end]) - len(result.Claimed)))
+			return nil
+		})
+		m.apply(rep)
+	} else {
+		m := runConcurrent(ctx, len(ids), cfg.concurrency, func(ctx context.Context, i int) error {
+			_, ok, err := claimRun(ctx, store, ids[i], cfg.quota)
+			if err != nil {
+				return err
+			}
+			if ok {
+				claimed.Add(1)
+			} else {
+				notClaimed.Add(1)
+			}
+			return nil
+		})
+		m.apply(rep)
+	}
 	rep.Interrupted = ctx.Err() != nil
 	rep.Claimed = claimed.Load()
 	rep.NotClaimed = notClaimed.Load()
-	if m.elapsed > 0 {
-		rep.ThroughputPerSec = float64(rep.Claimed) / m.elapsed.Seconds()
+	if m := rep.DurationMS; m > 0 {
+		rep.ThroughputPerSec = float64(rep.Claimed) / (rep.DurationMS / 1000)
 	}
 
 	verifyCtx, verifyCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
@@ -183,4 +212,25 @@ func claimRun(ctx context.Context, store *agentdata.Store, id uint64, withQuota 
 	now := time.Now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	return store.ClaimRunWithQuota(ctx, id, claimLease, day, day.Add(24*time.Hour), domain.QuotaLimits{}, domain.QuotaLimits{})
+}
+
+// loadClaimCandidates reads the seeded runs back with the metadata the batch
+// claim API needs. It runs outside the measured phase.
+func loadClaimCandidates(ctx context.Context, db *gorm.DB, bench benchIdentity) ([]domain.RunClaim, error) {
+	var rows []benchRun
+	if err := db.WithContext(ctx).
+		Where("event_id LIKE ?", bench.runPrefix+"%").
+		Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	limits := domain.QuotaLimits{MaxConcurrentRuns: 1_000_000}
+	claims := make([]domain.RunClaim, 0, len(rows))
+	for _, row := range rows {
+		claims = append(claims, domain.RunClaim{
+			RunID: row.ID, ActorUserID: row.ActorUserID, AgentID: row.AgentID,
+			SessionID: row.SessionID, TopicSeq: row.TopicSeq,
+			UserLimits: limits, AgentLimits: limits,
+		})
+	}
+	return claims, nil
 }

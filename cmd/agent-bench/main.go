@@ -51,6 +51,8 @@ type config struct {
 	polls       int
 	hotAgent    bool
 	quota       bool
+	batchClaim  bool
+	batchSize   int
 	cleanup     bool
 	jsonOut     bool
 }
@@ -99,6 +101,8 @@ func parseFlags(args []string) (config, error) {
 	fs.IntVar(&cfg.polls, "polls", 50, "poll mode: total QueuedRuns calls")
 	fs.BoolVar(&cfg.hotAgent, "hot-agent", false, "use one agent for every run (many users) instead of one agent per run")
 	fs.BoolVar(&cfg.quota, "quota", false, "claim mode: use ClaimRunWithQuota (production advisory-lock admission path)")
+	fs.BoolVar(&cfg.batchClaim, "batch", false, "claim mode: claim in batches with ClaimRunsWithQuota")
+	fs.IntVar(&cfg.batchSize, "batch-size", 16, "batch claim size when -batch is set")
 	fs.BoolVar(&cfg.cleanup, "cleanup", false, "delete this run's rows before exiting (never drops tables)")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print the report as one compact JSON object on stdout")
 	if err := fs.Parse(args); err != nil {
@@ -120,6 +124,9 @@ func parseFlags(args []string) (config, error) {
 	}
 	if cfg.polls < 1 {
 		return cfg, fmt.Errorf("-polls must be >= 1")
+	}
+	if cfg.batchClaim && cfg.batchSize < 1 {
+		return cfg, fmt.Errorf("-batch-size must be >= 1")
 	}
 	if cfg.dsn == "" {
 		return cfg, fmt.Errorf("-dsn must not be empty")
@@ -222,9 +229,12 @@ func scenarioName(cfg config) string {
 		if cfg.quota {
 			name += "-quota"
 		}
+		if cfg.batchClaim {
+			name += "-batch"
+		}
 		return name
 	case "poll":
-		return "poll-64-" + shape
+		return fmt.Sprintf("poll-64-%d-%s", cfg.runs, shape)
 	default:
 		return cfg.mode
 	}
