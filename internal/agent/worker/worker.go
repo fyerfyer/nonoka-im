@@ -221,7 +221,11 @@ func (w *Worker) replayLoop(ctx context.Context) {
 			if len(runs) == 0 || w.Executor == nil {
 				continue
 			}
+			claimStart := time.Now()
 			result, err := w.Executor.ClaimBatch(ctx, runs, lease, available)
+			if w.Metrics != nil {
+				w.Metrics.ObserveClaimBatch(len(result.Claimed), time.Since(claimStart).Seconds())
+			}
 			if err != nil {
 				w.log().Errorf("claim queued runs: %v", err)
 				continue

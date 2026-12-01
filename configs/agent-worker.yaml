@@ -25,7 +25,10 @@ data:
     topic: "agent-events"
     consumer_group: "nonoka-agent-worker"
     dlq_topic: "agent-events-dlq"
-    worker_count: 4
+    # agent-events has 12 partitions in the demo/scale stacks. The event ID key
+    # spreads a hot conversation across them; keep the keyed worker pool at
+    # least as wide as the partition count.
+    worker_count: 12
     max_retries: 2
     # Dependency outages retry until recovery; poison messages still go to
     # the DLQ after max_retries. DLQ replay only handles transient failures.

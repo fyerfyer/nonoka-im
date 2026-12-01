@@ -31,6 +31,8 @@ type Metrics struct {
 	QueueWait              prometheus.Histogram
 	RunFailuresTotal       *prometheus.CounterVec
 	MCPServerUp            *prometheus.GaugeVec
+	ClaimBatchSize         prometheus.Histogram
+	ClaimBatchDuration     prometheus.Histogram
 }
 
 func New() *Metrics {
@@ -116,12 +118,20 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_server_up",
 			Help: "MCP server health (1 healthy, 0 unhealthy/needs_auth).",
 		}, []string{"server"}),
+		ClaimBatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_size",
+			Help: "Number of runs claimed in one transaction.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64},
+		}),
+		ClaimBatchDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_duration_seconds",
+			Help: "Duration of one batch claim transaction.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
+		}),
 	}
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
-		m.MCPServerUp)
+		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration)
 	return m
 }
 
@@ -176,6 +186,15 @@ func (m *Metrics) ObserveQueueWait(seconds float64) {
 		return
 	}
 	m.QueueWait.Observe(seconds)
+}
+
+// ObserveClaimBatch records one batch claim's size and duration.
+func (m *Metrics) ObserveClaimBatch(size int, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.ClaimBatchSize.Observe(float64(size))
+	m.ClaimBatchDuration.Observe(seconds)
 }
 
 // SetMCPHealth records one MCP server's health gauge.
