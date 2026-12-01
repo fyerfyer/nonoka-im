@@ -189,3 +189,41 @@ func runIDs(runs []domain.AgentRun) []uint64 {
 	}
 	return out
 }
+
+func TestAgentQueue_BatchClaimBudgetDenied(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	store := agentdata.NewStore(ts.data.DB())
+	ctx := context.Background()
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	retryAt := day.Add(24 * time.Hour)
+
+	runs := seedBatchQueueRuns(t, store, 1)
+	run := runs[0]
+	if err := ts.data.DB().Exec(`
+		INSERT INTO agent_usage_daily (day, scope, scope_key, runs, input_tokens, output_tokens, cost_usd, updated_at)
+		VALUES (?, 'agent', ?, 0, 100, 0, 0, now())
+		ON CONFLICT (day, scope, scope_key) DO UPDATE SET input_tokens = 100
+	`, day.Format("2006-01-02"), fmt.Sprintf("%d", run.AgentID)).Error; err != nil {
+		t.Fatalf("seed usage: %v", err)
+	}
+	result, err := store.ClaimRunsWithQuota(ctx, []domain.RunClaim{{
+		RunID: run.ID, ActorUserID: run.ActorUserID, AgentID: run.AgentID,
+		SessionID: run.SessionID, TopicSeq: run.TopicSeq,
+		UserLimits:  domain.QuotaLimits{MaxConcurrentRuns: 10},
+		AgentLimits: domain.QuotaLimits{MaxConcurrentRuns: 10, DailyTokens: 1},
+	}}, time.Minute, day, retryAt, 10)
+	if err != nil {
+		t.Fatalf("batch claim: %v", err)
+	}
+	if len(result.Claimed) != 0 || len(result.Denied) != 1 {
+		t.Fatalf("claimed=%d denied=%d", len(result.Claimed), len(result.Denied))
+	}
+	got, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != domain.RunFailed || got.ErrorCode != "budget_exceeded" {
+		t.Fatalf("run status=%q code=%q", got.Status, got.ErrorCode)
+	}
+}
