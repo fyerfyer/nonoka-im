@@ -37,34 +37,60 @@ const (
 )
 
 func (c *Client) Send(ctx context.Context, topic, content, clientID string) error {
-	_, err := c.SendWithReceipt(ctx, topic, content, clientID)
+	_, err := c.SendAccepted(ctx, topic, content, clientID)
 	return err
 }
 
 func (c *Client) SendCard(ctx context.Context, topic, content, clientID string) (int64, error) {
-	return c.send(ctx, topic, content, clientID, MsgTypeAgentCard)
+	return c.sendAccepted(ctx, topic, content, clientID, MsgTypeAgentCard)
 }
 
+// SendAccepted posts the message once and returns the ACK msg_id when the
+// gateway already assigned one. It never waits for the asynchronous receipt
+// lookup: callers that need the durable ID can reconcile it later using the
+// stable client message ID.
+func (c *Client) SendAccepted(ctx context.Context, topic, content, clientID string) (int64, error) {
+	return c.sendAccepted(ctx, topic, content, clientID, MsgTypeText)
+}
+
+// SendWithReceipt keeps the historical blocking behavior. When the send ACK
+// carries no msg_id it long-polls the bot receipt endpoint until the message
+// becomes durable (or the bounded attempts are exhausted).
 func (c *Client) SendWithReceipt(ctx context.Context, topic, content, clientID string) (int64, error) {
-	return c.send(ctx, topic, content, clientID, MsgTypeText)
+	msgID, token, err := c.post(ctx, topic, content, clientID, MsgTypeText)
+	if err != nil {
+		return 0, err
+	}
+	if msgID != 0 {
+		return msgID, nil
+	}
+	return c.lookupMessageID(ctx, topic, clientID, token), nil
 }
 
-func (c *Client) send(ctx context.Context, topic, content, clientID string, msgType int32) (int64, error) {
+func (c *Client) sendAccepted(ctx context.Context, topic, content, clientID string, msgType int32) (int64, error) {
+	msgID, _, err := c.post(ctx, topic, content, clientID, msgType)
+	return msgID, err
+}
+
+// post performs one send request and returns the ACK msg_id (zero when the
+// gateway only confirms Kafka acceptance) together with the credential used,
+// which the blocking receipt path reuses for its lookup.
+func (c *Client) post(ctx context.Context, topic, content, clientID string, msgType int32) (int64, string, error) {
 	if c == nil || c.BaseURL == "" || c.Token == nil {
-		return 0, fmt.Errorf("messaging client unavailable")
+		return 0, "", fmt.Errorf("messaging client unavailable")
 	}
 	body, err := json.Marshal(sendRequest{Topic: topic, ClientMsgID: clientID, MsgType: msgType, Content: base64.StdEncoding.EncodeToString([]byte(content))})
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+"/v1/message/send", strings.NewReader(string(body)))
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	token, err := c.Token(ctx)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	httpClient := c.HTTP
@@ -73,22 +99,19 @@ func (c *Client) send(ctx context.Context, topic, content, clientID string, msgT
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return 0, fmt.Errorf("send reply status %s", resp.Status)
+		return 0, "", fmt.Errorf("send reply status %s", resp.Status)
 	}
 	var ack struct {
 		MsgID int64 `json:"msgId,string"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&ack); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	if ack.MsgID != 0 {
-		return ack.MsgID, nil
-	}
-	return c.lookupMessageID(ctx, topic, clientID, token), nil
+	return ack.MsgID, token, nil
 }
 
 // lookupMessageID resolves the durable msg_id after the HTTP send ACK, which

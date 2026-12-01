@@ -202,9 +202,10 @@ func main() {
 		}
 	}
 	query := &imapp.QueryService{Reader: messageStorage, Search: searchIndex, Authorizer: az, Log: log.NewHelper(logger)}
+	imReader := messagingim.NewReader(query)
 	fileStore := mongostore.NewFileStore(mongoDB)
 	toolsBackend := &app.MessageTools{
-		Reader:     adapters.Messages{Reader: messagingim.NewReader(query)},
+		Reader:     adapters.Messages{Reader: imReader},
 		Authorizer: az,
 		Sender:     replySender,
 		Files:      adapters.Files{Reader: messagingmongo.NewFiles(fileStore)},
@@ -312,6 +313,13 @@ func main() {
 		BatchSize: envInt("AUDIT_OUTBOX_BATCH_SIZE", 50),
 		Interval:  envDuration("AUDIT_OUTBOX_RELAY_INTERVAL", 2*time.Second),
 	}
+	replyReconciler := &app.ReplyReconciler{
+		Store:     store,
+		Resolver:  adapters.ReplyResolver{Reader: imReader},
+		Interval:  envDuration("AGENT_REPLY_RECONCILE_INTERVAL", 10*time.Second),
+		BatchSize: envInt("AGENT_REPLY_RECONCILE_BATCH", 100),
+		Log:       log.NewHelper(logger),
+	}
 	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, llm.EnvSealer{Key: sealKey}, auditSvc, logger)
 	mcpAdmin.Metrics = agentMetrics
 	dispatcher := &worker.Dispatcher{
@@ -352,6 +360,7 @@ func main() {
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },
 			func(ctx context.Context) { mcpAdmin.HealthCheckLoop(ctx, 5*time.Minute) },
 			func(ctx context.Context) { auditRelay.Run(ctx) },
+			func(ctx context.Context) { replyReconciler.Run(ctx) },
 			func(ctx context.Context) {
 				if dlqReplayer != nil {
 					_ = dlqReplayer.Start(ctx)
