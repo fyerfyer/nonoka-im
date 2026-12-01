@@ -366,12 +366,22 @@ func main() {
 			Interval:    durationOrZero(bc.Data.Kafka.DlqReplayInterval),
 		}, logger)
 	}
+	claimBatchSize := int(aw.ClaimBatchSize)
+	if claimBatchSize <= 0 {
+		claimBatchSize = 16
+	}
+	claimBatchSize = envInt("AGENT_CLAIM_BATCH_SIZE", claimBatchSize)
+	queueMetricsInterval := aw.QueueMetricsInterval.AsDuration()
+	if queueMetricsInterval <= 0 {
+		queueMetricsInterval = 10 * time.Second
+	}
+	queueMetricsInterval = envDuration("AGENT_QUEUE_METRICS_INTERVAL", queueMetricsInterval)
 	runner := &worker.Worker{
 		Store: store, Dispatcher: dispatcher, Executor: exec, Sweeper: sweeperRunner, Consumer: consumer,
 		Metrics: agentMetrics, Log: log.NewHelper(logger),
 		RunWorkers: int(aw.RunWorkers), QueuedPoll: aw.QueuedPoll.AsDuration(),
-		ClaimBatchSize: int(aw.ClaimBatchSize),
-		MetricsEvery:   aw.QueueMetricsInterval.AsDuration(),
+		ClaimBatchSize: claimBatchSize,
+		MetricsEvery:   queueMetricsInterval,
 		StopGrace:      envDuration("AGENT_SHUTDOWN_GRACE", 30*time.Second),
 		Background: []func(context.Context){
 			func(ctx context.Context) { groupMembers.StartInvalidationSubscriber(ctx) },

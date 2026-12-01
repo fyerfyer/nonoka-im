@@ -404,7 +404,7 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []AgentRunRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("id IN ?", ids).Find(&rows).Error; err != nil {
 			return err
 		}
