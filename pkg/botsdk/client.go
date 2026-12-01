@@ -18,7 +18,10 @@ import (
 	"time"
 )
 
-const defaultUserAgent = "nonoka-botsdk-go/1"
+const (
+	defaultUserAgent    = "nonoka-botsdk-go/1"
+	defaultJSONAttempts = 3
+)
 
 type Config struct {
 	BaseURL string
@@ -95,24 +98,27 @@ type Message struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-type SendOption func(*sendOptions)
+// SendOption mutates request options. Streaming uses the same option type so
+// NewStream can reuse options such as WithClientMsgID.
+type SendOption func(*requestOptions)
 
-type sendOptions struct {
+type requestOptions struct {
 	clientMsgID string
 	mentions    []string
 	wait        *time.Duration
+	stream      StreamConfig
 }
 
 func WithClientMsgID(id string) SendOption {
-	return func(o *sendOptions) { o.clientMsgID = id }
+	return func(o *requestOptions) { o.clientMsgID = id }
 }
 
 func WithMentions(ids ...string) SendOption {
-	return func(o *sendOptions) { o.mentions = append(o.mentions, ids...) }
+	return func(o *requestOptions) { o.mentions = append(o.mentions, ids...) }
 }
 
 func WithWait(timeout time.Duration) SendOption {
-	return func(o *sendOptions) { o.wait = &timeout }
+	return func(o *requestOptions) { o.wait = &timeout }
 }
 
 // Me returns the bot identity for the configured token.
@@ -165,7 +171,7 @@ func (c *Client) Send(ctx context.Context, req SendRequest) (SendResult, error) 
 }
 
 func (c *Client) SendText(ctx context.Context, topic, text string, opts ...SendOption) (SendResult, error) {
-	options := sendOptions{}
+	options := requestOptions{}
 	for _, opt := range opts {
 		opt(&options)
 	}
@@ -285,6 +291,16 @@ func (c *Client) History(ctx context.Context, topic string, limit int, beforeSeq
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
+	return c.doJSONAttempts(ctx, defaultJSONAttempts, method, path, in, out)
+}
+
+// doJSONAttempts performs an idempotent JSON request with up to attempts
+// tries. Retryable failures use exponential backoff; non-retryable API errors
+// are returned immediately.
+func (c *Client) doJSONAttempts(ctx context.Context, attempts int, method, path string, in, out any) error {
+	if attempts < 1 {
+		attempts = 1
+	}
 	var rawBody []byte
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -294,7 +310,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		rawBody = raw
 	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		var body io.Reader
 		if rawBody != nil {
 			body = bytes.NewReader(rawBody)
@@ -302,8 +318,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		resp, err := c.do(ctx, method, path, body)
 		if err != nil {
 			lastErr = err
-			if !sleepBackoff(ctx, attempt) {
-				return err
+			if attempt+1 >= attempts || !sleepBackoff(ctx, attempt) {
+				return lastErr
 			}
 			continue
 		}
@@ -311,7 +327,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 			lastErr = decodeAPIError(resp)
 			retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 			resp.Body.Close()
-			if !sleepRetry(ctx, attempt, retryAfter) {
+			if attempt+1 >= attempts || !sleepRetry(ctx, attempt, retryAfter) {
 				return lastErr
 			}
 			continue
