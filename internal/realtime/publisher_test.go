@@ -12,14 +12,14 @@ type recordingTransport struct {
 	delivered map[int64][]RunEvent
 }
 
-func (t *recordingTransport) PushRunEventToUser(_ context.Context, userID int64, event RunEvent) (int32, error) {
+func (t *recordingTransport) PushRunEventsToUser(_ context.Context, userID int64, events []RunEvent) (int32, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.delivered == nil {
 		t.delivered = map[int64][]RunEvent{}
 	}
-	t.delivered[userID] = append(t.delivered[userID], event)
-	return 1, nil
+	t.delivered[userID] = append(t.delivered[userID], events...)
+	return int32(len(events)), nil
 }
 
 func TestRunBroadcasterSequencesAndKeepsDurableSteps(t *testing.T) {
@@ -79,11 +79,51 @@ func TestRunBroadcasterFallbackContinuesStoreSequence(t *testing.T) {
 	}
 	// Simulate Redis going away after the run already used seq 1.
 	broadcaster.Store = nil
-	if err := broadcaster.Publish(ctx, RunEvent{RunID: 4, Type: RunHeartbeat}, []int64{7}); err != nil {
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 4, Type: RunDelta, Delta: "x"}, []int64{7}); err != nil {
 		t.Fatal(err)
 	}
 	if got := transport.delivered[7][1].Seq; got != 2 {
 		t.Fatalf("fallback seq = %d, want 2 (must not reuse seq 1)", got)
+	}
+}
+
+// TestRunBroadcasterHeartbeatDoesNotConsumeSequence locks down that heartbeats
+// are liveness only: they are delivered without touching the replay store and
+// do not advance the sequence used by the next durable event.
+func TestRunBroadcasterHeartbeatDoesNotConsumeSequence(t *testing.T) {
+	store := NewMemoryRunEventStore()
+	transport := &recordingTransport{}
+	broadcaster := NewRunBroadcaster(store, transport, nil, nil)
+	ctx := context.Background()
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 5, Type: RunStarted}, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 5, Type: RunHeartbeat}, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 5, Type: RunCompleted}, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := store.Since(ctx, 5, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("heartbeat was persisted: %+v", events)
+	}
+	if events[0].Seq != 1 || events[1].Seq != 2 {
+		t.Fatalf("durable seqs = %d,%d, want 1,2", events[0].Seq, events[1].Seq)
+	}
+	delivered := transport.delivered[7]
+	if len(delivered) != 3 {
+		t.Fatalf("delivered %d events, want started+heartbeat+completed", len(delivered))
+	}
+	if delivered[1].Type != RunHeartbeat || delivered[1].Seq != 0 {
+		t.Fatalf("heartbeat seq = %d, want 0", delivered[1].Seq)
+	}
+	if delivered[2].Seq != 2 {
+		t.Fatalf("completed seq = %d, want 2 (heartbeat must not consume a seq)", delivered[2].Seq)
 	}
 }
 

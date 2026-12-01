@@ -107,7 +107,7 @@ func NewGRPCServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 					"/api.im.v1.PushService/PushReceiptToUser",
 					"/api.im.v1.PushService/BatchPushReceiptToUsers",
 					"/api.im.v1.PushService/BatchPushReceiptsToUsers",
-					"/api.im.v1.PushService/PushRunEventToUser",
+					"/api.im.v1.PushService/PushRunEventsToUser",
 					"/api.im.v1.PushService/PushBotStreamEventToUser":
 					return false
 				}

@@ -192,6 +192,9 @@ func (m *Manager) BroadcastToUser(userID int64, packet *v1.Packet) int {
 	if isControlCommand(packet.GetCmd()) {
 		return m.broadcastToUserRaw(userID, data, sendLaneControl)
 	}
+	if isStreamCommand(packet.GetCmd()) {
+		return m.broadcastToUserRaw(userID, data, sendLaneStream)
+	}
 	return m.broadcastToUserRaw(userID, data, sendLaneData)
 }
 
@@ -209,6 +212,14 @@ func (m *Manager) BroadcastToUserRawControl(userID int64, data []byte) int {
 	return m.broadcastToUserRaw(userID, data, sendLaneControl)
 }
 
+// BroadcastToUserRawStream sends pre-marshaled transient stream data (agent run
+// event batches, bot stream events) to all devices of a user on the stream lane.
+// The caller must ensure data is not modified after this call and must not pass
+// durable notification frames.
+func (m *Manager) BroadcastToUserRawStream(userID int64, data []byte) int {
+	return m.broadcastToUserRaw(userID, data, sendLaneStream)
+}
+
 func (m *Manager) broadcastToUserRaw(userID int64, data []byte, lane sendLane) int {
 	start := time.Now()
 	conns := m.GetAll(userID)
@@ -222,9 +233,12 @@ func (m *Manager) broadcastToUserRaw(userID int64, data []byte, lane sendLane) i
 		// send is non-blocking: a slow client must not make every other user on
 		// this gateway wait, and durable messages are recoverable via pull.
 		var err error
-		if lane == sendLaneControl {
+		switch lane {
+		case sendLaneControl:
 			err = c.SendRawBytesControlUnsafe(data)
-		} else {
+		case sendLaneStream:
+			err = c.SendRawBytesStreamUnsafe(data)
+		default:
 			err = c.SendRawBytesUnsafe(data)
 		}
 		if err != nil {
@@ -232,6 +246,9 @@ func (m *Manager) broadcastToUserRaw(userID int64, data []byte, lane sendLane) i
 			case ErrSendChannelFull:
 				m.metrics.IncGatewayPushDropped()
 				m.log.Debugf("broadcast to conn %s dropped: send queue full", c.ConnID())
+			case ErrStreamChannelFull:
+				// The connection already incremented the stream-drop counter.
+				m.log.Debugf("broadcast stream to conn %s dropped: stream queue full", c.ConnID())
 			case ErrControlChannelFull:
 				// The connection already incremented the control-drop counter;
 				// keep this at debug level to avoid a log storm on slow clients.

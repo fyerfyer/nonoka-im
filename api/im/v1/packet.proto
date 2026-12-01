@@ -19,10 +19,14 @@ enum Command {
   CMD_DELIVERY_RECEIPT = 8; // server -> client: delivery receipt
   CMD_SEND_RECEIPT = 9;     // server -> client: send receipt (msg_id/topic_seq confirmation)
   CMD_RECALL = 10;          // bi-directional: recall a message
-  CMD_AGENT_RUN_EVENT = 11; // server -> client: transient agent run stream event
+  // 11 was CMD_AGENT_RUN_EVENT (one frame per run event). It is replaced by
+  // CMD_AGENT_RUN_EVENT_BATCH so one frame carries an ordered group of events.
+  reserved 11;
+  reserved "CMD_AGENT_RUN_EVENT";
   CMD_BOT_STREAM_EVENT = 12; // server -> client: transient external-bot reply stream event
   CMD_NOTIFY_BATCH = 13;    // server -> client: ordered batch of message pushes
   CMD_ACK_BATCH = 14;       // client -> server: batch of message acks
+  CMD_AGENT_RUN_EVENT_BATCH = 15; // server -> client: ordered batch of transient agent run events
 }
 
 // AgentRunEventType is the closed set of transient run stream events.
@@ -82,6 +86,14 @@ message AgentRunEvent {
   repeated AgentRunCitation citations = 26;
 }
 
+// AgentRunEventBatch carries an ordered group of events for one user. All
+// events in a batch belong to that user's live conversations and preserve the
+// order assigned by the Agent Worker. A single frame replaces N frames for
+// token deltas and tool progress.
+message AgentRunEventBatch {
+  repeated AgentRunEvent events = 1;
+}
+
 // BotStreamEvent is a transient progress event for one external-bot reply
 // stream. Deltas are never persisted; the final answer arrives as a normal IM
 // message keyed by client_msg_id. (stream_id, seq) is the ordering key.
@@ -112,6 +124,10 @@ message BotStreamEvent {
 message Packet {
   Command cmd = 1;
   uint64 seq = 2;
+
+  // 110 was the single-event agent run payload. It is replaced by
+  // agent_run_event_batch so a frame can carry ordered events for one user.
+  reserved 110;
 
   // Typed payload — exactly one field is set per packet.
   oneof payload {
@@ -146,8 +162,8 @@ message Packet {
     SendReceipt send_receipt = 80;
     RecallRequest recall_req = 90;
     RecallNotice recall_notice = 100;
-    AgentRunEvent agent_run_event = 110;
     BotStreamEvent bot_stream_event = 111;
+    AgentRunEventBatch agent_run_event_batch = 112;
 
     // Unified error response (can be returned for any command).
     ErrorResponse error = 99;

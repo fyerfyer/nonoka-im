@@ -32,14 +32,14 @@ const (
 	Command_CMD_PULL      Command = 5 // client -> server: pull offline messages
 	// 6 was CMD_NOTIFY (one server frame per message). It is replaced by
 	// CMD_NOTIFY_BATCH so one frame carries a whole ordered topic batch.
-	Command_CMD_READ_RECEIPT     Command = 7  // bi-directional: read receipt
-	Command_CMD_DELIVERY_RECEIPT Command = 8  // server -> client: delivery receipt
-	Command_CMD_SEND_RECEIPT     Command = 9  // server -> client: send receipt (msg_id/topic_seq confirmation)
-	Command_CMD_RECALL           Command = 10 // bi-directional: recall a message
-	Command_CMD_AGENT_RUN_EVENT  Command = 11 // server -> client: transient agent run stream event
-	Command_CMD_BOT_STREAM_EVENT Command = 12 // server -> client: transient external-bot reply stream event
-	Command_CMD_NOTIFY_BATCH     Command = 13 // server -> client: ordered batch of message pushes
-	Command_CMD_ACK_BATCH        Command = 14 // client -> server: batch of message acks
+	Command_CMD_READ_RECEIPT          Command = 7  // bi-directional: read receipt
+	Command_CMD_DELIVERY_RECEIPT      Command = 8  // server -> client: delivery receipt
+	Command_CMD_SEND_RECEIPT          Command = 9  // server -> client: send receipt (msg_id/topic_seq confirmation)
+	Command_CMD_RECALL                Command = 10 // bi-directional: recall a message
+	Command_CMD_BOT_STREAM_EVENT      Command = 12 // server -> client: transient external-bot reply stream event
+	Command_CMD_NOTIFY_BATCH          Command = 13 // server -> client: ordered batch of message pushes
+	Command_CMD_ACK_BATCH             Command = 14 // client -> server: batch of message acks
+	Command_CMD_AGENT_RUN_EVENT_BATCH Command = 15 // server -> client: ordered batch of transient agent run events
 )
 
 // Enum value maps for Command.
@@ -55,26 +55,26 @@ var (
 		8:  "CMD_DELIVERY_RECEIPT",
 		9:  "CMD_SEND_RECEIPT",
 		10: "CMD_RECALL",
-		11: "CMD_AGENT_RUN_EVENT",
 		12: "CMD_BOT_STREAM_EVENT",
 		13: "CMD_NOTIFY_BATCH",
 		14: "CMD_ACK_BATCH",
+		15: "CMD_AGENT_RUN_EVENT_BATCH",
 	}
 	Command_value = map[string]int32{
-		"CMD_UNKNOWN":          0,
-		"CMD_HEARTBEAT":        1,
-		"CMD_AUTH":             2,
-		"CMD_PUBLISH":          3,
-		"CMD_ACK":              4,
-		"CMD_PULL":             5,
-		"CMD_READ_RECEIPT":     7,
-		"CMD_DELIVERY_RECEIPT": 8,
-		"CMD_SEND_RECEIPT":     9,
-		"CMD_RECALL":           10,
-		"CMD_AGENT_RUN_EVENT":  11,
-		"CMD_BOT_STREAM_EVENT": 12,
-		"CMD_NOTIFY_BATCH":     13,
-		"CMD_ACK_BATCH":        14,
+		"CMD_UNKNOWN":               0,
+		"CMD_HEARTBEAT":             1,
+		"CMD_AUTH":                  2,
+		"CMD_PUBLISH":               3,
+		"CMD_ACK":                   4,
+		"CMD_PULL":                  5,
+		"CMD_READ_RECEIPT":          7,
+		"CMD_DELIVERY_RECEIPT":      8,
+		"CMD_SEND_RECEIPT":          9,
+		"CMD_RECALL":                10,
+		"CMD_BOT_STREAM_EVENT":      12,
+		"CMD_NOTIFY_BATCH":          13,
+		"CMD_ACK_BATCH":             14,
+		"CMD_AGENT_RUN_EVENT_BATCH": 15,
 	}
 )
 
@@ -553,6 +553,54 @@ func (x *AgentRunEvent) GetCitations() []*AgentRunCitation {
 	return nil
 }
 
+// AgentRunEventBatch carries an ordered group of events for one user. All
+// events in a batch belong to that user's live conversations and preserve the
+// order assigned by the Agent Worker. A single frame replaces N frames for
+// token deltas and tool progress.
+type AgentRunEventBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*AgentRunEvent       `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentRunEventBatch) Reset() {
+	*x = AgentRunEventBatch{}
+	mi := &file_im_v1_packet_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentRunEventBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentRunEventBatch) ProtoMessage() {}
+
+func (x *AgentRunEventBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_packet_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentRunEventBatch.ProtoReflect.Descriptor instead.
+func (*AgentRunEventBatch) Descriptor() ([]byte, []int) {
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AgentRunEventBatch) GetEvents() []*AgentRunEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
 type BotStreamEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	StreamId      string                 `protobuf:"bytes,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
@@ -571,7 +619,7 @@ type BotStreamEvent struct {
 
 func (x *BotStreamEvent) Reset() {
 	*x = BotStreamEvent{}
-	mi := &file_im_v1_packet_proto_msgTypes[2]
+	mi := &file_im_v1_packet_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -583,7 +631,7 @@ func (x *BotStreamEvent) String() string {
 func (*BotStreamEvent) ProtoMessage() {}
 
 func (x *BotStreamEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[2]
+	mi := &file_im_v1_packet_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -596,7 +644,7 @@ func (x *BotStreamEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BotStreamEvent.ProtoReflect.Descriptor instead.
 func (*BotStreamEvent) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{2}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *BotStreamEvent) GetStreamId() string {
@@ -694,8 +742,8 @@ type Packet struct {
 	//	*Packet_SendReceipt
 	//	*Packet_RecallReq
 	//	*Packet_RecallNotice
-	//	*Packet_AgentRunEvent
 	//	*Packet_BotStreamEvent
+	//	*Packet_AgentRunEventBatch
 	//	*Packet_Error
 	Payload       isPacket_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
@@ -704,7 +752,7 @@ type Packet struct {
 
 func (x *Packet) Reset() {
 	*x = Packet{}
-	mi := &file_im_v1_packet_proto_msgTypes[3]
+	mi := &file_im_v1_packet_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -716,7 +764,7 @@ func (x *Packet) String() string {
 func (*Packet) ProtoMessage() {}
 
 func (x *Packet) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[3]
+	mi := &file_im_v1_packet_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -729,7 +777,7 @@ func (x *Packet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Packet.ProtoReflect.Descriptor instead.
 func (*Packet) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{3}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Packet) GetCmd() Command {
@@ -879,19 +927,19 @@ func (x *Packet) GetRecallNotice() *RecallNotice {
 	return nil
 }
 
-func (x *Packet) GetAgentRunEvent() *AgentRunEvent {
+func (x *Packet) GetBotStreamEvent() *BotStreamEvent {
 	if x != nil {
-		if x, ok := x.Payload.(*Packet_AgentRunEvent); ok {
-			return x.AgentRunEvent
+		if x, ok := x.Payload.(*Packet_BotStreamEvent); ok {
+			return x.BotStreamEvent
 		}
 	}
 	return nil
 }
 
-func (x *Packet) GetBotStreamEvent() *BotStreamEvent {
+func (x *Packet) GetAgentRunEventBatch() *AgentRunEventBatch {
 	if x != nil {
-		if x, ok := x.Payload.(*Packet_BotStreamEvent); ok {
-			return x.BotStreamEvent
+		if x, ok := x.Payload.(*Packet_AgentRunEventBatch); ok {
+			return x.AgentRunEventBatch
 		}
 	}
 	return nil
@@ -975,12 +1023,12 @@ type Packet_RecallNotice struct {
 	RecallNotice *RecallNotice `protobuf:"bytes,100,opt,name=recall_notice,json=recallNotice,proto3,oneof"`
 }
 
-type Packet_AgentRunEvent struct {
-	AgentRunEvent *AgentRunEvent `protobuf:"bytes,110,opt,name=agent_run_event,json=agentRunEvent,proto3,oneof"`
-}
-
 type Packet_BotStreamEvent struct {
 	BotStreamEvent *BotStreamEvent `protobuf:"bytes,111,opt,name=bot_stream_event,json=botStreamEvent,proto3,oneof"`
+}
+
+type Packet_AgentRunEventBatch struct {
+	AgentRunEventBatch *AgentRunEventBatch `protobuf:"bytes,112,opt,name=agent_run_event_batch,json=agentRunEventBatch,proto3,oneof"`
 }
 
 type Packet_Error struct {
@@ -1016,9 +1064,9 @@ func (*Packet_RecallReq) isPacket_Payload() {}
 
 func (*Packet_RecallNotice) isPacket_Payload() {}
 
-func (*Packet_AgentRunEvent) isPacket_Payload() {}
-
 func (*Packet_BotStreamEvent) isPacket_Payload() {}
+
+func (*Packet_AgentRunEventBatch) isPacket_Payload() {}
 
 func (*Packet_Error) isPacket_Payload() {}
 
@@ -1033,7 +1081,7 @@ type AuthRequest struct {
 
 func (x *AuthRequest) Reset() {
 	*x = AuthRequest{}
-	mi := &file_im_v1_packet_proto_msgTypes[4]
+	mi := &file_im_v1_packet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1045,7 +1093,7 @@ func (x *AuthRequest) String() string {
 func (*AuthRequest) ProtoMessage() {}
 
 func (x *AuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[4]
+	mi := &file_im_v1_packet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1058,7 +1106,7 @@ func (x *AuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthRequest.ProtoReflect.Descriptor instead.
 func (*AuthRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{4}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *AuthRequest) GetToken() string {
@@ -1087,7 +1135,7 @@ type AuthResponse struct {
 
 func (x *AuthResponse) Reset() {
 	*x = AuthResponse{}
-	mi := &file_im_v1_packet_proto_msgTypes[5]
+	mi := &file_im_v1_packet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1147,7 @@ func (x *AuthResponse) String() string {
 func (*AuthResponse) ProtoMessage() {}
 
 func (x *AuthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[5]
+	mi := &file_im_v1_packet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1160,7 @@ func (x *AuthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthResponse.ProtoReflect.Descriptor instead.
 func (*AuthResponse) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{5}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *AuthResponse) GetSuccess() bool {
@@ -1148,7 +1196,7 @@ type AckRequest struct {
 
 func (x *AckRequest) Reset() {
 	*x = AckRequest{}
-	mi := &file_im_v1_packet_proto_msgTypes[6]
+	mi := &file_im_v1_packet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1160,7 +1208,7 @@ func (x *AckRequest) String() string {
 func (*AckRequest) ProtoMessage() {}
 
 func (x *AckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[6]
+	mi := &file_im_v1_packet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1173,7 +1221,7 @@ func (x *AckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckRequest.ProtoReflect.Descriptor instead.
 func (*AckRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{6}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AckRequest) GetMsgId() int64 {
@@ -1208,7 +1256,7 @@ type AckBatchRequest struct {
 
 func (x *AckBatchRequest) Reset() {
 	*x = AckBatchRequest{}
-	mi := &file_im_v1_packet_proto_msgTypes[7]
+	mi := &file_im_v1_packet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1268,7 @@ func (x *AckBatchRequest) String() string {
 func (*AckBatchRequest) ProtoMessage() {}
 
 func (x *AckBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[7]
+	mi := &file_im_v1_packet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1281,7 @@ func (x *AckBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckBatchRequest.ProtoReflect.Descriptor instead.
 func (*AckBatchRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{7}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AckBatchRequest) GetAcks() []*AckRequest {
@@ -1257,7 +1305,7 @@ type NotifyBatch struct {
 
 func (x *NotifyBatch) Reset() {
 	*x = NotifyBatch{}
-	mi := &file_im_v1_packet_proto_msgTypes[8]
+	mi := &file_im_v1_packet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1269,7 +1317,7 @@ func (x *NotifyBatch) String() string {
 func (*NotifyBatch) ProtoMessage() {}
 
 func (x *NotifyBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[8]
+	mi := &file_im_v1_packet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1282,7 +1330,7 @@ func (x *NotifyBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotifyBatch.ProtoReflect.Descriptor instead.
 func (*NotifyBatch) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{8}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *NotifyBatch) GetTopic() string {
@@ -1312,7 +1360,7 @@ type ErrorResponse struct {
 
 func (x *ErrorResponse) Reset() {
 	*x = ErrorResponse{}
-	mi := &file_im_v1_packet_proto_msgTypes[9]
+	mi := &file_im_v1_packet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1324,7 +1372,7 @@ func (x *ErrorResponse) String() string {
 func (*ErrorResponse) ProtoMessage() {}
 
 func (x *ErrorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[9]
+	mi := &file_im_v1_packet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1337,7 +1385,7 @@ func (x *ErrorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorResponse.ProtoReflect.Descriptor instead.
 func (*ErrorResponse) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{9}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ErrorResponse) GetCode() int32 {
@@ -1381,7 +1429,7 @@ type ReadReceipt struct {
 
 func (x *ReadReceipt) Reset() {
 	*x = ReadReceipt{}
-	mi := &file_im_v1_packet_proto_msgTypes[10]
+	mi := &file_im_v1_packet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1441,7 @@ func (x *ReadReceipt) String() string {
 func (*ReadReceipt) ProtoMessage() {}
 
 func (x *ReadReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[10]
+	mi := &file_im_v1_packet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1454,7 @@ func (x *ReadReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadReceipt.ProtoReflect.Descriptor instead.
 func (*ReadReceipt) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{10}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ReadReceipt) GetTopic() string {
@@ -1443,7 +1491,7 @@ type DeliveryReceipt struct {
 
 func (x *DeliveryReceipt) Reset() {
 	*x = DeliveryReceipt{}
-	mi := &file_im_v1_packet_proto_msgTypes[11]
+	mi := &file_im_v1_packet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1455,7 +1503,7 @@ func (x *DeliveryReceipt) String() string {
 func (*DeliveryReceipt) ProtoMessage() {}
 
 func (x *DeliveryReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[11]
+	mi := &file_im_v1_packet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1468,7 +1516,7 @@ func (x *DeliveryReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliveryReceipt.ProtoReflect.Descriptor instead.
 func (*DeliveryReceipt) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{11}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *DeliveryReceipt) GetTopic() string {
@@ -1507,7 +1555,7 @@ type SendReceipt struct {
 
 func (x *SendReceipt) Reset() {
 	*x = SendReceipt{}
-	mi := &file_im_v1_packet_proto_msgTypes[12]
+	mi := &file_im_v1_packet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1567,7 @@ func (x *SendReceipt) String() string {
 func (*SendReceipt) ProtoMessage() {}
 
 func (x *SendReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[12]
+	mi := &file_im_v1_packet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1580,7 @@ func (x *SendReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendReceipt.ProtoReflect.Descriptor instead.
 func (*SendReceipt) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{12}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SendReceipt) GetClientMsgId() string {
@@ -1581,7 +1629,7 @@ type RecallRequest struct {
 
 func (x *RecallRequest) Reset() {
 	*x = RecallRequest{}
-	mi := &file_im_v1_packet_proto_msgTypes[13]
+	mi := &file_im_v1_packet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1593,7 +1641,7 @@ func (x *RecallRequest) String() string {
 func (*RecallRequest) ProtoMessage() {}
 
 func (x *RecallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[13]
+	mi := &file_im_v1_packet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1606,7 +1654,7 @@ func (x *RecallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecallRequest.ProtoReflect.Descriptor instead.
 func (*RecallRequest) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{13}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RecallRequest) GetTopic() string {
@@ -1643,7 +1691,7 @@ type RecallNotice struct {
 
 func (x *RecallNotice) Reset() {
 	*x = RecallNotice{}
-	mi := &file_im_v1_packet_proto_msgTypes[14]
+	mi := &file_im_v1_packet_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1655,7 +1703,7 @@ func (x *RecallNotice) String() string {
 func (*RecallNotice) ProtoMessage() {}
 
 func (x *RecallNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_im_v1_packet_proto_msgTypes[14]
+	mi := &file_im_v1_packet_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1668,7 +1716,7 @@ func (x *RecallNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecallNotice.ProtoReflect.Descriptor instead.
 func (*RecallNotice) Descriptor() ([]byte, []int) {
-	return file_im_v1_packet_proto_rawDescGZIP(), []int{14}
+	return file_im_v1_packet_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RecallNotice) GetTopic() string {
@@ -1749,7 +1797,9 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\rerror_message\x18\x18 \x01(\tR\ferrorMessage\x12)\n" +
 	"\x11retry_after_at_ms\x18\x19 \x01(\x03R\x0eretryAfterAtMs\x129\n" +
 	"\tcitations\x18\x1a \x03(\v2\x1b.api.im.v1.AgentRunCitationR\tcitationsJ\x04\b\t\x10\n" +
-	"R\x04test\"\xbe\x02\n" +
+	"R\x04test\"F\n" +
+	"\x12AgentRunEventBatch\x120\n" +
+	"\x06events\x18\x01 \x03(\v2\x18.api.im.v1.AgentRunEventR\x06events\"\xbe\x02\n" +
 	"\x0eBotStreamEvent\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x121\n" +
@@ -1762,7 +1812,7 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\freply_msg_id\x18\t \x01(\x03R\n" +
 	"replyMsgId\x12!\n" +
 	"\ftimestamp_ms\x18\n" +
-	" \x01(\x03R\vtimestampMs\"\xca\b\n" +
+	" \x01(\x03R\vtimestampMs\"\xe0\b\n" +
 	"\x06Packet\x12$\n" +
 	"\x03cmd\x18\x01 \x01(\x0e2\x12.api.im.v1.CommandR\x03cmd\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x123\n" +
@@ -1783,11 +1833,11 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\fsend_receipt\x18P \x01(\v2\x16.api.im.v1.SendReceiptH\x00R\vsendReceipt\x129\n" +
 	"\n" +
 	"recall_req\x18Z \x01(\v2\x18.api.im.v1.RecallRequestH\x00R\trecallReq\x12>\n" +
-	"\rrecall_notice\x18d \x01(\v2\x17.api.im.v1.RecallNoticeH\x00R\frecallNotice\x12B\n" +
-	"\x0fagent_run_event\x18n \x01(\v2\x18.api.im.v1.AgentRunEventH\x00R\ragentRunEvent\x12E\n" +
-	"\x10bot_stream_event\x18o \x01(\v2\x19.api.im.v1.BotStreamEventH\x00R\x0ebotStreamEvent\x120\n" +
+	"\rrecall_notice\x18d \x01(\v2\x17.api.im.v1.RecallNoticeH\x00R\frecallNotice\x12E\n" +
+	"\x10bot_stream_event\x18o \x01(\v2\x19.api.im.v1.BotStreamEventH\x00R\x0ebotStreamEvent\x12R\n" +
+	"\x15agent_run_event_batch\x18p \x01(\v2\x1d.api.im.v1.AgentRunEventBatchH\x00R\x12agentRunEventBatch\x120\n" +
 	"\x05error\x18c \x01(\v2\x18.api.im.v1.ErrorResponseH\x00R\x05errorB\t\n" +
-	"\apayload\"@\n" +
+	"\apayloadJ\x04\bn\x10o\"@\n" +
 	"\vAuthRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\"^\n" +
@@ -1834,7 +1884,7 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\x06msg_id\x18\x03 \x01(\x03R\x05msgId\x12\x1b\n" +
 	"\tsender_id\x18\x04 \x01(\x03R\bsenderId\x12\x1f\n" +
 	"\vrecalled_at\x18\x05 \x01(\x03R\n" +
-	"recalledAt*\x99\x02\n" +
+	"recalledAt*\xba\x02\n" +
 	"\aCommand\x12\x0f\n" +
 	"\vCMD_UNKNOWN\x10\x00\x12\x11\n" +
 	"\rCMD_HEARTBEAT\x10\x01\x12\f\n" +
@@ -1847,11 +1897,11 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\x10CMD_SEND_RECEIPT\x10\t\x12\x0e\n" +
 	"\n" +
 	"CMD_RECALL\x10\n" +
-	"\x12\x17\n" +
-	"\x13CMD_AGENT_RUN_EVENT\x10\v\x12\x18\n" +
+	"\x12\x18\n" +
 	"\x14CMD_BOT_STREAM_EVENT\x10\f\x12\x14\n" +
 	"\x10CMD_NOTIFY_BATCH\x10\r\x12\x11\n" +
-	"\rCMD_ACK_BATCH\x10\x0e*\xb8\x02\n" +
+	"\rCMD_ACK_BATCH\x10\x0e\x12\x1d\n" +
+	"\x19CMD_AGENT_RUN_EVENT_BATCH\x10\x0f\"\x04\b\v\x10\v*\x13CMD_AGENT_RUN_EVENT*\xb8\x02\n" +
 	"\x11AgentRunEventType\x12\x1b\n" +
 	"\x17AGENT_RUN_EVENT_UNKNOWN\x10\x00\x12\x15\n" +
 	"\x11AGENT_RUN_STARTED\x10\x01\x12\x13\n" +
@@ -1885,61 +1935,63 @@ func file_im_v1_packet_proto_rawDescGZIP() []byte {
 }
 
 var file_im_v1_packet_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_im_v1_packet_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_im_v1_packet_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_im_v1_packet_proto_goTypes = []any{
 	(Command)(0),               // 0: api.im.v1.Command
 	(AgentRunEventType)(0),     // 1: api.im.v1.AgentRunEventType
 	(BotStreamEventType)(0),    // 2: api.im.v1.BotStreamEventType
 	(*AgentRunCitation)(nil),   // 3: api.im.v1.AgentRunCitation
 	(*AgentRunEvent)(nil),      // 4: api.im.v1.AgentRunEvent
-	(*BotStreamEvent)(nil),     // 5: api.im.v1.BotStreamEvent
-	(*Packet)(nil),             // 6: api.im.v1.Packet
-	(*AuthRequest)(nil),        // 7: api.im.v1.AuthRequest
-	(*AuthResponse)(nil),       // 8: api.im.v1.AuthResponse
-	(*AckRequest)(nil),         // 9: api.im.v1.AckRequest
-	(*AckBatchRequest)(nil),    // 10: api.im.v1.AckBatchRequest
-	(*NotifyBatch)(nil),        // 11: api.im.v1.NotifyBatch
-	(*ErrorResponse)(nil),      // 12: api.im.v1.ErrorResponse
-	(*ReadReceipt)(nil),        // 13: api.im.v1.ReadReceipt
-	(*DeliveryReceipt)(nil),    // 14: api.im.v1.DeliveryReceipt
-	(*SendReceipt)(nil),        // 15: api.im.v1.SendReceipt
-	(*RecallRequest)(nil),      // 16: api.im.v1.RecallRequest
-	(*RecallNotice)(nil),       // 17: api.im.v1.RecallNotice
-	(*SendMessageRequest)(nil), // 18: api.im.v1.SendMessageRequest
-	(*SendMessageReply)(nil),   // 19: api.im.v1.SendMessageReply
-	(*PullRequest)(nil),        // 20: api.im.v1.PullRequest
-	(*PullReply)(nil),          // 21: api.im.v1.PullReply
-	(*MessagePush)(nil),        // 22: api.im.v1.MessagePush
+	(*AgentRunEventBatch)(nil), // 5: api.im.v1.AgentRunEventBatch
+	(*BotStreamEvent)(nil),     // 6: api.im.v1.BotStreamEvent
+	(*Packet)(nil),             // 7: api.im.v1.Packet
+	(*AuthRequest)(nil),        // 8: api.im.v1.AuthRequest
+	(*AuthResponse)(nil),       // 9: api.im.v1.AuthResponse
+	(*AckRequest)(nil),         // 10: api.im.v1.AckRequest
+	(*AckBatchRequest)(nil),    // 11: api.im.v1.AckBatchRequest
+	(*NotifyBatch)(nil),        // 12: api.im.v1.NotifyBatch
+	(*ErrorResponse)(nil),      // 13: api.im.v1.ErrorResponse
+	(*ReadReceipt)(nil),        // 14: api.im.v1.ReadReceipt
+	(*DeliveryReceipt)(nil),    // 15: api.im.v1.DeliveryReceipt
+	(*SendReceipt)(nil),        // 16: api.im.v1.SendReceipt
+	(*RecallRequest)(nil),      // 17: api.im.v1.RecallRequest
+	(*RecallNotice)(nil),       // 18: api.im.v1.RecallNotice
+	(*SendMessageRequest)(nil), // 19: api.im.v1.SendMessageRequest
+	(*SendMessageReply)(nil),   // 20: api.im.v1.SendMessageReply
+	(*PullRequest)(nil),        // 21: api.im.v1.PullRequest
+	(*PullReply)(nil),          // 22: api.im.v1.PullReply
+	(*MessagePush)(nil),        // 23: api.im.v1.MessagePush
 }
 var file_im_v1_packet_proto_depIdxs = []int32{
 	1,  // 0: api.im.v1.AgentRunEvent.type:type_name -> api.im.v1.AgentRunEventType
 	3,  // 1: api.im.v1.AgentRunEvent.citations:type_name -> api.im.v1.AgentRunCitation
-	2,  // 2: api.im.v1.BotStreamEvent.type:type_name -> api.im.v1.BotStreamEventType
-	0,  // 3: api.im.v1.Packet.cmd:type_name -> api.im.v1.Command
-	7,  // 4: api.im.v1.Packet.auth_req:type_name -> api.im.v1.AuthRequest
-	8,  // 5: api.im.v1.Packet.auth_resp:type_name -> api.im.v1.AuthResponse
-	18, // 6: api.im.v1.Packet.send_req:type_name -> api.im.v1.SendMessageRequest
-	19, // 7: api.im.v1.Packet.send_reply:type_name -> api.im.v1.SendMessageReply
-	20, // 8: api.im.v1.Packet.pull_req:type_name -> api.im.v1.PullRequest
-	21, // 9: api.im.v1.Packet.pull_reply:type_name -> api.im.v1.PullReply
-	9,  // 10: api.im.v1.Packet.ack_req:type_name -> api.im.v1.AckRequest
-	10, // 11: api.im.v1.Packet.ack_batch_req:type_name -> api.im.v1.AckBatchRequest
-	11, // 12: api.im.v1.Packet.notify_batch:type_name -> api.im.v1.NotifyBatch
-	13, // 13: api.im.v1.Packet.read_receipt:type_name -> api.im.v1.ReadReceipt
-	14, // 14: api.im.v1.Packet.delivery_receipt:type_name -> api.im.v1.DeliveryReceipt
-	15, // 15: api.im.v1.Packet.send_receipt:type_name -> api.im.v1.SendReceipt
-	16, // 16: api.im.v1.Packet.recall_req:type_name -> api.im.v1.RecallRequest
-	17, // 17: api.im.v1.Packet.recall_notice:type_name -> api.im.v1.RecallNotice
-	4,  // 18: api.im.v1.Packet.agent_run_event:type_name -> api.im.v1.AgentRunEvent
-	5,  // 19: api.im.v1.Packet.bot_stream_event:type_name -> api.im.v1.BotStreamEvent
-	12, // 20: api.im.v1.Packet.error:type_name -> api.im.v1.ErrorResponse
-	9,  // 21: api.im.v1.AckBatchRequest.acks:type_name -> api.im.v1.AckRequest
-	22, // 22: api.im.v1.NotifyBatch.messages:type_name -> api.im.v1.MessagePush
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	4,  // 2: api.im.v1.AgentRunEventBatch.events:type_name -> api.im.v1.AgentRunEvent
+	2,  // 3: api.im.v1.BotStreamEvent.type:type_name -> api.im.v1.BotStreamEventType
+	0,  // 4: api.im.v1.Packet.cmd:type_name -> api.im.v1.Command
+	8,  // 5: api.im.v1.Packet.auth_req:type_name -> api.im.v1.AuthRequest
+	9,  // 6: api.im.v1.Packet.auth_resp:type_name -> api.im.v1.AuthResponse
+	19, // 7: api.im.v1.Packet.send_req:type_name -> api.im.v1.SendMessageRequest
+	20, // 8: api.im.v1.Packet.send_reply:type_name -> api.im.v1.SendMessageReply
+	21, // 9: api.im.v1.Packet.pull_req:type_name -> api.im.v1.PullRequest
+	22, // 10: api.im.v1.Packet.pull_reply:type_name -> api.im.v1.PullReply
+	10, // 11: api.im.v1.Packet.ack_req:type_name -> api.im.v1.AckRequest
+	11, // 12: api.im.v1.Packet.ack_batch_req:type_name -> api.im.v1.AckBatchRequest
+	12, // 13: api.im.v1.Packet.notify_batch:type_name -> api.im.v1.NotifyBatch
+	14, // 14: api.im.v1.Packet.read_receipt:type_name -> api.im.v1.ReadReceipt
+	15, // 15: api.im.v1.Packet.delivery_receipt:type_name -> api.im.v1.DeliveryReceipt
+	16, // 16: api.im.v1.Packet.send_receipt:type_name -> api.im.v1.SendReceipt
+	17, // 17: api.im.v1.Packet.recall_req:type_name -> api.im.v1.RecallRequest
+	18, // 18: api.im.v1.Packet.recall_notice:type_name -> api.im.v1.RecallNotice
+	6,  // 19: api.im.v1.Packet.bot_stream_event:type_name -> api.im.v1.BotStreamEvent
+	5,  // 20: api.im.v1.Packet.agent_run_event_batch:type_name -> api.im.v1.AgentRunEventBatch
+	13, // 21: api.im.v1.Packet.error:type_name -> api.im.v1.ErrorResponse
+	10, // 22: api.im.v1.AckBatchRequest.acks:type_name -> api.im.v1.AckRequest
+	23, // 23: api.im.v1.NotifyBatch.messages:type_name -> api.im.v1.MessagePush
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_im_v1_packet_proto_init() }
@@ -1948,7 +2000,7 @@ func file_im_v1_packet_proto_init() {
 		return
 	}
 	file_im_v1_message_proto_init()
-	file_im_v1_packet_proto_msgTypes[3].OneofWrappers = []any{
+	file_im_v1_packet_proto_msgTypes[4].OneofWrappers = []any{
 		(*Packet_AuthReq)(nil),
 		(*Packet_AuthResp)(nil),
 		(*Packet_SendReq)(nil),
@@ -1963,8 +2015,8 @@ func file_im_v1_packet_proto_init() {
 		(*Packet_SendReceipt)(nil),
 		(*Packet_RecallReq)(nil),
 		(*Packet_RecallNotice)(nil),
-		(*Packet_AgentRunEvent)(nil),
 		(*Packet_BotStreamEvent)(nil),
+		(*Packet_AgentRunEventBatch)(nil),
 		(*Packet_Error)(nil),
 	}
 	type x struct{}
@@ -1973,7 +2025,7 @@ func file_im_v1_packet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_v1_packet_proto_rawDesc), len(file_im_v1_packet_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
