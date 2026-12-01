@@ -133,7 +133,9 @@ func main() {
 	llmCfg := llm.ConfigFromEnv()
 	if preferred := strings.TrimSpace(aw.BootstrapModel); preferred != "" && preferred != llmCfg.Seed.ModelKey {
 		llmCfg.Seed.ModelKey = preferred
-		llmCfg.Seed.DisplayName = preferred
+		if strings.TrimSpace(os.Getenv("LLM_BOOTSTRAP_DISPLAY_NAME")) == "" {
+			llmCfg.Seed.DisplayName = preferred
+		}
 	}
 	modelSvc := llm.NewService(registry, az, llm.EnvKeyResolver{}, llmCfg)
 	var seedModelID int64

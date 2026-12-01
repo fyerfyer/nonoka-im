@@ -68,13 +68,18 @@ func (s *QuotaService) BeginRun(ctx context.Context, run *domain.AgentRun, model
 		return nil, 0, err
 	}
 	month := s.Month(now)
-	userMonth, err := s.monthlyUsageCached(ctx, month, domain.QuotaScopeUser, key(run.ActorUserID))
-	if err != nil {
-		return nil, 0, err
+	var userMonth, agentMonth domain.Usage
+	if userLimits.MonthlyTokens > 0 || userLimits.MonthlyCostUSD > 0 {
+		userMonth, err = s.monthlyUsageCached(ctx, month, domain.QuotaScopeUser, key(run.ActorUserID))
+		if err != nil {
+			return nil, 0, err
+		}
 	}
-	agentMonth, err := s.monthlyUsageCached(ctx, month, domain.QuotaScopeAgent, key(run.AgentID))
-	if err != nil {
-		return nil, 0, err
+	if agentLimits.MonthlyTokens > 0 || agentLimits.MonthlyCostUSD > 0 {
+		agentMonth, err = s.monthlyUsageCached(ctx, month, domain.QuotaScopeAgent, key(run.AgentID))
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	startUserTokens := userUsage.InputTokens + userUsage.OutputTokens
 	startAgentTokens := agentUsage.InputTokens + agentUsage.OutputTokens
@@ -203,19 +208,26 @@ func (g *RunGuard) refreshAndCheckLocked(ctx context.Context) error {
 		g.lastRefresh = time.Now()
 		g.refreshDay = g.day
 	}
-	if g.lastMonthlyRefresh.IsZero() || !g.refreshMonth.Equal(g.monthStart) || time.Since(g.lastMonthlyRefresh) >= g.monthlyRefresh {
-		userUsage, err := g.quota.monthlyUsageCached(ctx, g.monthStart, domain.QuotaScopeUser, key(g.run.ActorUserID))
-		if err != nil {
-			return fmt.Errorf("refresh user monthly usage: %w", err)
+	needUserMonth := g.userLimits.MonthlyTokens > 0 || g.userLimits.MonthlyCostUSD > 0
+	needAgentMonth := g.agentLimits.MonthlyTokens > 0 || g.agentLimits.MonthlyCostUSD > 0
+	if (needUserMonth || needAgentMonth) &&
+		(g.lastMonthlyRefresh.IsZero() || !g.refreshMonth.Equal(g.monthStart) || time.Since(g.lastMonthlyRefresh) >= g.monthlyRefresh) {
+		if needUserMonth {
+			userUsage, err := g.quota.monthlyUsageCached(ctx, g.monthStart, domain.QuotaScopeUser, key(g.run.ActorUserID))
+			if err != nil {
+				return fmt.Errorf("refresh user monthly usage: %w", err)
+			}
+			g.monthUserTokens = userUsage.InputTokens + userUsage.OutputTokens
+			g.monthUserCost = userUsage.CostUSD
 		}
-		agentUsage, err := g.quota.monthlyUsageCached(ctx, g.monthStart, domain.QuotaScopeAgent, key(g.run.AgentID))
-		if err != nil {
-			return fmt.Errorf("refresh agent monthly usage: %w", err)
+		if needAgentMonth {
+			agentUsage, err := g.quota.monthlyUsageCached(ctx, g.monthStart, domain.QuotaScopeAgent, key(g.run.AgentID))
+			if err != nil {
+				return fmt.Errorf("refresh agent monthly usage: %w", err)
+			}
+			g.monthAgentTokens = agentUsage.InputTokens + agentUsage.OutputTokens
+			g.monthAgentCost = agentUsage.CostUSD
 		}
-		g.monthUserTokens = userUsage.InputTokens + userUsage.OutputTokens
-		g.monthUserCost = userUsage.CostUSD
-		g.monthAgentTokens = agentUsage.InputTokens + agentUsage.OutputTokens
-		g.monthAgentCost = agentUsage.CostUSD
 		g.monthUsedTokens = 0
 		g.monthUsedCost = 0
 		g.lastMonthlyRefresh = time.Now()
