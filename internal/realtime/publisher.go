@@ -14,9 +14,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// RunEventTransport pushes a run event to all live connections of one user.
+// RunEventTransport pushes an ordered batch of run events to all live
+// connections of one user. Implementations may coalesce or buffer transient
+// deltas, but must preserve per-run order.
 type RunEventTransport interface {
-	PushRunEventToUser(ctx context.Context, userID int64, event RunEvent) (int32, error)
+	PushRunEventsToUser(ctx context.Context, userID int64, events []RunEvent) (int32, error)
 }
 
 // RunBroadcaster owns run-event sequencing, replay storage, durable timeline
@@ -222,8 +224,8 @@ func (b *RunBroadcaster) publishLocked(ctx context.Context, event RunEvent, reci
 			continue
 		}
 		seen[userID] = struct{}{}
-		if _, err := b.Transport.PushRunEventToUser(ctx, userID, event); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("push run event to user %d: %w", userID, err)
+		if _, err := b.Transport.PushRunEventsToUser(ctx, userID, []RunEvent{event}); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("push run events to user %d: %w", userID, err)
 		}
 	}
 	return firstErr
@@ -307,6 +309,16 @@ func (b *RunBroadcaster) isClosed() bool {
 }
 
 func (b *RunBroadcaster) assignSeq(ctx context.Context, event RunEvent) RunEvent {
+	if event.Type == RunHeartbeat {
+		// Heartbeats are transient liveness only. They must not enter the
+		// replay buffer or consume a sequence number, otherwise a connected
+		// client's replay cursor would skip an event that never existed.
+		event.Seq = 0
+		if event.TimestampMs == 0 {
+			event.TimestampMs = time.Now().UnixMilli()
+		}
+		return event
+	}
 	if b.Store != nil {
 		stored, err := b.Store.Append(ctx, event)
 		if err == nil {

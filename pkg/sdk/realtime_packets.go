@@ -82,8 +82,17 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 				SenderID: notice.GetSenderId(), RecalledAt: notice.GetRecalledAt(),
 			}})
 		}
-	case v1.Command_CMD_AGENT_RUN_EVENT:
-		if event := packet.GetAgentRunEvent(); event != nil {
+	case v1.Command_CMD_AGENT_RUN_EVENT_BATCH:
+		batch := packet.GetAgentRunEventBatch()
+		if batch == nil {
+			return
+		}
+		// Emit one event per batch item so the RunStream contract is
+		// unchanged; batching is purely a wire-level optimization.
+		for _, event := range batch.GetEvents() {
+			if event == nil {
+				continue
+			}
 			c.emit(RealtimeEvent{Type: RealtimeAgentRunEvent, RunEvent: runEventFromProto(event)})
 		}
 	}

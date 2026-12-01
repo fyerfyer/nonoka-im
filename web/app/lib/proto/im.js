@@ -14409,10 +14409,10 @@ export const api = $root.api = (() => {
              * @property {number} CMD_DELIVERY_RECEIPT=8 CMD_DELIVERY_RECEIPT value
              * @property {number} CMD_SEND_RECEIPT=9 CMD_SEND_RECEIPT value
              * @property {number} CMD_RECALL=10 CMD_RECALL value
-             * @property {number} CMD_AGENT_RUN_EVENT=11 CMD_AGENT_RUN_EVENT value
              * @property {number} CMD_BOT_STREAM_EVENT=12 CMD_BOT_STREAM_EVENT value
              * @property {number} CMD_NOTIFY_BATCH=13 CMD_NOTIFY_BATCH value
              * @property {number} CMD_ACK_BATCH=14 CMD_ACK_BATCH value
+             * @property {number} CMD_AGENT_RUN_EVENT_BATCH=15 CMD_AGENT_RUN_EVENT_BATCH value
              */
             v1.Command = (function() {
                 const valuesById = {}, values = $Object.create(valuesById);
@@ -14426,10 +14426,10 @@ export const api = $root.api = (() => {
                 values[valuesById[8] = "CMD_DELIVERY_RECEIPT"] = 8;
                 values[valuesById[9] = "CMD_SEND_RECEIPT"] = 9;
                 values[valuesById[10] = "CMD_RECALL"] = 10;
-                values[valuesById[11] = "CMD_AGENT_RUN_EVENT"] = 11;
                 values[valuesById[12] = "CMD_BOT_STREAM_EVENT"] = 12;
                 values[valuesById[13] = "CMD_NOTIFY_BATCH"] = 13;
                 values[valuesById[14] = "CMD_ACK_BATCH"] = 14;
+                values[valuesById[15] = "CMD_AGENT_RUN_EVENT_BATCH"] = 15;
                 return values;
             })();
 
@@ -16089,6 +16089,283 @@ export const api = $root.api = (() => {
                 return AgentRunEvent;
             })();
 
+            v1.AgentRunEventBatch = (function() {
+
+                /**
+                 * Properties of an AgentRunEventBatch.
+                 * @typedef {Object} api.im.v1.AgentRunEventBatch.$Properties
+                 * @property {Array.<api.im.v1.AgentRunEvent.$Properties>|null} [events] AgentRunEventBatch events
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+
+                /**
+                 * Properties of an AgentRunEventBatch.
+                 * @memberof api.im.v1
+                 * @interface IAgentRunEventBatch
+                 * @augments api.im.v1.AgentRunEventBatch.$Properties
+                 * @deprecated Use api.im.v1.AgentRunEventBatch.$Properties instead.
+                 */
+
+                /**
+                 * Shape of an AgentRunEventBatch.
+                 * @typedef {api.im.v1.AgentRunEventBatch.$Properties} api.im.v1.AgentRunEventBatch.$Shape
+                 */
+
+                /**
+                 * Constructs a new AgentRunEventBatch.
+                 * @memberof api.im.v1
+                 * @classdesc Represents an AgentRunEventBatch.
+                 * @constructor
+                 * @param {api.im.v1.AgentRunEventBatch.$Properties=} [properties] Properties to set
+                 * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+                 */
+                const AgentRunEventBatch = function (properties) {
+                    this.events = [];
+                    if (properties)
+                        for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                            if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                this[keys[i]] = properties[keys[i]];
+                };
+
+                /**
+                 * AgentRunEventBatch events.
+                 * @member {Array.<api.im.v1.AgentRunEvent.$Properties>} events
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @instance
+                 */
+                AgentRunEventBatch.prototype.events = $util.emptyArray;
+
+                /**
+                 * Creates a new AgentRunEventBatch instance using the specified properties.
+                 * @function create
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {api.im.v1.AgentRunEventBatch.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.AgentRunEventBatch} AgentRunEventBatch instance
+                 * @type {{
+                 *   (properties: api.im.v1.AgentRunEventBatch.$Shape): api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape;
+                 *   (properties?: api.im.v1.AgentRunEventBatch.$Properties): api.im.v1.AgentRunEventBatch;
+                 * }}
+                 */
+                AgentRunEventBatch.create = function(properties) {
+                    return new AgentRunEventBatch(properties);
+                };
+
+                /**
+                 * Encodes the specified AgentRunEventBatch message. Does not implicitly {@link api.im.v1.AgentRunEventBatch.verify|verify} messages.
+                 * @function encode
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {api.im.v1.AgentRunEventBatch.$Properties} message AgentRunEventBatch message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                AgentRunEventBatch.encode = function (message, writer, _depth) {
+                    if (!writer)
+                        writer = $Writer.create();
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    if (message.events != null && message.events.length)
+                        for (let i = 0; i < message.events.length; ++i)
+                            $root.api.im.v1.AgentRunEvent.encode(message.events[i], writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+                    if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                        for (let i = 0; i < message.$unknowns.length; ++i)
+                            writer.raw(message.$unknowns[i]);
+                    return writer;
+                };
+
+                /**
+                 * Encodes the specified AgentRunEventBatch message, length delimited. Does not implicitly {@link api.im.v1.AgentRunEventBatch.verify|verify} messages.
+                 * @function encodeDelimited
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {api.im.v1.AgentRunEventBatch.$Properties} message AgentRunEventBatch message or plain object to encode
+                 * @param {$protobuf.Writer} [writer] Writer to encode to
+                 * @returns {$protobuf.Writer} Writer
+                 */
+                AgentRunEventBatch.encodeDelimited = function(message, writer) {
+                    return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                };
+
+                /**
+                 * Decodes an AgentRunEventBatch message from the specified reader or buffer.
+                 * @function decode
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @param {number} [length] Message length if known beforehand
+                 * @returns {api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape} AgentRunEventBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                AgentRunEventBatch.decode = function (reader, length, _end, _depth, _target) {
+                    if (!(reader instanceof $Reader))
+                        reader = $Reader.create(reader);
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $Reader.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.AgentRunEventBatch();
+                    while (reader.pos < end) {
+                        let start = reader.pos;
+                        let tag = reader.tag();
+                        if (tag === _end) {
+                            _end = $undefined;
+                            break;
+                        }
+                        let wireType = tag & 7;
+                        switch (tag >>>= 3) {
+                        case 1: {
+                                if (wireType !== 2)
+                                    break;
+                                if (!(message.events && message.events.length))
+                                    message.events = [];
+                                message.events.push($root.api.im.v1.AgentRunEvent.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                                continue;
+                            }
+                        }
+                        reader.skipType(wireType, _depth, tag);
+                        if (!reader.discardUnknown) {
+                            $util.makeProp(message, "$unknowns", false);
+                            (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                        }
+                    }
+                    if (_end !== $undefined)
+                        throw $Error("missing end group");
+                    return message;
+                };
+
+                /**
+                 * Decodes an AgentRunEventBatch message from the specified reader or buffer, length delimited.
+                 * @function decodeDelimited
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+                 * @returns {api.im.v1.AgentRunEventBatch & api.im.v1.AgentRunEventBatch.$Shape} AgentRunEventBatch
+                 * @throws {Error} If the payload is not a reader or valid buffer
+                 * @throws {$protobuf.util.ProtocolError} If required fields are missing
+                 */
+                AgentRunEventBatch.decodeDelimited = function(reader) {
+                    if (!(reader instanceof $Reader))
+                        reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                };
+
+                /**
+                 * Verifies an AgentRunEventBatch message.
+                 * @function verify
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {Object.<string,*>} message Plain object to verify
+                 * @returns {string|null} `null` if valid, otherwise the reason why it is not
+                 */
+                AgentRunEventBatch.verify = function (message, _depth) {
+                    if (typeof message !== "object" || message === null)
+                        return "object expected";
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        return "max depth exceeded";
+                    if (message.events != null && $Object.hasOwnProperty.call(message, "events")) {
+                        if (!$Array.isArray(message.events))
+                            return "events: array expected";
+                        for (let i = 0; i < message.events.length; ++i) {
+                            let error = $root.api.im.v1.AgentRunEvent.verify(message.events[i], _depth + 1);
+                            if (error)
+                                return "events." + error;
+                        }
+                    }
+                    return null;
+                };
+
+                /**
+                 * Creates an AgentRunEventBatch message from a plain object. Also converts values to their respective internal types.
+                 * @function fromObject
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {Object.<string,*>} object Plain object
+                 * @returns {api.im.v1.AgentRunEventBatch} AgentRunEventBatch
+                 */
+                AgentRunEventBatch.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.AgentRunEventBatch)
+                        return object;
+                    if (!$util.isObject(object))
+                        throw $TypeError(".api.im.v1.AgentRunEventBatch: object expected");
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let message = new $root.api.im.v1.AgentRunEventBatch();
+                    if (object.events) {
+                        if (!$Array.isArray(object.events))
+                            throw $TypeError(".api.im.v1.AgentRunEventBatch.events: array expected");
+                        message.events = $Array(object.events.length);
+                        for (let i = 0; i < object.events.length; ++i) {
+                            if (!$util.isObject(object.events[i]))
+                                throw $TypeError(".api.im.v1.AgentRunEventBatch.events: object expected");
+                            message.events[i] = $root.api.im.v1.AgentRunEvent.fromObject(object.events[i], _depth + 1);
+                        }
+                    }
+                    return message;
+                };
+
+                /**
+                 * Creates a plain object from an AgentRunEventBatch message. Also converts values to other types if specified.
+                 * @function toObject
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {api.im.v1.AgentRunEventBatch} message AgentRunEventBatch
+                 * @param {$protobuf.IConversionOptions} [options] Conversion options
+                 * @returns {Object.<string,*>} Plain object
+                 */
+                AgentRunEventBatch.toObject = function (message, options, _depth) {
+                    if (!options)
+                        options = {};
+                    if (_depth === $undefined)
+                        _depth = 0;
+                    if (_depth > $util.recursionLimit)
+                        throw $Error("max depth exceeded");
+                    let object = {};
+                    if (options.arrays || options.defaults)
+                        object.events = [];
+                    if (message.events && message.events.length) {
+                        object.events = $Array(message.events.length);
+                        for (let j = 0; j < message.events.length; ++j)
+                            object.events[j] = $root.api.im.v1.AgentRunEvent.toObject(message.events[j], options, _depth + 1);
+                    }
+                    return object;
+                };
+
+                /**
+                 * Converts this AgentRunEventBatch to JSON.
+                 * @function toJSON
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @instance
+                 * @returns {Object.<string,*>} JSON object
+                 */
+                AgentRunEventBatch.prototype.toJSON = function() {
+                    return AgentRunEventBatch.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                /**
+                 * Gets the type url for AgentRunEventBatch
+                 * @function getTypeUrl
+                 * @memberof api.im.v1.AgentRunEventBatch
+                 * @static
+                 * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+                 * @returns {string} The type url
+                 */
+                AgentRunEventBatch.getTypeUrl = function(prefix) {
+                    if (prefix === $undefined)
+                        prefix = "type.googleapis.com";
+                    return prefix + "/api.im.v1.AgentRunEventBatch";
+                };
+
+                return AgentRunEventBatch;
+            })();
+
             /**
              * BotStreamEventType enum.
              * @name api.im.v1.BotStreamEventType
@@ -16766,10 +17043,10 @@ export const api = $root.api = (() => {
                  * @property {api.im.v1.SendReceipt.$Properties|null} [sendReceipt] Packet sendReceipt
                  * @property {api.im.v1.RecallRequest.$Properties|null} [recallReq] Packet recallReq
                  * @property {api.im.v1.RecallNotice.$Properties|null} [recallNotice] Packet recallNotice
-                 * @property {api.im.v1.AgentRunEvent.$Properties|null} [agentRunEvent] Packet agentRunEvent
                  * @property {api.im.v1.BotStreamEvent.$Properties|null} [botStreamEvent] Packet botStreamEvent
+                 * @property {api.im.v1.AgentRunEventBatch.$Properties|null} [agentRunEventBatch] Packet agentRunEventBatch
                  * @property {api.im.v1.ErrorResponse.$Properties|null} [error] Packet error
-                 * @property {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"} [payload] Packet payload
+                 * @property {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"botStreamEvent"|"agentRunEventBatch"|"error"} [payload] Packet payload
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
@@ -16800,12 +17077,12 @@ export const api = $root.api = (() => {
                  *   sendReceipt?: api.im.v1.SendReceipt.$Shape|null;
                  *   recallReq?: api.im.v1.RecallRequest.$Shape|null;
                  *   recallNotice?: api.im.v1.RecallNotice.$Shape|null;
-                 *   agentRunEvent?: api.im.v1.AgentRunEvent.$Shape|null;
                  *   botStreamEvent?: api.im.v1.BotStreamEvent.$Shape|null;
+                 *   agentRunEventBatch?: api.im.v1.AgentRunEventBatch.$Shape|null;
                  *   error?: api.im.v1.ErrorResponse.$Shape|null;
                  *   $unknowns?: Array.<Uint8Array>;
                  * } & (
-                 *   ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "ackBatchReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq: api.im.v1.AckBatchRequest.$Shape; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "notifyBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch: api.im.v1.NotifyBatch.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; agentRunEvent?: null; botStreamEvent?: null; error?: null }|{ payload?: "agentRunEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent: api.im.v1.AgentRunEvent.$Shape; botStreamEvent?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; agentRunEvent?: null; botStreamEvent?: null; error: api.im.v1.ErrorResponse.$Shape })
+                 *   ({ payload?: undefined; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "authReq"; authReq: api.im.v1.AuthRequest.$Shape; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "authResp"; authReq?: null; authResp: api.im.v1.AuthResponse.$Shape; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReq"; authReq?: null; authResp?: null; sendReq: api.im.v1.SendMessageRequest.$Shape; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply: api.im.v1.SendMessageReply.$Shape; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "pullReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq: api.im.v1.PullRequest.$Shape; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "pullReply"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply: api.im.v1.PullReply.$Shape; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "ackReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq: api.im.v1.AckRequest.$Shape; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "ackBatchReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq: api.im.v1.AckBatchRequest.$Shape; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "notifyBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch: api.im.v1.NotifyBatch.$Shape; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "readReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt: api.im.v1.ReadReceipt.$Shape; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "deliveryReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt: api.im.v1.DeliveryReceipt.$Shape; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "sendReceipt"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt: api.im.v1.SendReceipt.$Shape; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "recallReq"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq: api.im.v1.RecallRequest.$Shape; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "recallNotice"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice: api.im.v1.RecallNotice.$Shape; botStreamEvent?: null; agentRunEventBatch?: null; error?: null }|{ payload?: "botStreamEvent"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent: api.im.v1.BotStreamEvent.$Shape; agentRunEventBatch?: null; error?: null }|{ payload?: "agentRunEventBatch"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch: api.im.v1.AgentRunEventBatch.$Shape; error?: null }|{ payload?: "error"; authReq?: null; authResp?: null; sendReq?: null; sendReply?: null; pullReq?: null; pullReply?: null; ackReq?: null; ackBatchReq?: null; notifyBatch?: null; readReceipt?: null; deliveryReceipt?: null; sendReceipt?: null; recallReq?: null; recallNotice?: null; botStreamEvent?: null; agentRunEventBatch?: null; error: api.im.v1.ErrorResponse.$Shape })
                  * )} api.im.v1.Packet.$Shape
                  */
 
@@ -16953,20 +17230,20 @@ export const api = $root.api = (() => {
                 Packet.prototype.recallNotice = null;
 
                 /**
-                 * Packet agentRunEvent.
-                 * @member {api.im.v1.AgentRunEvent.$Properties|null|undefined} agentRunEvent
-                 * @memberof api.im.v1.Packet
-                 * @instance
-                 */
-                Packet.prototype.agentRunEvent = null;
-
-                /**
                  * Packet botStreamEvent.
                  * @member {api.im.v1.BotStreamEvent.$Properties|null|undefined} botStreamEvent
                  * @memberof api.im.v1.Packet
                  * @instance
                  */
                 Packet.prototype.botStreamEvent = null;
+
+                /**
+                 * Packet agentRunEventBatch.
+                 * @member {api.im.v1.AgentRunEventBatch.$Properties|null|undefined} agentRunEventBatch
+                 * @memberof api.im.v1.Packet
+                 * @instance
+                 */
+                Packet.prototype.agentRunEventBatch = null;
 
                 /**
                  * Packet error.
@@ -16981,12 +17258,12 @@ export const api = $root.api = (() => {
 
                 /**
                  * Packet payload.
-                 * @member {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"agentRunEvent"|"botStreamEvent"|"error"|undefined} payload
+                 * @member {"authReq"|"authResp"|"sendReq"|"sendReply"|"pullReq"|"pullReply"|"ackReq"|"ackBatchReq"|"notifyBatch"|"readReceipt"|"deliveryReceipt"|"sendReceipt"|"recallReq"|"recallNotice"|"botStreamEvent"|"agentRunEventBatch"|"error"|undefined} payload
                  * @memberof api.im.v1.Packet
                  * @instance
                  */
                 $Object.defineProperty(Packet.prototype, "payload", {
-                    get: $util.oneOfGetter($oneOfFields = ["authReq", "authResp", "sendReq", "sendReply", "pullReq", "pullReply", "ackReq", "ackBatchReq", "notifyBatch", "readReceipt", "deliveryReceipt", "sendReceipt", "recallReq", "recallNotice", "agentRunEvent", "botStreamEvent", "error"]),
+                    get: $util.oneOfGetter($oneOfFields = ["authReq", "authResp", "sendReq", "sendReply", "pullReq", "pullReply", "ackReq", "ackBatchReq", "notifyBatch", "readReceipt", "deliveryReceipt", "sendReceipt", "recallReq", "recallNotice", "botStreamEvent", "agentRunEventBatch", "error"]),
                     set: $util.oneOfSetter($oneOfFields)
                 });
 
@@ -17056,10 +17333,10 @@ export const api = $root.api = (() => {
                         $root.api.im.v1.ErrorResponse.encode(message.error, writer.uint32(/* id 99, wireType 2 =*/794).fork(), _depth + 1).ldelim();
                     if (message.recallNotice != null && $Object.hasOwnProperty.call(message, "recallNotice"))
                         $root.api.im.v1.RecallNotice.encode(message.recallNotice, writer.uint32(/* id 100, wireType 2 =*/802).fork(), _depth + 1).ldelim();
-                    if (message.agentRunEvent != null && $Object.hasOwnProperty.call(message, "agentRunEvent"))
-                        $root.api.im.v1.AgentRunEvent.encode(message.agentRunEvent, writer.uint32(/* id 110, wireType 2 =*/882).fork(), _depth + 1).ldelim();
                     if (message.botStreamEvent != null && $Object.hasOwnProperty.call(message, "botStreamEvent"))
                         $root.api.im.v1.BotStreamEvent.encode(message.botStreamEvent, writer.uint32(/* id 111, wireType 2 =*/890).fork(), _depth + 1).ldelim();
+                    if (message.agentRunEventBatch != null && $Object.hasOwnProperty.call(message, "agentRunEventBatch"))
+                        $root.api.im.v1.AgentRunEventBatch.encode(message.agentRunEventBatch, writer.uint32(/* id 112, wireType 2 =*/898).fork(), _depth + 1).ldelim();
                     if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                         for (let i = 0; i < message.$unknowns.length; ++i)
                             writer.raw(message.$unknowns[i]);
@@ -17223,18 +17500,18 @@ export const api = $root.api = (() => {
                                 message.payload = "recallNotice";
                                 continue;
                             }
-                        case 110: {
-                                if (wireType !== 2)
-                                    break;
-                                message.agentRunEvent = $root.api.im.v1.AgentRunEvent.decode(reader, reader.uint32(), $undefined, _depth + 1, message.agentRunEvent);
-                                message.payload = "agentRunEvent";
-                                continue;
-                            }
                         case 111: {
                                 if (wireType !== 2)
                                     break;
                                 message.botStreamEvent = $root.api.im.v1.BotStreamEvent.decode(reader, reader.uint32(), $undefined, _depth + 1, message.botStreamEvent);
                                 message.payload = "botStreamEvent";
+                                continue;
+                            }
+                        case 112: {
+                                if (wireType !== 2)
+                                    break;
+                                message.agentRunEventBatch = $root.api.im.v1.AgentRunEventBatch.decode(reader, reader.uint32(), $undefined, _depth + 1, message.agentRunEventBatch);
+                                message.payload = "agentRunEventBatch";
                                 continue;
                             }
                         case 99: {
@@ -17302,10 +17579,10 @@ export const api = $root.api = (() => {
                         case 8:
                         case 9:
                         case 10:
-                        case 11:
                         case 12:
                         case 13:
                         case 14:
+                        case 15:
                             break;
                         }
                     if (message.seq != null && $Object.hasOwnProperty.call(message, "seq"))
@@ -17449,16 +17726,6 @@ export const api = $root.api = (() => {
                                 return "recallNotice." + error;
                         }
                     }
-                    if (message.agentRunEvent != null && $Object.hasOwnProperty.call(message, "agentRunEvent")) {
-                        if (properties.payload === 1)
-                            return "payload: multiple values";
-                        properties.payload = 1;
-                        {
-                            let error = $root.api.im.v1.AgentRunEvent.verify(message.agentRunEvent, _depth + 1);
-                            if (error)
-                                return "agentRunEvent." + error;
-                        }
-                    }
                     if (message.botStreamEvent != null && $Object.hasOwnProperty.call(message, "botStreamEvent")) {
                         if (properties.payload === 1)
                             return "payload: multiple values";
@@ -17467,6 +17734,16 @@ export const api = $root.api = (() => {
                             let error = $root.api.im.v1.BotStreamEvent.verify(message.botStreamEvent, _depth + 1);
                             if (error)
                                 return "botStreamEvent." + error;
+                        }
+                    }
+                    if (message.agentRunEventBatch != null && $Object.hasOwnProperty.call(message, "agentRunEventBatch")) {
+                        if (properties.payload === 1)
+                            return "payload: multiple values";
+                        properties.payload = 1;
+                        {
+                            let error = $root.api.im.v1.AgentRunEventBatch.verify(message.agentRunEventBatch, _depth + 1);
+                            if (error)
+                                return "agentRunEventBatch." + error;
                         }
                     }
                     if (message.error != null && $Object.hasOwnProperty.call(message, "error")) {
@@ -17548,10 +17825,6 @@ export const api = $root.api = (() => {
                         case 10:
                             message.cmd = 10;
                             break;
-                        case "CMD_AGENT_RUN_EVENT":
-                        case 11:
-                            message.cmd = 11;
-                            break;
                         case "CMD_BOT_STREAM_EVENT":
                         case 12:
                             message.cmd = 12;
@@ -17563,6 +17836,10 @@ export const api = $root.api = (() => {
                         case "CMD_ACK_BATCH":
                         case 14:
                             message.cmd = 14;
+                            break;
+                        case "CMD_AGENT_RUN_EVENT_BATCH":
+                        case 15:
+                            message.cmd = 15;
                             break;
                         }
                     if (object.seq != null)
@@ -17645,15 +17922,15 @@ export const api = $root.api = (() => {
                             throw $TypeError(".api.im.v1.Packet.recallNotice: object expected");
                         message.recallNotice = $root.api.im.v1.RecallNotice.fromObject(object.recallNotice, _depth + 1);
                     }
-                    if (object.agentRunEvent != null) {
-                        if (!$util.isObject(object.agentRunEvent))
-                            throw $TypeError(".api.im.v1.Packet.agentRunEvent: object expected");
-                        message.agentRunEvent = $root.api.im.v1.AgentRunEvent.fromObject(object.agentRunEvent, _depth + 1);
-                    }
                     if (object.botStreamEvent != null) {
                         if (!$util.isObject(object.botStreamEvent))
                             throw $TypeError(".api.im.v1.Packet.botStreamEvent: object expected");
                         message.botStreamEvent = $root.api.im.v1.BotStreamEvent.fromObject(object.botStreamEvent, _depth + 1);
+                    }
+                    if (object.agentRunEventBatch != null) {
+                        if (!$util.isObject(object.agentRunEventBatch))
+                            throw $TypeError(".api.im.v1.Packet.agentRunEventBatch: object expected");
+                        message.agentRunEventBatch = $root.api.im.v1.AgentRunEventBatch.fromObject(object.agentRunEventBatch, _depth + 1);
                     }
                     if (object.error != null) {
                         if (!$util.isObject(object.error))
@@ -17772,15 +18049,15 @@ export const api = $root.api = (() => {
                         if (options.oneofs)
                             object.payload = "recallNotice";
                     }
-                    if (message.agentRunEvent != null && $Object.hasOwnProperty.call(message, "agentRunEvent")) {
-                        object.agentRunEvent = $root.api.im.v1.AgentRunEvent.toObject(message.agentRunEvent, options, _depth + 1);
-                        if (options.oneofs)
-                            object.payload = "agentRunEvent";
-                    }
                     if (message.botStreamEvent != null && $Object.hasOwnProperty.call(message, "botStreamEvent")) {
                         object.botStreamEvent = $root.api.im.v1.BotStreamEvent.toObject(message.botStreamEvent, options, _depth + 1);
                         if (options.oneofs)
                             object.payload = "botStreamEvent";
+                    }
+                    if (message.agentRunEventBatch != null && $Object.hasOwnProperty.call(message, "agentRunEventBatch")) {
+                        object.agentRunEventBatch = $root.api.im.v1.AgentRunEventBatch.toObject(message.agentRunEventBatch, options, _depth + 1);
+                        if (options.oneofs)
+                            object.payload = "agentRunEventBatch";
                     }
                     return object;
                 };
@@ -21935,42 +22212,42 @@ export const api = $root.api = (() => {
                 });
 
                 /**
-                 * Callback as used by {@link api.im.v1.PushService#pushRunEventToUser}.
+                 * Callback as used by {@link api.im.v1.PushService#pushRunEventsToUser}.
                  * @memberof api.im.v1.PushService
-                 * @typedef PushRunEventToUserCallback
+                 * @typedef PushRunEventsToUserCallback
                  * @type {function}
                  * @param {Error|null} error Error, if any
-                 * @param {api.im.v1.PushRunEventToUserReply} [response] PushRunEventToUserReply
+                 * @param {api.im.v1.PushRunEventsToUserReply} [response] PushRunEventsToUserReply
                  */
 
                 /**
-                 * Calls PushRunEventToUser.
+                 * Calls PushRunEventsToUser.
                  * @memberof api.im.v1.PushService
-                 * @typedef PushRunEventToUser
+                 * @typedef PushRunEventsToUser
                  * @type {{
-                 *   (request: api.im.v1.IPushRunEventToUserRequest, callback: api.im.v1.PushService.PushRunEventToUserCallback): void;
-                 *   (request: api.im.v1.IPushRunEventToUserRequest): Promise<api.im.v1.PushRunEventToUserReply>;
-                 *   readonly name: "PushRunEventToUser";
-                 *   readonly path: "/api.im.v1.PushService/PushRunEventToUser";
-                 *   readonly requestType: "PushRunEventToUserRequest";
-                 *   readonly responseType: "PushRunEventToUserReply";
+                 *   (request: api.im.v1.IPushRunEventsToUserRequest, callback: api.im.v1.PushService.PushRunEventsToUserCallback): void;
+                 *   (request: api.im.v1.IPushRunEventsToUserRequest): Promise<api.im.v1.PushRunEventsToUserReply>;
+                 *   readonly name: "PushRunEventsToUser";
+                 *   readonly path: "/api.im.v1.PushService/PushRunEventsToUser";
+                 *   readonly requestType: "PushRunEventsToUserRequest";
+                 *   readonly responseType: "PushRunEventsToUserReply";
                  *   readonly requestStream: undefined;
                  *   readonly responseStream: undefined;
                  * }}
                  */
 
                 /**
-                 * Calls PushRunEventToUser.
-                 * @name api.im.v1.PushService#pushRunEventToUser
-                 * @type {api.im.v1.PushService.PushRunEventToUser}
+                 * Calls PushRunEventsToUser.
+                 * @name api.im.v1.PushService#pushRunEventsToUser
+                 * @type {api.im.v1.PushService.PushRunEventsToUser}
                  */
-                $Object.defineProperties(PushService.prototype.pushRunEventToUser = function(request, callback) {
-                    return $protobuf.rpc.Service.prototype.rpcCall.call(this, PushService.prototype.pushRunEventToUser, $root.api.im.v1.PushRunEventToUserRequest, $root.api.im.v1.PushRunEventToUserReply, request, callback);
+                $Object.defineProperties(PushService.prototype.pushRunEventsToUser = function(request, callback) {
+                    return $protobuf.rpc.Service.prototype.rpcCall.call(this, PushService.prototype.pushRunEventsToUser, $root.api.im.v1.PushRunEventsToUserRequest, $root.api.im.v1.PushRunEventsToUserReply, request, callback);
                 }, {
-                    name: { value: "PushRunEventToUser" },
-                    path: { value: "/api.im.v1.PushService/PushRunEventToUser" },
-                    requestType: { value: "PushRunEventToUserRequest" },
-                    responseType: { value: "PushRunEventToUserReply" },
+                    name: { value: "PushRunEventsToUser" },
+                    path: { value: "/api.im.v1.PushService/PushRunEventsToUser" },
+                    requestType: { value: "PushRunEventsToUserRequest" },
+                    responseType: { value: "PushRunEventsToUserReply" },
                     requestStream: { value: $undefined },
                     responseStream: { value: $undefined }
                 });
@@ -26103,38 +26380,39 @@ export const api = $root.api = (() => {
                 return BatchPushReceiptsToUsersReply;
             })();
 
-            v1.PushRunEventToUserRequest = (function() {
+            v1.PushRunEventsToUserRequest = (function() {
 
                 /**
-                 * Properties of a PushRunEventToUserRequest.
-                 * @typedef {Object} api.im.v1.PushRunEventToUserRequest.$Properties
-                 * @property {number|Long|null} [userId] PushRunEventToUserRequest userId
-                 * @property {api.im.v1.AgentRunEvent.$Properties|null} [event] PushRunEventToUserRequest event
+                 * Properties of a PushRunEventsToUserRequest.
+                 * @typedef {Object} api.im.v1.PushRunEventsToUserRequest.$Properties
+                 * @property {number|Long|null} [userId] PushRunEventsToUserRequest userId
+                 * @property {Array.<api.im.v1.AgentRunEvent.$Properties>|null} [events] PushRunEventsToUserRequest events
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
                 /**
-                 * Properties of a PushRunEventToUserRequest.
+                 * Properties of a PushRunEventsToUserRequest.
                  * @memberof api.im.v1
-                 * @interface IPushRunEventToUserRequest
-                 * @augments api.im.v1.PushRunEventToUserRequest.$Properties
-                 * @deprecated Use api.im.v1.PushRunEventToUserRequest.$Properties instead.
+                 * @interface IPushRunEventsToUserRequest
+                 * @augments api.im.v1.PushRunEventsToUserRequest.$Properties
+                 * @deprecated Use api.im.v1.PushRunEventsToUserRequest.$Properties instead.
                  */
 
                 /**
-                 * Shape of a PushRunEventToUserRequest.
-                 * @typedef {api.im.v1.PushRunEventToUserRequest.$Properties} api.im.v1.PushRunEventToUserRequest.$Shape
+                 * Shape of a PushRunEventsToUserRequest.
+                 * @typedef {api.im.v1.PushRunEventsToUserRequest.$Properties} api.im.v1.PushRunEventsToUserRequest.$Shape
                  */
 
                 /**
-                 * Constructs a new PushRunEventToUserRequest.
+                 * Constructs a new PushRunEventsToUserRequest.
                  * @memberof api.im.v1
-                 * @classdesc Represents a PushRunEventToUserRequest.
+                 * @classdesc Represents a PushRunEventsToUserRequest.
                  * @constructor
-                 * @param {api.im.v1.PushRunEventToUserRequest.$Properties=} [properties] Properties to set
+                 * @param {api.im.v1.PushRunEventsToUserRequest.$Properties=} [properties] Properties to set
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
-                const PushRunEventToUserRequest = function (properties) {
+                const PushRunEventsToUserRequest = function (properties) {
+                    this.events = [];
                     if (properties)
                         for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
                             if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -26142,47 +26420,47 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * PushRunEventToUserRequest userId.
+                 * PushRunEventsToUserRequest userId.
                  * @member {number|Long} userId
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @instance
                  */
-                PushRunEventToUserRequest.prototype.userId = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+                PushRunEventsToUserRequest.prototype.userId = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
                 /**
-                 * PushRunEventToUserRequest event.
-                 * @member {api.im.v1.AgentRunEvent.$Properties|null|undefined} event
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * PushRunEventsToUserRequest events.
+                 * @member {Array.<api.im.v1.AgentRunEvent.$Properties>} events
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @instance
                  */
-                PushRunEventToUserRequest.prototype.event = null;
+                PushRunEventsToUserRequest.prototype.events = $util.emptyArray;
 
                 /**
-                 * Creates a new PushRunEventToUserRequest instance using the specified properties.
+                 * Creates a new PushRunEventsToUserRequest instance using the specified properties.
                  * @function create
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserRequest.$Properties=} [properties] Properties to set
-                 * @returns {api.im.v1.PushRunEventToUserRequest} PushRunEventToUserRequest instance
+                 * @param {api.im.v1.PushRunEventsToUserRequest.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.PushRunEventsToUserRequest} PushRunEventsToUserRequest instance
                  * @type {{
-                 *   (properties: api.im.v1.PushRunEventToUserRequest.$Shape): api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape;
-                 *   (properties?: api.im.v1.PushRunEventToUserRequest.$Properties): api.im.v1.PushRunEventToUserRequest;
+                 *   (properties: api.im.v1.PushRunEventsToUserRequest.$Shape): api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape;
+                 *   (properties?: api.im.v1.PushRunEventsToUserRequest.$Properties): api.im.v1.PushRunEventsToUserRequest;
                  * }}
                  */
-                PushRunEventToUserRequest.create = function(properties) {
-                    return new PushRunEventToUserRequest(properties);
+                PushRunEventsToUserRequest.create = function(properties) {
+                    return new PushRunEventsToUserRequest(properties);
                 };
 
                 /**
-                 * Encodes the specified PushRunEventToUserRequest message. Does not implicitly {@link api.im.v1.PushRunEventToUserRequest.verify|verify} messages.
+                 * Encodes the specified PushRunEventsToUserRequest message. Does not implicitly {@link api.im.v1.PushRunEventsToUserRequest.verify|verify} messages.
                  * @function encode
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserRequest.$Properties} message PushRunEventToUserRequest message or plain object to encode
+                 * @param {api.im.v1.PushRunEventsToUserRequest.$Properties} message PushRunEventsToUserRequest message or plain object to encode
                  * @param {$protobuf.Writer} [writer] Writer to encode to
                  * @returns {$protobuf.Writer} Writer
                  */
-                PushRunEventToUserRequest.encode = function (message, writer, _depth) {
+                PushRunEventsToUserRequest.encode = function (message, writer, _depth) {
                     if (!writer)
                         writer = $Writer.create();
                     if (_depth === $undefined)
@@ -26191,8 +26469,9 @@ export const api = $root.api = (() => {
                         throw $Error("max depth exceeded");
                     if (message.userId != null && $Object.hasOwnProperty.call(message, "userId"))
                         writer.uint32(/* id 1, wireType 0 =*/8).int64(message.userId);
-                    if (message.event != null && $Object.hasOwnProperty.call(message, "event"))
-                        $root.api.im.v1.AgentRunEvent.encode(message.event, writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+                    if (message.events != null && message.events.length)
+                        for (let i = 0; i < message.events.length; ++i)
+                            $root.api.im.v1.AgentRunEvent.encode(message.events[i], writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
                     if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                         for (let i = 0; i < message.$unknowns.length; ++i)
                             writer.raw(message.$unknowns[i]);
@@ -26200,37 +26479,37 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Encodes the specified PushRunEventToUserRequest message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventToUserRequest.verify|verify} messages.
+                 * Encodes the specified PushRunEventsToUserRequest message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventsToUserRequest.verify|verify} messages.
                  * @function encodeDelimited
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserRequest.$Properties} message PushRunEventToUserRequest message or plain object to encode
+                 * @param {api.im.v1.PushRunEventsToUserRequest.$Properties} message PushRunEventsToUserRequest message or plain object to encode
                  * @param {$protobuf.Writer} [writer] Writer to encode to
                  * @returns {$protobuf.Writer} Writer
                  */
-                PushRunEventToUserRequest.encodeDelimited = function(message, writer) {
+                PushRunEventsToUserRequest.encodeDelimited = function(message, writer) {
                     return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
                 };
 
                 /**
-                 * Decodes a PushRunEventToUserRequest message from the specified reader or buffer.
+                 * Decodes a PushRunEventsToUserRequest message from the specified reader or buffer.
                  * @function decode
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
                  * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
                  * @param {number} [length] Message length if known beforehand
-                 * @returns {api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape} PushRunEventToUserRequest
+                 * @returns {api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape} PushRunEventsToUserRequest
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                PushRunEventToUserRequest.decode = function (reader, length, _end, _depth, _target) {
+                PushRunEventsToUserRequest.decode = function (reader, length, _end, _depth, _target) {
                     if (!(reader instanceof $Reader))
                         reader = $Reader.create(reader);
                     if (_depth === $undefined)
                         _depth = 0;
                     if (_depth > $Reader.recursionLimit)
                         throw $Error("max depth exceeded");
-                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.PushRunEventToUserRequest(), value;
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.PushRunEventsToUserRequest(), value;
                     while (reader.pos < end) {
                         let start = reader.pos;
                         let tag = reader.tag();
@@ -26252,7 +26531,9 @@ export const api = $root.api = (() => {
                         case 2: {
                                 if (wireType !== 2)
                                     break;
-                                message.event = $root.api.im.v1.AgentRunEvent.decode(reader, reader.uint32(), $undefined, _depth + 1, message.event);
+                                if (!(message.events && message.events.length))
+                                    message.events = [];
+                                message.events.push($root.api.im.v1.AgentRunEvent.decode(reader, reader.uint32(), $undefined, _depth + 1));
                                 continue;
                             }
                         }
@@ -26268,30 +26549,30 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Decodes a PushRunEventToUserRequest message from the specified reader or buffer, length delimited.
+                 * Decodes a PushRunEventsToUserRequest message from the specified reader or buffer, length delimited.
                  * @function decodeDelimited
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
                  * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
-                 * @returns {api.im.v1.PushRunEventToUserRequest & api.im.v1.PushRunEventToUserRequest.$Shape} PushRunEventToUserRequest
+                 * @returns {api.im.v1.PushRunEventsToUserRequest & api.im.v1.PushRunEventsToUserRequest.$Shape} PushRunEventsToUserRequest
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                PushRunEventToUserRequest.decodeDelimited = function(reader) {
+                PushRunEventsToUserRequest.decodeDelimited = function(reader) {
                     if (!(reader instanceof $Reader))
                         reader = new $Reader(reader);
                     return this.decode(reader, reader.uint32());
                 };
 
                 /**
-                 * Verifies a PushRunEventToUserRequest message.
+                 * Verifies a PushRunEventsToUserRequest message.
                  * @function verify
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
                  * @param {Object.<string,*>} message Plain object to verify
                  * @returns {string|null} `null` if valid, otherwise the reason why it is not
                  */
-                PushRunEventToUserRequest.verify = function (message, _depth) {
+                PushRunEventsToUserRequest.verify = function (message, _depth) {
                     if (typeof message !== "object" || message === null)
                         return "object expected";
                     if (_depth === $undefined)
@@ -26301,32 +26582,36 @@ export const api = $root.api = (() => {
                     if (message.userId != null && $Object.hasOwnProperty.call(message, "userId"))
                         if (!$util.isInteger(message.userId) && !(message.userId && $util.isInteger(message.userId.low) && $util.isInteger(message.userId.high)))
                             return "userId: integer|Long expected";
-                    if (message.event != null && $Object.hasOwnProperty.call(message, "event")) {
-                        let error = $root.api.im.v1.AgentRunEvent.verify(message.event, _depth + 1);
-                        if (error)
-                            return "event." + error;
+                    if (message.events != null && $Object.hasOwnProperty.call(message, "events")) {
+                        if (!$Array.isArray(message.events))
+                            return "events: array expected";
+                        for (let i = 0; i < message.events.length; ++i) {
+                            let error = $root.api.im.v1.AgentRunEvent.verify(message.events[i], _depth + 1);
+                            if (error)
+                                return "events." + error;
+                        }
                     }
                     return null;
                 };
 
                 /**
-                 * Creates a PushRunEventToUserRequest message from a plain object. Also converts values to their respective internal types.
+                 * Creates a PushRunEventsToUserRequest message from a plain object. Also converts values to their respective internal types.
                  * @function fromObject
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
                  * @param {Object.<string,*>} object Plain object
-                 * @returns {api.im.v1.PushRunEventToUserRequest} PushRunEventToUserRequest
+                 * @returns {api.im.v1.PushRunEventsToUserRequest} PushRunEventsToUserRequest
                  */
-                PushRunEventToUserRequest.fromObject = function (object, _depth) {
-                    if (object instanceof $root.api.im.v1.PushRunEventToUserRequest)
+                PushRunEventsToUserRequest.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.PushRunEventsToUserRequest)
                         return object;
                     if (!$util.isObject(object))
-                        throw $TypeError(".api.im.v1.PushRunEventToUserRequest: object expected");
+                        throw $TypeError(".api.im.v1.PushRunEventsToUserRequest: object expected");
                     if (_depth === $undefined)
                         _depth = 0;
                     if (_depth > $util.recursionLimit)
                         throw $Error("max depth exceeded");
-                    let message = new $root.api.im.v1.PushRunEventToUserRequest();
+                    let message = new $root.api.im.v1.PushRunEventsToUserRequest();
                     if (object.userId != null)
                         if (typeof object.userId === "object" ? object.userId.low || object.userId.high : $Number(object.userId) !== 0)
                             if ($util.Long)
@@ -26337,24 +26622,29 @@ export const api = $root.api = (() => {
                                 message.userId = object.userId;
                             else if (typeof object.userId === "object")
                                 message.userId = new $util.LongBits(object.userId.low >>> 0, object.userId.high >>> 0).toNumber();
-                    if (object.event != null) {
-                        if (!$util.isObject(object.event))
-                            throw $TypeError(".api.im.v1.PushRunEventToUserRequest.event: object expected");
-                        message.event = $root.api.im.v1.AgentRunEvent.fromObject(object.event, _depth + 1);
+                    if (object.events) {
+                        if (!$Array.isArray(object.events))
+                            throw $TypeError(".api.im.v1.PushRunEventsToUserRequest.events: array expected");
+                        message.events = $Array(object.events.length);
+                        for (let i = 0; i < object.events.length; ++i) {
+                            if (!$util.isObject(object.events[i]))
+                                throw $TypeError(".api.im.v1.PushRunEventsToUserRequest.events: object expected");
+                            message.events[i] = $root.api.im.v1.AgentRunEvent.fromObject(object.events[i], _depth + 1);
+                        }
                     }
                     return message;
                 };
 
                 /**
-                 * Creates a plain object from a PushRunEventToUserRequest message. Also converts values to other types if specified.
+                 * Creates a plain object from a PushRunEventsToUserRequest message. Also converts values to other types if specified.
                  * @function toObject
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserRequest} message PushRunEventToUserRequest
+                 * @param {api.im.v1.PushRunEventsToUserRequest} message PushRunEventsToUserRequest
                  * @param {$protobuf.IConversionOptions} [options] Conversion options
                  * @returns {Object.<string,*>} Plain object
                  */
-                PushRunEventToUserRequest.toObject = function (message, options, _depth) {
+                PushRunEventsToUserRequest.toObject = function (message, options, _depth) {
                     if (!options)
                         options = {};
                     if (_depth === $undefined)
@@ -26362,14 +26652,14 @@ export const api = $root.api = (() => {
                     if (_depth > $util.recursionLimit)
                         throw $Error("max depth exceeded");
                     let object = {};
-                    if (options.defaults) {
+                    if (options.arrays || options.defaults)
+                        object.events = [];
+                    if (options.defaults)
                         if ($util.Long) {
                             let long = new $util.Long(0, 0, false);
                             object.userId = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                         } else
                             object.userId = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                        object.event = null;
-                    }
                     if (message.userId != null && $Object.hasOwnProperty.call(message, "userId"))
                         if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
                             object.userId = typeof message.userId === "number" ? $BigInt(message.userId) : $util.Long.fromBits(message.userId.low >>> 0, message.userId.high >>> 0, false).toBigInt();
@@ -26377,71 +26667,74 @@ export const api = $root.api = (() => {
                             object.userId = options.longs === $String ? $String(message.userId) : message.userId;
                         else
                             object.userId = options.longs === $String ? $util.Long.prototype.toString.call(message.userId) : options.longs === $Number ? new $util.LongBits(message.userId.low >>> 0, message.userId.high >>> 0).toNumber() : message.userId;
-                    if (message.event != null && $Object.hasOwnProperty.call(message, "event"))
-                        object.event = $root.api.im.v1.AgentRunEvent.toObject(message.event, options, _depth + 1);
+                    if (message.events && message.events.length) {
+                        object.events = $Array(message.events.length);
+                        for (let j = 0; j < message.events.length; ++j)
+                            object.events[j] = $root.api.im.v1.AgentRunEvent.toObject(message.events[j], options, _depth + 1);
+                    }
                     return object;
                 };
 
                 /**
-                 * Converts this PushRunEventToUserRequest to JSON.
+                 * Converts this PushRunEventsToUserRequest to JSON.
                  * @function toJSON
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @instance
                  * @returns {Object.<string,*>} JSON object
                  */
-                PushRunEventToUserRequest.prototype.toJSON = function() {
-                    return PushRunEventToUserRequest.toObject(this, $protobuf.util.toJSONOptions);
+                PushRunEventsToUserRequest.prototype.toJSON = function() {
+                    return PushRunEventsToUserRequest.toObject(this, $protobuf.util.toJSONOptions);
                 };
 
                 /**
-                 * Gets the type url for PushRunEventToUserRequest
+                 * Gets the type url for PushRunEventsToUserRequest
                  * @function getTypeUrl
-                 * @memberof api.im.v1.PushRunEventToUserRequest
+                 * @memberof api.im.v1.PushRunEventsToUserRequest
                  * @static
                  * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
                  * @returns {string} The type url
                  */
-                PushRunEventToUserRequest.getTypeUrl = function(prefix) {
+                PushRunEventsToUserRequest.getTypeUrl = function(prefix) {
                     if (prefix === $undefined)
                         prefix = "type.googleapis.com";
-                    return prefix + "/api.im.v1.PushRunEventToUserRequest";
+                    return prefix + "/api.im.v1.PushRunEventsToUserRequest";
                 };
 
-                return PushRunEventToUserRequest;
+                return PushRunEventsToUserRequest;
             })();
 
-            v1.PushRunEventToUserReply = (function() {
+            v1.PushRunEventsToUserReply = (function() {
 
                 /**
-                 * Properties of a PushRunEventToUserReply.
-                 * @typedef {Object} api.im.v1.PushRunEventToUserReply.$Properties
-                 * @property {boolean|null} [success] PushRunEventToUserReply success
-                 * @property {number|null} [deliveredCount] PushRunEventToUserReply deliveredCount
+                 * Properties of a PushRunEventsToUserReply.
+                 * @typedef {Object} api.im.v1.PushRunEventsToUserReply.$Properties
+                 * @property {boolean|null} [success] PushRunEventsToUserReply success
+                 * @property {number|null} [deliveredCount] PushRunEventsToUserReply deliveredCount
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
                 /**
-                 * Properties of a PushRunEventToUserReply.
+                 * Properties of a PushRunEventsToUserReply.
                  * @memberof api.im.v1
-                 * @interface IPushRunEventToUserReply
-                 * @augments api.im.v1.PushRunEventToUserReply.$Properties
-                 * @deprecated Use api.im.v1.PushRunEventToUserReply.$Properties instead.
+                 * @interface IPushRunEventsToUserReply
+                 * @augments api.im.v1.PushRunEventsToUserReply.$Properties
+                 * @deprecated Use api.im.v1.PushRunEventsToUserReply.$Properties instead.
                  */
 
                 /**
-                 * Shape of a PushRunEventToUserReply.
-                 * @typedef {api.im.v1.PushRunEventToUserReply.$Properties} api.im.v1.PushRunEventToUserReply.$Shape
+                 * Shape of a PushRunEventsToUserReply.
+                 * @typedef {api.im.v1.PushRunEventsToUserReply.$Properties} api.im.v1.PushRunEventsToUserReply.$Shape
                  */
 
                 /**
-                 * Constructs a new PushRunEventToUserReply.
+                 * Constructs a new PushRunEventsToUserReply.
                  * @memberof api.im.v1
-                 * @classdesc Represents a PushRunEventToUserReply.
+                 * @classdesc Represents a PushRunEventsToUserReply.
                  * @constructor
-                 * @param {api.im.v1.PushRunEventToUserReply.$Properties=} [properties] Properties to set
+                 * @param {api.im.v1.PushRunEventsToUserReply.$Properties=} [properties] Properties to set
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
-                const PushRunEventToUserReply = function (properties) {
+                const PushRunEventsToUserReply = function (properties) {
                     if (properties)
                         for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
                             if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -26449,47 +26742,47 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * PushRunEventToUserReply success.
+                 * PushRunEventsToUserReply success.
                  * @member {boolean} success
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @instance
                  */
-                PushRunEventToUserReply.prototype.success = false;
+                PushRunEventsToUserReply.prototype.success = false;
 
                 /**
-                 * PushRunEventToUserReply deliveredCount.
+                 * PushRunEventsToUserReply deliveredCount.
                  * @member {number} deliveredCount
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @instance
                  */
-                PushRunEventToUserReply.prototype.deliveredCount = 0;
+                PushRunEventsToUserReply.prototype.deliveredCount = 0;
 
                 /**
-                 * Creates a new PushRunEventToUserReply instance using the specified properties.
+                 * Creates a new PushRunEventsToUserReply instance using the specified properties.
                  * @function create
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserReply.$Properties=} [properties] Properties to set
-                 * @returns {api.im.v1.PushRunEventToUserReply} PushRunEventToUserReply instance
+                 * @param {api.im.v1.PushRunEventsToUserReply.$Properties=} [properties] Properties to set
+                 * @returns {api.im.v1.PushRunEventsToUserReply} PushRunEventsToUserReply instance
                  * @type {{
-                 *   (properties: api.im.v1.PushRunEventToUserReply.$Shape): api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape;
-                 *   (properties?: api.im.v1.PushRunEventToUserReply.$Properties): api.im.v1.PushRunEventToUserReply;
+                 *   (properties: api.im.v1.PushRunEventsToUserReply.$Shape): api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape;
+                 *   (properties?: api.im.v1.PushRunEventsToUserReply.$Properties): api.im.v1.PushRunEventsToUserReply;
                  * }}
                  */
-                PushRunEventToUserReply.create = function(properties) {
-                    return new PushRunEventToUserReply(properties);
+                PushRunEventsToUserReply.create = function(properties) {
+                    return new PushRunEventsToUserReply(properties);
                 };
 
                 /**
-                 * Encodes the specified PushRunEventToUserReply message. Does not implicitly {@link api.im.v1.PushRunEventToUserReply.verify|verify} messages.
+                 * Encodes the specified PushRunEventsToUserReply message. Does not implicitly {@link api.im.v1.PushRunEventsToUserReply.verify|verify} messages.
                  * @function encode
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserReply.$Properties} message PushRunEventToUserReply message or plain object to encode
+                 * @param {api.im.v1.PushRunEventsToUserReply.$Properties} message PushRunEventsToUserReply message or plain object to encode
                  * @param {$protobuf.Writer} [writer] Writer to encode to
                  * @returns {$protobuf.Writer} Writer
                  */
-                PushRunEventToUserReply.encode = function (message, writer, _depth) {
+                PushRunEventsToUserReply.encode = function (message, writer, _depth) {
                     if (!writer)
                         writer = $Writer.create();
                     if (_depth === $undefined)
@@ -26507,37 +26800,37 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Encodes the specified PushRunEventToUserReply message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventToUserReply.verify|verify} messages.
+                 * Encodes the specified PushRunEventsToUserReply message, length delimited. Does not implicitly {@link api.im.v1.PushRunEventsToUserReply.verify|verify} messages.
                  * @function encodeDelimited
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserReply.$Properties} message PushRunEventToUserReply message or plain object to encode
+                 * @param {api.im.v1.PushRunEventsToUserReply.$Properties} message PushRunEventsToUserReply message or plain object to encode
                  * @param {$protobuf.Writer} [writer] Writer to encode to
                  * @returns {$protobuf.Writer} Writer
                  */
-                PushRunEventToUserReply.encodeDelimited = function(message, writer) {
+                PushRunEventsToUserReply.encodeDelimited = function(message, writer) {
                     return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
                 };
 
                 /**
-                 * Decodes a PushRunEventToUserReply message from the specified reader or buffer.
+                 * Decodes a PushRunEventsToUserReply message from the specified reader or buffer.
                  * @function decode
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
                  * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
                  * @param {number} [length] Message length if known beforehand
-                 * @returns {api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape} PushRunEventToUserReply
+                 * @returns {api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape} PushRunEventsToUserReply
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                PushRunEventToUserReply.decode = function (reader, length, _end, _depth, _target) {
+                PushRunEventsToUserReply.decode = function (reader, length, _end, _depth, _target) {
                     if (!(reader instanceof $Reader))
                         reader = $Reader.create(reader);
                     if (_depth === $undefined)
                         _depth = 0;
                     if (_depth > $Reader.recursionLimit)
                         throw $Error("max depth exceeded");
-                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.PushRunEventToUserReply(), value;
+                    let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.api.im.v1.PushRunEventsToUserReply(), value;
                     while (reader.pos < end) {
                         let start = reader.pos;
                         let tag = reader.tag();
@@ -26578,30 +26871,30 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Decodes a PushRunEventToUserReply message from the specified reader or buffer, length delimited.
+                 * Decodes a PushRunEventsToUserReply message from the specified reader or buffer, length delimited.
                  * @function decodeDelimited
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
                  * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
-                 * @returns {api.im.v1.PushRunEventToUserReply & api.im.v1.PushRunEventToUserReply.$Shape} PushRunEventToUserReply
+                 * @returns {api.im.v1.PushRunEventsToUserReply & api.im.v1.PushRunEventsToUserReply.$Shape} PushRunEventsToUserReply
                  * @throws {Error} If the payload is not a reader or valid buffer
                  * @throws {$protobuf.util.ProtocolError} If required fields are missing
                  */
-                PushRunEventToUserReply.decodeDelimited = function(reader) {
+                PushRunEventsToUserReply.decodeDelimited = function(reader) {
                     if (!(reader instanceof $Reader))
                         reader = new $Reader(reader);
                     return this.decode(reader, reader.uint32());
                 };
 
                 /**
-                 * Verifies a PushRunEventToUserReply message.
+                 * Verifies a PushRunEventsToUserReply message.
                  * @function verify
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
                  * @param {Object.<string,*>} message Plain object to verify
                  * @returns {string|null} `null` if valid, otherwise the reason why it is not
                  */
-                PushRunEventToUserReply.verify = function (message, _depth) {
+                PushRunEventsToUserReply.verify = function (message, _depth) {
                     if (typeof message !== "object" || message === null)
                         return "object expected";
                     if (_depth === $undefined)
@@ -26618,23 +26911,23 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Creates a PushRunEventToUserReply message from a plain object. Also converts values to their respective internal types.
+                 * Creates a PushRunEventsToUserReply message from a plain object. Also converts values to their respective internal types.
                  * @function fromObject
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
                  * @param {Object.<string,*>} object Plain object
-                 * @returns {api.im.v1.PushRunEventToUserReply} PushRunEventToUserReply
+                 * @returns {api.im.v1.PushRunEventsToUserReply} PushRunEventsToUserReply
                  */
-                PushRunEventToUserReply.fromObject = function (object, _depth) {
-                    if (object instanceof $root.api.im.v1.PushRunEventToUserReply)
+                PushRunEventsToUserReply.fromObject = function (object, _depth) {
+                    if (object instanceof $root.api.im.v1.PushRunEventsToUserReply)
                         return object;
                     if (!$util.isObject(object))
-                        throw $TypeError(".api.im.v1.PushRunEventToUserReply: object expected");
+                        throw $TypeError(".api.im.v1.PushRunEventsToUserReply: object expected");
                     if (_depth === $undefined)
                         _depth = 0;
                     if (_depth > $util.recursionLimit)
                         throw $Error("max depth exceeded");
-                    let message = new $root.api.im.v1.PushRunEventToUserReply();
+                    let message = new $root.api.im.v1.PushRunEventsToUserReply();
                     if (object.success != null)
                         if (object.success)
                             message.success = $Boolean(object.success);
@@ -26645,15 +26938,15 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Creates a plain object from a PushRunEventToUserReply message. Also converts values to other types if specified.
+                 * Creates a plain object from a PushRunEventsToUserReply message. Also converts values to other types if specified.
                  * @function toObject
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
-                 * @param {api.im.v1.PushRunEventToUserReply} message PushRunEventToUserReply
+                 * @param {api.im.v1.PushRunEventsToUserReply} message PushRunEventsToUserReply
                  * @param {$protobuf.IConversionOptions} [options] Conversion options
                  * @returns {Object.<string,*>} Plain object
                  */
-                PushRunEventToUserReply.toObject = function (message, options, _depth) {
+                PushRunEventsToUserReply.toObject = function (message, options, _depth) {
                     if (!options)
                         options = {};
                     if (_depth === $undefined)
@@ -26673,31 +26966,31 @@ export const api = $root.api = (() => {
                 };
 
                 /**
-                 * Converts this PushRunEventToUserReply to JSON.
+                 * Converts this PushRunEventsToUserReply to JSON.
                  * @function toJSON
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @instance
                  * @returns {Object.<string,*>} JSON object
                  */
-                PushRunEventToUserReply.prototype.toJSON = function() {
-                    return PushRunEventToUserReply.toObject(this, $protobuf.util.toJSONOptions);
+                PushRunEventsToUserReply.prototype.toJSON = function() {
+                    return PushRunEventsToUserReply.toObject(this, $protobuf.util.toJSONOptions);
                 };
 
                 /**
-                 * Gets the type url for PushRunEventToUserReply
+                 * Gets the type url for PushRunEventsToUserReply
                  * @function getTypeUrl
-                 * @memberof api.im.v1.PushRunEventToUserReply
+                 * @memberof api.im.v1.PushRunEventsToUserReply
                  * @static
                  * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
                  * @returns {string} The type url
                  */
-                PushRunEventToUserReply.getTypeUrl = function(prefix) {
+                PushRunEventsToUserReply.getTypeUrl = function(prefix) {
                     if (prefix === $undefined)
                         prefix = "type.googleapis.com";
-                    return prefix + "/api.im.v1.PushRunEventToUserReply";
+                    return prefix + "/api.im.v1.PushRunEventsToUserReply";
                 };
 
-                return PushRunEventToUserReply;
+                return PushRunEventsToUserReply;
             })();
 
             v1.PushBotStreamEventToUserRequest = (function() {

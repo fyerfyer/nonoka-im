@@ -25,7 +25,7 @@ const (
 	PushService_PushReceiptToUser_FullMethodName        = "/api.im.v1.PushService/PushReceiptToUser"
 	PushService_BatchPushReceiptToUsers_FullMethodName  = "/api.im.v1.PushService/BatchPushReceiptToUsers"
 	PushService_BatchPushReceiptsToUsers_FullMethodName = "/api.im.v1.PushService/BatchPushReceiptsToUsers"
-	PushService_PushRunEventToUser_FullMethodName       = "/api.im.v1.PushService/PushRunEventToUser"
+	PushService_PushRunEventsToUser_FullMethodName      = "/api.im.v1.PushService/PushRunEventsToUser"
 	PushService_PushBotStreamEventToUser_FullMethodName = "/api.im.v1.PushService/PushBotStreamEventToUser"
 )
 
@@ -50,9 +50,10 @@ type PushServiceClient interface {
 	// BatchPushReceiptsToUsers delivers MULTIPLE distinct send receipts to multiple users in one call.
 	// This is used by MsgWorker to aggregate short-term receipts for the same user.
 	BatchPushReceiptsToUsers(ctx context.Context, in *BatchPushReceiptsToUsersRequest, opts ...grpc.CallOption) (*BatchPushReceiptsToUsersReply, error)
-	// PushRunEventToUser delivers one transient agent run stream event to all
-	// online devices of a user. It is called only by trusted Agent Workers.
-	PushRunEventToUser(ctx context.Context, in *PushRunEventToUserRequest, opts ...grpc.CallOption) (*PushRunEventToUserReply, error)
+	// PushRunEventsToUser delivers an ordered batch of transient agent run
+	// stream events to all online devices of a user. It is called only by
+	// trusted Agent Workers.
+	PushRunEventsToUser(ctx context.Context, in *PushRunEventsToUserRequest, opts ...grpc.CallOption) (*PushRunEventsToUserReply, error)
 	// PushBotStreamEventToUser delivers one transient external-bot reply stream
 	// event to all online devices of a user.
 	PushBotStreamEventToUser(ctx context.Context, in *PushBotStreamEventToUserRequest, opts ...grpc.CallOption) (*PushBotStreamEventToUserReply, error)
@@ -126,10 +127,10 @@ func (c *pushServiceClient) BatchPushReceiptsToUsers(ctx context.Context, in *Ba
 	return out, nil
 }
 
-func (c *pushServiceClient) PushRunEventToUser(ctx context.Context, in *PushRunEventToUserRequest, opts ...grpc.CallOption) (*PushRunEventToUserReply, error) {
+func (c *pushServiceClient) PushRunEventsToUser(ctx context.Context, in *PushRunEventsToUserRequest, opts ...grpc.CallOption) (*PushRunEventsToUserReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PushRunEventToUserReply)
-	err := c.cc.Invoke(ctx, PushService_PushRunEventToUser_FullMethodName, in, out, cOpts...)
+	out := new(PushRunEventsToUserReply)
+	err := c.cc.Invoke(ctx, PushService_PushRunEventsToUser_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,9 +168,10 @@ type PushServiceServer interface {
 	// BatchPushReceiptsToUsers delivers MULTIPLE distinct send receipts to multiple users in one call.
 	// This is used by MsgWorker to aggregate short-term receipts for the same user.
 	BatchPushReceiptsToUsers(context.Context, *BatchPushReceiptsToUsersRequest) (*BatchPushReceiptsToUsersReply, error)
-	// PushRunEventToUser delivers one transient agent run stream event to all
-	// online devices of a user. It is called only by trusted Agent Workers.
-	PushRunEventToUser(context.Context, *PushRunEventToUserRequest) (*PushRunEventToUserReply, error)
+	// PushRunEventsToUser delivers an ordered batch of transient agent run
+	// stream events to all online devices of a user. It is called only by
+	// trusted Agent Workers.
+	PushRunEventsToUser(context.Context, *PushRunEventsToUserRequest) (*PushRunEventsToUserReply, error)
 	// PushBotStreamEventToUser delivers one transient external-bot reply stream
 	// event to all online devices of a user.
 	PushBotStreamEventToUser(context.Context, *PushBotStreamEventToUserRequest) (*PushBotStreamEventToUserReply, error)
@@ -201,8 +203,8 @@ func (UnimplementedPushServiceServer) BatchPushReceiptToUsers(context.Context, *
 func (UnimplementedPushServiceServer) BatchPushReceiptsToUsers(context.Context, *BatchPushReceiptsToUsersRequest) (*BatchPushReceiptsToUsersReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method BatchPushReceiptsToUsers not implemented")
 }
-func (UnimplementedPushServiceServer) PushRunEventToUser(context.Context, *PushRunEventToUserRequest) (*PushRunEventToUserReply, error) {
-	return nil, status.Error(codes.Unimplemented, "method PushRunEventToUser not implemented")
+func (UnimplementedPushServiceServer) PushRunEventsToUser(context.Context, *PushRunEventsToUserRequest) (*PushRunEventsToUserReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method PushRunEventsToUser not implemented")
 }
 func (UnimplementedPushServiceServer) PushBotStreamEventToUser(context.Context, *PushBotStreamEventToUserRequest) (*PushBotStreamEventToUserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushBotStreamEventToUser not implemented")
@@ -336,20 +338,20 @@ func _PushService_BatchPushReceiptsToUsers_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
-func _PushService_PushRunEventToUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PushRunEventToUserRequest)
+func _PushService_PushRunEventsToUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PushRunEventsToUserRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(PushServiceServer).PushRunEventToUser(ctx, in)
+		return srv.(PushServiceServer).PushRunEventsToUser(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: PushService_PushRunEventToUser_FullMethodName,
+		FullMethod: PushService_PushRunEventsToUser_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(PushServiceServer).PushRunEventToUser(ctx, req.(*PushRunEventToUserRequest))
+		return srv.(PushServiceServer).PushRunEventsToUser(ctx, req.(*PushRunEventsToUserRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -404,8 +406,8 @@ var PushService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PushService_BatchPushReceiptsToUsers_Handler,
 		},
 		{
-			MethodName: "PushRunEventToUser",
-			Handler:    _PushService_PushRunEventToUser_Handler,
+			MethodName: "PushRunEventsToUser",
+			Handler:    _PushService_PushRunEventsToUser_Handler,
 		},
 		{
 			MethodName: "PushBotStreamEventToUser",

@@ -25,6 +25,7 @@ type Metrics struct {
 	MessagesPushed         prometheus.Counter
 	PushLatency            prometheus.Histogram
 	GatewayPushDropped     prometheus.Counter
+	GatewayStreamDropped   prometheus.Counter
 	GatewayControlDropped  prometheus.Counter
 	GatewayReceiptDropped  prometheus.Counter
 	GatewayShutdownTimeout prometheus.Counter
@@ -132,6 +133,12 @@ func NewMetrics() *Metrics {
 			Subsystem: "gateway",
 			Name:      "push_dropped_total",
 			Help:      "Push frames dropped because a slow connection's send queue was full.",
+		}),
+		GatewayStreamDropped: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "stream_dropped_total",
+			Help:      "Transient stream frames (agent run batches/bot stream events) dropped because a slow connection's stream queue was full.",
 		}),
 		GatewayControlDropped: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
@@ -379,6 +386,7 @@ func NewMetrics() *Metrics {
 		m.MessagesPushed,
 		m.PushLatency,
 		m.GatewayPushDropped,
+		m.GatewayStreamDropped,
 		m.GatewayControlDropped,
 		m.GatewayReceiptDropped,
 		m.GatewayShutdownTimeout,
@@ -600,6 +608,14 @@ func (m *Metrics) IncGatewayPushDropped() {
 func (m *Metrics) AddGatewayPushDropped(v float64) {
 	if m != nil && m.GatewayPushDropped != nil {
 		m.GatewayPushDropped.Add(v)
+	}
+}
+
+// IncGatewayStreamDropped counts a transient stream frame dropped because a
+// slow connection's stream lane was full. Stream delivery is lossy by design.
+func (m *Metrics) IncGatewayStreamDropped() {
+	if m != nil && m.GatewayStreamDropped != nil {
+		m.GatewayStreamDropped.Inc()
 	}
 }
 

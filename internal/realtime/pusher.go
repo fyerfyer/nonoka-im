@@ -167,11 +167,15 @@ func (p *GatewayPusher) PushToUser(ctx context.Context, userID int64, msg *pb.Me
 	return p.pushToUserStatic(ctx, userID, msg)
 }
 
-// PushRunEventToUser delivers a transient agent run event to one user's
-// online devices. It follows the same routing/fallback rules as message push.
-func (p *GatewayPusher) PushRunEventToUser(ctx context.Context, userID int64, event RunEvent) (int32, error) {
+// PushRunEventsToUser delivers an ordered batch of transient agent run events
+// to one user's online devices. It follows the same routing/fallback rules as
+// message push.
+func (p *GatewayPusher) PushRunEventsToUser(ctx context.Context, userID int64, events []RunEvent) (int32, error) {
+	if len(events) == 0 {
+		return 0, nil
+	}
 	ctx = internalPushContext(ctx)
-	req := &pb.PushRunEventToUserRequest{UserId: userID, Event: event.ToProto()}
+	req := &pb.PushRunEventsToUserRequest{UserId: userID, Events: runEventsToProto(events)}
 	if p.getRouter() != nil {
 		nodeMap, err := p.getRouter().ResolveUserNodes(ctx, []int64{userID})
 		if err == nil {
@@ -187,7 +191,7 @@ func (p *GatewayPusher) PushRunEventToUser(ctx context.Context, userID int64, ev
 					if err != nil {
 						continue
 					}
-					resp, err := gc.client.PushRunEventToUser(ctx, req)
+					resp, err := gc.client.PushRunEventsToUser(ctx, req)
 					if err == nil {
 						delivered += resp.GetDeliveredCount()
 					}
@@ -195,7 +199,7 @@ func (p *GatewayPusher) PushRunEventToUser(ctx context.Context, userID int64, ev
 				if delivered > 0 {
 					return delivered, nil
 				}
-				return 0, fmt.Errorf("push run event to user %d failed: no online session", userID)
+				return 0, fmt.Errorf("push run events to user %d failed: no online session", userID)
 			}
 		}
 	}
@@ -205,7 +209,7 @@ func (p *GatewayPusher) PushRunEventToUser(ctx context.Context, userID int64, ev
 	p.connMu.RUnlock()
 	var delivered int32
 	for _, gc := range conns {
-		resp, err := gc.client.PushRunEventToUser(ctx, req)
+		resp, err := gc.client.PushRunEventsToUser(ctx, req)
 		if err == nil {
 			delivered += resp.GetDeliveredCount()
 		}
@@ -213,7 +217,17 @@ func (p *GatewayPusher) PushRunEventToUser(ctx context.Context, userID int64, ev
 	if delivered > 0 {
 		return delivered, nil
 	}
-	return 0, fmt.Errorf("push run event to user %d failed on all gateways", userID)
+	return 0, fmt.Errorf("push run events to user %d failed on all gateways", userID)
+}
+
+// runEventsToProto converts a batch once so retries/routing reuse the same
+// protobuf messages.
+func runEventsToProto(events []RunEvent) []*pb.AgentRunEvent {
+	out := make([]*pb.AgentRunEvent, len(events))
+	for i := range events {
+		out[i] = events[i].ToProto()
+	}
+	return out
 }
 
 // PushBotStreamEventToUser delivers a transient external-bot reply stream event

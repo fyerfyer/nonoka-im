@@ -43,6 +43,9 @@ func TestWriteLoopPrefersControlLane(t *testing.T) {
 	if err := c.SendRawBytes([]byte("data-2")); err != nil {
 		t.Fatalf("queue data-2: %v", err)
 	}
+	if err := c.SendRawBytesStream([]byte("stream-1")); err != nil {
+		t.Fatalf("queue stream-1: %v", err)
+	}
 	if err := c.SendRawBytesControl([]byte("control-1")); err != nil {
 		t.Fatalf("queue control-1: %v", err)
 	}
@@ -53,11 +56,42 @@ func TestWriteLoopPrefersControlLane(t *testing.T) {
 	if got := waitWrittenFrame(t, written); got != "control-1" {
 		t.Fatalf("first frame = %q, want control-1", got)
 	}
+	if got := waitWrittenFrame(t, written); got != "stream-1" {
+		t.Fatalf("second frame = %q, want stream-1", got)
+	}
 	if got := waitWrittenFrame(t, written); got != "data-1" {
-		t.Fatalf("second frame = %q, want data-1", got)
+		t.Fatalf("third frame = %q, want data-1", got)
 	}
 	if got := waitWrittenFrame(t, written); got != "data-2" {
-		t.Fatalf("third frame = %q, want data-2", got)
+		t.Fatalf("fourth frame = %q, want data-2", got)
+	}
+}
+
+// TestWriteLoopPrefersStreamLane verifies transient stream frames are written
+// before queued durable notification frames even when data was enqueued first.
+func TestWriteLoopPrefersStreamLane(t *testing.T) {
+	c := newControlTestConnection("stream-priority")
+	written := make(chan string, 8)
+	c.writeFn = func(data []byte) error {
+		written <- string(data)
+		return nil
+	}
+
+	if err := c.SendRawBytes([]byte("data-1")); err != nil {
+		t.Fatalf("queue data-1: %v", err)
+	}
+	if err := c.SendRawBytesStream([]byte("stream-1")); err != nil {
+		t.Fatalf("queue stream-1: %v", err)
+	}
+
+	go c.writeLoop()
+	defer c.Close()
+
+	if got := waitWrittenFrame(t, written); got != "stream-1" {
+		t.Fatalf("first frame = %q, want stream-1", got)
+	}
+	if got := waitWrittenFrame(t, written); got != "data-1" {
+		t.Fatalf("second frame = %q, want data-1", got)
 	}
 }
 
@@ -135,16 +169,25 @@ func TestSendRoutesCommandsByLane(t *testing.T) {
 
 	for _, cmd := range []v1.Command{
 		v1.Command_CMD_NOTIFY_BATCH,
-		v1.Command_CMD_AGENT_RUN_EVENT,
-		v1.Command_CMD_BOT_STREAM_EVENT,
 		v1.Command_CMD_PULL,
 	} {
 		if err := c.Send(&v1.Packet{Cmd: cmd}); err != nil {
 			t.Fatalf("send %v: %v", cmd, err)
 		}
 	}
-	if got := len(c.sendCh); got != 4 {
-		t.Fatalf("data lane has %d frames, want 4", got)
+	for _, cmd := range []v1.Command{
+		v1.Command_CMD_AGENT_RUN_EVENT_BATCH,
+		v1.Command_CMD_BOT_STREAM_EVENT,
+	} {
+		if err := c.Send(&v1.Packet{Cmd: cmd}); err != nil {
+			t.Fatalf("send %v: %v", cmd, err)
+		}
+	}
+	if got := len(c.sendCh); got != 2 {
+		t.Fatalf("data lane has %d frames, want 2", got)
+	}
+	if got := len(c.streamCh); got != 2 {
+		t.Fatalf("stream lane has %d frames, want 2", got)
 	}
 	if got := len(c.controlCh); got != 2 {
 		t.Fatalf("notification commands leaked into control lane: %d frames", got)
@@ -192,13 +235,80 @@ func TestIsControlCommand(t *testing.T) {
 		v1.Command_CMD_ACK,
 		v1.Command_CMD_PULL,
 		v1.Command_CMD_NOTIFY_BATCH,
-		v1.Command_CMD_AGENT_RUN_EVENT,
-		v1.Command_CMD_BOT_STREAM_EVENT,
 	}
 	for _, cmd := range data {
 		if isControlCommand(cmd) {
 			t.Errorf("%v should stay on the data lane", cmd)
 		}
+		if isStreamCommand(cmd) {
+			t.Errorf("%v should stay on the data lane, not the stream lane", cmd)
+		}
+	}
+
+	stream := []v1.Command{
+		v1.Command_CMD_AGENT_RUN_EVENT_BATCH,
+		v1.Command_CMD_BOT_STREAM_EVENT,
+	}
+	for _, cmd := range stream {
+		if !isStreamCommand(cmd) {
+			t.Errorf("%v should be a stream command", cmd)
+		}
+		if isControlCommand(cmd) {
+			t.Errorf("%v must not use the control lane", cmd)
+		}
+	}
+}
+
+// TestStreamLaneFullDropsWithoutBlocking verifies a saturated stream lane drops
+// transient frames immediately and never consumes data or control capacity.
+func TestStreamLaneFullDropsWithoutBlocking(t *testing.T) {
+	c := newControlTestConnection("stream-full")
+	defer c.Close()
+
+	for i := range defaultStreamBufferSize {
+		if err := c.SendRawBytesStream([]byte("stream")); err != nil {
+			t.Fatalf("fill stream lane at %d: %v", i, err)
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- c.SendRawBytesStream([]byte("overflow")) }()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrStreamChannelFull) {
+			t.Fatalf("overflow send error = %v, want ErrStreamChannelFull", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream send blocked on a full stream lane")
+	}
+
+	// A full stream lane must not affect durable data or control replies.
+	if err := c.SendRawBytes([]byte("data")); err != nil {
+		t.Fatalf("data send after stream overflow: %v", err)
+	}
+	if err := c.SendRawBytesControl([]byte("control")); err != nil {
+		t.Fatalf("control send after stream overflow: %v", err)
+	}
+}
+
+func TestStreamLaneByteLimit(t *testing.T) {
+	c := newControlTestConnection("stream-bytes")
+	defer c.Close()
+
+	frame := make([]byte, maxQueuedStreamBytes/4)
+	for i := 0; i < 4; i++ {
+		if err := c.SendRawBytesStreamUnsafe(frame); err != nil {
+			t.Fatalf("enqueue stream frame %d: %v", i, err)
+		}
+	}
+	if err := c.SendRawBytesStreamUnsafe(frame); err != ErrStreamChannelFull {
+		t.Fatalf("oversized stream queue error = %v, want ErrStreamChannelFull", err)
+	}
+	drained := <-c.streamCh
+	c.queuedStreamBytes.Add(-int64(len(drained)))
+	if err := c.SendRawBytesStreamUnsafe(frame); err != nil {
+		t.Fatalf("enqueue after drain: %v", err)
 	}
 }
 

@@ -709,28 +709,28 @@ func (x *BatchPushReceiptsToUsersReply) GetFailedItems() []*ReceiptBatchItem {
 	return nil
 }
 
-type PushRunEventToUserRequest struct {
+type PushRunEventsToUserRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        int64                  `protobuf:"varint,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Event         *AgentRunEvent         `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	Events        []*AgentRunEvent       `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PushRunEventToUserRequest) Reset() {
-	*x = PushRunEventToUserRequest{}
+func (x *PushRunEventsToUserRequest) Reset() {
+	*x = PushRunEventsToUserRequest{}
 	mi := &file_im_v1_push_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PushRunEventToUserRequest) String() string {
+func (x *PushRunEventsToUserRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PushRunEventToUserRequest) ProtoMessage() {}
+func (*PushRunEventsToUserRequest) ProtoMessage() {}
 
-func (x *PushRunEventToUserRequest) ProtoReflect() protoreflect.Message {
+func (x *PushRunEventsToUserRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_im_v1_push_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -742,26 +742,26 @@ func (x *PushRunEventToUserRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PushRunEventToUserRequest.ProtoReflect.Descriptor instead.
-func (*PushRunEventToUserRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use PushRunEventsToUserRequest.ProtoReflect.Descriptor instead.
+func (*PushRunEventsToUserRequest) Descriptor() ([]byte, []int) {
 	return file_im_v1_push_proto_rawDescGZIP(), []int{13}
 }
 
-func (x *PushRunEventToUserRequest) GetUserId() int64 {
+func (x *PushRunEventsToUserRequest) GetUserId() int64 {
 	if x != nil {
 		return x.UserId
 	}
 	return 0
 }
 
-func (x *PushRunEventToUserRequest) GetEvent() *AgentRunEvent {
+func (x *PushRunEventsToUserRequest) GetEvents() []*AgentRunEvent {
 	if x != nil {
-		return x.Event
+		return x.Events
 	}
 	return nil
 }
 
-type PushRunEventToUserReply struct {
+type PushRunEventsToUserReply struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Success        bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
 	DeliveredCount int32                  `protobuf:"varint,2,opt,name=delivered_count,json=deliveredCount,proto3" json:"delivered_count,omitempty"`
@@ -769,20 +769,20 @@ type PushRunEventToUserReply struct {
 	sizeCache      protoimpl.SizeCache
 }
 
-func (x *PushRunEventToUserReply) Reset() {
-	*x = PushRunEventToUserReply{}
+func (x *PushRunEventsToUserReply) Reset() {
+	*x = PushRunEventsToUserReply{}
 	mi := &file_im_v1_push_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PushRunEventToUserReply) String() string {
+func (x *PushRunEventsToUserReply) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PushRunEventToUserReply) ProtoMessage() {}
+func (*PushRunEventsToUserReply) ProtoMessage() {}
 
-func (x *PushRunEventToUserReply) ProtoReflect() protoreflect.Message {
+func (x *PushRunEventsToUserReply) ProtoReflect() protoreflect.Message {
 	mi := &file_im_v1_push_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -794,19 +794,19 @@ func (x *PushRunEventToUserReply) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PushRunEventToUserReply.ProtoReflect.Descriptor instead.
-func (*PushRunEventToUserReply) Descriptor() ([]byte, []int) {
+// Deprecated: Use PushRunEventsToUserReply.ProtoReflect.Descriptor instead.
+func (*PushRunEventsToUserReply) Descriptor() ([]byte, []int) {
 	return file_im_v1_push_proto_rawDescGZIP(), []int{14}
 }
 
-func (x *PushRunEventToUserReply) GetSuccess() bool {
+func (x *PushRunEventsToUserReply) GetSuccess() bool {
 	if x != nil {
 		return x.Success
 	}
 	return false
 }
 
-func (x *PushRunEventToUserReply) GetDeliveredCount() int32 {
+func (x *PushRunEventsToUserReply) GetDeliveredCount() int32 {
 	if x != nil {
 		return x.DeliveredCount
 	}
@@ -960,11 +960,11 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\x05items\x18\x01 \x03(\v2\x1b.api.im.v1.ReceiptBatchItemR\x05items\"\x88\x01\n" +
 	"\x1dBatchPushReceiptsToUsersReply\x12'\n" +
 	"\x0ftotal_delivered\x18\x01 \x01(\x05R\x0etotalDelivered\x12>\n" +
-	"\ffailed_items\x18\x02 \x03(\v2\x1b.api.im.v1.ReceiptBatchItemR\vfailedItems\"d\n" +
-	"\x19PushRunEventToUserRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12.\n" +
-	"\x05event\x18\x02 \x01(\v2\x18.api.im.v1.AgentRunEventR\x05event\"\\\n" +
-	"\x17PushRunEventToUserReply\x12\x18\n" +
+	"\ffailed_items\x18\x02 \x03(\v2\x1b.api.im.v1.ReceiptBatchItemR\vfailedItems\"g\n" +
+	"\x1aPushRunEventsToUserRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\x03R\x06userId\x120\n" +
+	"\x06events\x18\x02 \x03(\v2\x18.api.im.v1.AgentRunEventR\x06events\"]\n" +
+	"\x18PushRunEventsToUserReply\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12'\n" +
 	"\x0fdelivered_count\x18\x02 \x01(\x05R\x0edeliveredCount\"k\n" +
 	"\x1fPushBotStreamEventToUserRequest\x12\x17\n" +
@@ -972,7 +972,7 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\x05event\x18\x02 \x01(\v2\x19.api.im.v1.BotStreamEventR\x05event\"b\n" +
 	"\x1dPushBotStreamEventToUserReply\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12'\n" +
-	"\x0fdelivered_count\x18\x02 \x01(\x05R\x0edeliveredCount2\x9c\x06\n" +
+	"\x0fdelivered_count\x18\x02 \x01(\x05R\x0edeliveredCount2\x9f\x06\n" +
 	"\vPushService\x12F\n" +
 	"\n" +
 	"PushToUser\x12\x1c.api.im.v1.PushToUserRequest\x1a\x1a.api.im.v1.PushToUserReply\x12X\n" +
@@ -980,8 +980,8 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\x11BatchPushMessages\x12#.api.im.v1.BatchPushMessagesRequest\x1a!.api.im.v1.BatchPushMessagesReply\x12[\n" +
 	"\x11PushReceiptToUser\x12#.api.im.v1.PushReceiptToUserRequest\x1a!.api.im.v1.PushReceiptToUserReply\x12m\n" +
 	"\x17BatchPushReceiptToUsers\x12).api.im.v1.BatchPushReceiptToUsersRequest\x1a'.api.im.v1.BatchPushReceiptToUsersReply\x12p\n" +
-	"\x18BatchPushReceiptsToUsers\x12*.api.im.v1.BatchPushReceiptsToUsersRequest\x1a(.api.im.v1.BatchPushReceiptsToUsersReply\x12^\n" +
-	"\x12PushRunEventToUser\x12$.api.im.v1.PushRunEventToUserRequest\x1a\".api.im.v1.PushRunEventToUserReply\x12p\n" +
+	"\x18BatchPushReceiptsToUsers\x12*.api.im.v1.BatchPushReceiptsToUsersRequest\x1a(.api.im.v1.BatchPushReceiptsToUsersReply\x12a\n" +
+	"\x13PushRunEventsToUser\x12%.api.im.v1.PushRunEventsToUserRequest\x1a#.api.im.v1.PushRunEventsToUserReply\x12p\n" +
 	"\x18PushBotStreamEventToUser\x12*.api.im.v1.PushBotStreamEventToUserRequest\x1a(.api.im.v1.PushBotStreamEventToUserReplyB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
@@ -1011,8 +1011,8 @@ var file_im_v1_push_proto_goTypes = []any{
 	(*ReceiptBatchItem)(nil),                // 10: api.im.v1.ReceiptBatchItem
 	(*BatchPushReceiptsToUsersRequest)(nil), // 11: api.im.v1.BatchPushReceiptsToUsersRequest
 	(*BatchPushReceiptsToUsersReply)(nil),   // 12: api.im.v1.BatchPushReceiptsToUsersReply
-	(*PushRunEventToUserRequest)(nil),       // 13: api.im.v1.PushRunEventToUserRequest
-	(*PushRunEventToUserReply)(nil),         // 14: api.im.v1.PushRunEventToUserReply
+	(*PushRunEventsToUserRequest)(nil),      // 13: api.im.v1.PushRunEventsToUserRequest
+	(*PushRunEventsToUserReply)(nil),        // 14: api.im.v1.PushRunEventsToUserReply
 	(*PushBotStreamEventToUserRequest)(nil), // 15: api.im.v1.PushBotStreamEventToUserRequest
 	(*PushBotStreamEventToUserReply)(nil),   // 16: api.im.v1.PushBotStreamEventToUserReply
 	(*MessagePush)(nil),                     // 17: api.im.v1.MessagePush
@@ -1029,7 +1029,7 @@ var file_im_v1_push_proto_depIdxs = []int32{
 	18, // 5: api.im.v1.ReceiptBatchItem.receipt:type_name -> api.im.v1.SendReceipt
 	10, // 6: api.im.v1.BatchPushReceiptsToUsersRequest.items:type_name -> api.im.v1.ReceiptBatchItem
 	10, // 7: api.im.v1.BatchPushReceiptsToUsersReply.failed_items:type_name -> api.im.v1.ReceiptBatchItem
-	19, // 8: api.im.v1.PushRunEventToUserRequest.event:type_name -> api.im.v1.AgentRunEvent
+	19, // 8: api.im.v1.PushRunEventsToUserRequest.events:type_name -> api.im.v1.AgentRunEvent
 	20, // 9: api.im.v1.PushBotStreamEventToUserRequest.event:type_name -> api.im.v1.BotStreamEvent
 	0,  // 10: api.im.v1.PushService.PushToUser:input_type -> api.im.v1.PushToUserRequest
 	2,  // 11: api.im.v1.PushService.BatchPushToUsers:input_type -> api.im.v1.BatchPushToUsersRequest
@@ -1037,7 +1037,7 @@ var file_im_v1_push_proto_depIdxs = []int32{
 	6,  // 13: api.im.v1.PushService.PushReceiptToUser:input_type -> api.im.v1.PushReceiptToUserRequest
 	8,  // 14: api.im.v1.PushService.BatchPushReceiptToUsers:input_type -> api.im.v1.BatchPushReceiptToUsersRequest
 	11, // 15: api.im.v1.PushService.BatchPushReceiptsToUsers:input_type -> api.im.v1.BatchPushReceiptsToUsersRequest
-	13, // 16: api.im.v1.PushService.PushRunEventToUser:input_type -> api.im.v1.PushRunEventToUserRequest
+	13, // 16: api.im.v1.PushService.PushRunEventsToUser:input_type -> api.im.v1.PushRunEventsToUserRequest
 	15, // 17: api.im.v1.PushService.PushBotStreamEventToUser:input_type -> api.im.v1.PushBotStreamEventToUserRequest
 	1,  // 18: api.im.v1.PushService.PushToUser:output_type -> api.im.v1.PushToUserReply
 	3,  // 19: api.im.v1.PushService.BatchPushToUsers:output_type -> api.im.v1.BatchPushToUsersReply
@@ -1045,7 +1045,7 @@ var file_im_v1_push_proto_depIdxs = []int32{
 	7,  // 21: api.im.v1.PushService.PushReceiptToUser:output_type -> api.im.v1.PushReceiptToUserReply
 	9,  // 22: api.im.v1.PushService.BatchPushReceiptToUsers:output_type -> api.im.v1.BatchPushReceiptToUsersReply
 	12, // 23: api.im.v1.PushService.BatchPushReceiptsToUsers:output_type -> api.im.v1.BatchPushReceiptsToUsersReply
-	14, // 24: api.im.v1.PushService.PushRunEventToUser:output_type -> api.im.v1.PushRunEventToUserReply
+	14, // 24: api.im.v1.PushService.PushRunEventsToUser:output_type -> api.im.v1.PushRunEventsToUserReply
 	16, // 25: api.im.v1.PushService.PushBotStreamEventToUser:output_type -> api.im.v1.PushBotStreamEventToUserReply
 	18, // [18:26] is the sub-list for method output_type
 	10, // [10:18] is the sub-list for method input_type
