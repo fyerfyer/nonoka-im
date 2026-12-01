@@ -206,7 +206,7 @@ export const useRunStreamStore = create<RunStreamStore>((set, get) => ({
         (event.clientMessageId && chat.hasClientMessageID(event.topic, event.clientMessageId)))
     ) {
       get().onFinalMessage({
-        clientMsgId: "",
+        clientMsgId: event.clientMessageId || "",
         msgId: event.replyMsgId,
         topic: event.topic,
         senderId: live.botUserId,

@@ -54,7 +54,7 @@ agent_worker:
   run_timeout: 120s
   lease: 180s
   heartbeat: 45s
-  queued_poll: 500ms
+  queued_poll: 0.5s
   # One claim transaction handles up to this many runs, but never more than the
   # number of idle execution workers.
   claim_batch_size: 16
