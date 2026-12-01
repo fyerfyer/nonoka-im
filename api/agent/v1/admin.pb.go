@@ -31,6 +31,8 @@ type QuotaLimits struct {
 	DailyTokens       int64                  `protobuf:"varint,3,opt,name=daily_tokens,json=dailyTokens,proto3" json:"daily_tokens,omitempty"`
 	DailyCostUsd      float64                `protobuf:"fixed64,4,opt,name=daily_cost_usd,json=dailyCostUsd,proto3" json:"daily_cost_usd,omitempty"`
 	MaxToolTurns      int32                  `protobuf:"varint,5,opt,name=max_tool_turns,json=maxToolTurns,proto3" json:"max_tool_turns,omitempty"`
+	MonthlyTokens     int64                  `protobuf:"varint,6,opt,name=monthly_tokens,json=monthlyTokens,proto3" json:"monthly_tokens,omitempty"`
+	MonthlyCostUsd    float64                `protobuf:"fixed64,7,opt,name=monthly_cost_usd,json=monthlyCostUsd,proto3" json:"monthly_cost_usd,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -100,6 +102,20 @@ func (x *QuotaLimits) GetMaxToolTurns() int32 {
 	return 0
 }
 
+func (x *QuotaLimits) GetMonthlyTokens() int64 {
+	if x != nil {
+		return x.MonthlyTokens
+	}
+	return 0
+}
+
+func (x *QuotaLimits) GetMonthlyCostUsd() float64 {
+	if x != nil {
+		return x.MonthlyCostUsd
+	}
+	return 0
+}
+
 type Quota struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Scope             string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
@@ -111,6 +127,8 @@ type Quota struct {
 	MaxToolTurns      *int32                 `protobuf:"varint,7,opt,name=max_tool_turns,json=maxToolTurns,proto3,oneof" json:"max_tool_turns,omitempty"`
 	UpdatedBy         int64                  `protobuf:"varint,8,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
 	UpdatedAt         *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	MonthlyTokens     *int64                 `protobuf:"varint,10,opt,name=monthly_tokens,json=monthlyTokens,proto3,oneof" json:"monthly_tokens,omitempty"`
+	MonthlyCostUsd    *float64               `protobuf:"fixed64,11,opt,name=monthly_cost_usd,json=monthlyCostUsd,proto3,oneof" json:"monthly_cost_usd,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -206,6 +224,20 @@ func (x *Quota) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *Quota) GetMonthlyTokens() int64 {
+	if x != nil && x.MonthlyTokens != nil {
+		return *x.MonthlyTokens
+	}
+	return 0
+}
+
+func (x *Quota) GetMonthlyCostUsd() float64 {
+	if x != nil && x.MonthlyCostUsd != nil {
+		return *x.MonthlyCostUsd
+	}
+	return 0
 }
 
 type ListQuotasRequest struct {
@@ -329,6 +361,8 @@ type UpdateQuotaRequest struct {
 	DailyTokens       int64                  `protobuf:"varint,5,opt,name=daily_tokens,json=dailyTokens,proto3" json:"daily_tokens,omitempty"`
 	DailyCostUsd      float64                `protobuf:"fixed64,6,opt,name=daily_cost_usd,json=dailyCostUsd,proto3" json:"daily_cost_usd,omitempty"`
 	MaxToolTurns      int32                  `protobuf:"varint,7,opt,name=max_tool_turns,json=maxToolTurns,proto3" json:"max_tool_turns,omitempty"`
+	MonthlyTokens     int64                  `protobuf:"varint,8,opt,name=monthly_tokens,json=monthlyTokens,proto3" json:"monthly_tokens,omitempty"`
+	MonthlyCostUsd    float64                `protobuf:"fixed64,9,opt,name=monthly_cost_usd,json=monthlyCostUsd,proto3" json:"monthly_cost_usd,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -408,6 +442,20 @@ func (x *UpdateQuotaRequest) GetDailyCostUsd() float64 {
 func (x *UpdateQuotaRequest) GetMaxToolTurns() int32 {
 	if x != nil {
 		return x.MaxToolTurns
+	}
+	return 0
+}
+
+func (x *UpdateQuotaRequest) GetMonthlyTokens() int64 {
+	if x != nil {
+		return x.MonthlyTokens
+	}
+	return 0
+}
+
+func (x *UpdateQuotaRequest) GetMonthlyCostUsd() float64 {
+	if x != nil {
+		return x.MonthlyCostUsd
 	}
 	return 0
 }
@@ -1492,14 +1540,16 @@ var File_agent_v1_admin_proto protoreflect.FileDescriptor
 
 const file_agent_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x14agent/v1/admin.proto\x12\fapi.agent.v1\x1a\x17agent/v1/registry.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcb\x01\n" +
+	"\x14agent/v1/admin.proto\x12\fapi.agent.v1\x1a\x17agent/v1/registry.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9c\x02\n" +
 	"\vQuotaLimits\x12.\n" +
 	"\x13max_concurrent_runs\x18\x01 \x01(\x05R\x11maxConcurrentRuns\x12\x1d\n" +
 	"\n" +
 	"daily_runs\x18\x02 \x01(\x05R\tdailyRuns\x12!\n" +
 	"\fdaily_tokens\x18\x03 \x01(\x03R\vdailyTokens\x12$\n" +
 	"\x0edaily_cost_usd\x18\x04 \x01(\x01R\fdailyCostUsd\x12$\n" +
-	"\x0emax_tool_turns\x18\x05 \x01(\x05R\fmaxToolTurns\"\xc9\x03\n" +
+	"\x0emax_tool_turns\x18\x05 \x01(\x05R\fmaxToolTurns\x12%\n" +
+	"\x0emonthly_tokens\x18\x06 \x01(\x03R\rmonthlyTokens\x12(\n" +
+	"\x10monthly_cost_usd\x18\a \x01(\x01R\x0emonthlyCostUsd\"\xcc\x04\n" +
 	"\x05Quota\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1b\n" +
 	"\tscope_key\x18\x02 \x01(\tR\bscopeKey\x123\n" +
@@ -1512,12 +1562,17 @@ const file_agent_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"updated_by\x18\b \x01(\x03R\tupdatedBy\x129\n" +
 	"\n" +
-	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtB\x16\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
+	"\x0emonthly_tokens\x18\n" +
+	" \x01(\x03H\x05R\rmonthlyTokens\x88\x01\x01\x12-\n" +
+	"\x10monthly_cost_usd\x18\v \x01(\x01H\x06R\x0emonthlyCostUsd\x88\x01\x01B\x16\n" +
 	"\x14_max_concurrent_runsB\r\n" +
 	"\v_daily_runsB\x0f\n" +
 	"\r_daily_tokensB\x11\n" +
 	"\x0f_daily_cost_usdB\x11\n" +
-	"\x0f_max_tool_turns\"W\n" +
+	"\x0f_max_tool_turnsB\x11\n" +
+	"\x0f_monthly_tokensB\x13\n" +
+	"\x11_monthly_cost_usd\"W\n" +
 	"\x11ListQuotasRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
@@ -1527,7 +1582,7 @@ const file_agent_v1_admin_proto_rawDesc = "" +
 	"\bdefaults\x18\x02 \x03(\v2+.api.agent.v1.ListQuotasReply.DefaultsEntryR\bdefaults\x1aV\n" +
 	"\rDefaultsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12/\n" +
-	"\x05value\x18\x02 \x01(\v2\x19.api.agent.v1.QuotaLimitsR\x05value:\x028\x01\"\xfa\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x19.api.agent.v1.QuotaLimitsR\x05value:\x028\x01\"\xcb\x02\n" +
 	"\x12UpdateQuotaRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12.\n" +
@@ -1536,7 +1591,9 @@ const file_agent_v1_admin_proto_rawDesc = "" +
 	"daily_runs\x18\x04 \x01(\x05R\tdailyRuns\x12!\n" +
 	"\fdaily_tokens\x18\x05 \x01(\x03R\vdailyTokens\x12$\n" +
 	"\x0edaily_cost_usd\x18\x06 \x01(\x01R\fdailyCostUsd\x12$\n" +
-	"\x0emax_tool_turns\x18\a \x01(\x05R\fmaxToolTurns\";\n" +
+	"\x0emax_tool_turns\x18\a \x01(\x05R\fmaxToolTurns\x12%\n" +
+	"\x0emonthly_tokens\x18\b \x01(\x03R\rmonthlyTokens\x12(\n" +
+	"\x10monthly_cost_usd\x18\t \x01(\x01R\x0emonthlyCostUsd\";\n" +
 	"\x11ResetQuotaRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"\xd5\x01\n" +

@@ -32,6 +32,7 @@ type report struct {
 	BenchID          string           `json:"bench_id"`
 	Runs             int              `json:"runs"`
 	Polls            int              `json:"polls,omitempty"`
+	Steps            int              `json:"steps,omitempty"`
 	Concurrency      int              `json:"concurrency"`
 	SeedMS           float64          `json:"seed_ms,omitempty"`
 	DurationMS       float64          `json:"duration_ms"`
@@ -45,6 +46,9 @@ type report struct {
 	QueueDepth       int64            `json:"queue_depth"`
 	EmptyPolls       int64            `json:"empty_polls"`
 	DuplicateClaims  int64            `json:"duplicate_claims"`
+	UsageEvents      int64            `json:"usage_events,omitempty"`
+	UsageDuplicates  int64            `json:"usage_duplicates,omitempty"`
+	RowsUpdated      int64            `json:"rows_updated,omitempty"`
 	Errors           int64            `json:"errors"`
 	ErrorSamples     []string         `json:"error_samples,omitempty"`
 	Cleanup          bool             `json:"cleanup"`
@@ -71,6 +75,9 @@ func newReport(cfg config) *report {
 	}
 	if cfg.mode == "poll" {
 		rep.Polls = cfg.polls
+	}
+	if cfg.mode == "usage" {
+		rep.Steps = cfg.steps
 	}
 	return rep
 }
@@ -209,6 +216,9 @@ func printHumanReport(w io.Writer, rep *report) {
 			rep.Claimed, rep.NotClaimed, rep.RowsRunning, rep.RowsQueued, rep.DuplicateClaims)
 	case "poll":
 		fmt.Fprintf(w, "poll:       queue_depth=%d empty_polls=%d\n", rep.QueueDepth, rep.EmptyPolls)
+	case "usage":
+		fmt.Fprintf(w, "usage:      events=%d steps=%d duplicates=%d rows_updated=%d\n",
+			rep.UsageEvents, rep.Steps, rep.UsageDuplicates, rep.RowsUpdated)
 	}
 	fmt.Fprintf(w, "errors:     %d\n", rep.Errors)
 	for _, sample := range rep.ErrorSamples {

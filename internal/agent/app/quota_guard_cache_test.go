@@ -25,6 +25,10 @@ func (s *usageOnlyStore) GetUsage(context.Context, time.Time, string, string) (d
 	return domain.Usage{}, nil
 }
 
+func (s *usageOnlyStore) GetMonthlyUsage(context.Context, time.Time, string, string) (domain.Usage, error) {
+	return domain.Usage{}, nil
+}
+
 func (s *usageOnlyStore) RecordUsageEvent(context.Context, time.Time, domain.UsageEvent) (bool, error) {
 	return true, nil
 }

@@ -458,23 +458,29 @@ func (s *AgentHTTP) ListAgentTools(_ context.Context, _ *agentv1.ListAgentToolsR
 	return out, nil
 }
 
-func modelProto(m domain.Model) *agentv1.Model {
-	return &agentv1.Model{
-		Id: m.ID, ModelKey: m.ModelKey, Provider: m.Provider, GatewayModelKey: m.GatewayModelKey,
+func modelProto(m domain.Model, admin bool) *agentv1.Model {
+	out := &agentv1.Model{
+		Id: m.ID, ModelKey: m.ModelKey, Provider: m.Provider,
 		DisplayName: m.DisplayName, Icon: m.Icon, ContextWindow: int32(m.ContextWindow),
 		MaxOutputTokens: int32(m.MaxOutputTokens), SupportsTools: m.SupportsTools,
 		SupportsVision: m.SupportsVision, SupportsReasoning: m.SupportsReasoning,
 		InputPricePerMtok: m.InputPricePerMTok, OutputPricePerMtok: m.OutputPricePerMTok,
 		InputCacheReadPricePerMtok: m.InputCacheReadPricePerMTok,
 		Enabled:                    m.Enabled, Curated: m.Curated, Recommended: m.Recommended,
-		SortOrder: int32(m.SortOrder),
+		SortOrder: int32(m.SortOrder), MaxTokensField: m.MaxTokensField,
+		ReasoningEffort: m.ReasoningEffort,
 	}
+	if admin {
+		out.BaseUrl = m.BaseURL
+		out.KeyRef = m.KeyRef
+	}
+	return out
 }
 
-func modelProtos(rows []domain.Model) []*agentv1.Model {
+func modelProtos(rows []domain.Model, admin bool) []*agentv1.Model {
 	out := make([]*agentv1.Model, 0, len(rows))
 	for i := range rows {
-		out = append(out, modelProto(rows[i]))
+		out = append(out, modelProto(rows[i], admin))
 	}
 	return out
 }
@@ -488,23 +494,46 @@ func (s *AgentHTTP) ListModels(ctx context.Context, _ *agentv1.ListModelsRequest
 	if err != nil {
 		return nil, agentRPCError(err)
 	}
-	return &agentv1.ListModelsReply{Models: modelProtos(models), CanManage: canManage}, nil
+	out := modelProtos(models, canManage)
+	if canManage {
+		for i := range out {
+			out[i].KeyConfigured = s.models.KeyConfigured(out[i].GetKeyRef())
+		}
+	}
+	return &agentv1.ListModelsReply{Models: out, CanManage: canManage}, nil
 }
 
-func (s *AgentHTTP) SyncModels(ctx context.Context, _ *agentv1.SyncModelsRequest) (*agentv1.SyncModelsReply, error) {
+func (s *AgentHTTP) CreateModel(ctx context.Context, req *agentv1.CreateModelRequest) (*agentv1.Model, error) {
 	uid, err := s.agentRPCUser(ctx)
 	if err != nil {
 		return nil, err
 	}
-	n, err := s.models.SyncCatalog(ctx, uid)
+	enabled, curated := true, true
+	if req.Enabled != nil {
+		enabled = req.GetEnabled()
+	}
+	if req.Curated != nil {
+		curated = req.GetCurated()
+	}
+	model, err := s.models.CreateModel(ctx, uid, domain.ModelInput{
+		ModelKey: req.GetModelKey(), Provider: req.GetProvider(),
+		BaseURL: req.GetBaseUrl(), KeyRef: req.GetKeyRef(),
+		MaxTokensField: req.GetMaxTokensField(), ReasoningEffort: req.GetReasoningEffort(),
+		DisplayName: req.GetDisplayName(), Icon: req.GetIcon(),
+		ContextWindow: int(req.GetContextWindow()), MaxOutputTokens: int(req.GetMaxOutputTokens()),
+		SupportsTools: req.GetSupportsTools(), SupportsVision: req.GetSupportsVision(),
+		SupportsReasoning: req.GetSupportsReasoning(),
+		InputPricePerMTok: req.GetInputPricePerMtok(), OutputPricePerMTok: req.GetOutputPricePerMtok(),
+		InputCacheReadPricePerMTok: req.GetInputCacheReadPricePerMtok(),
+		Enabled:                    enabled, Curated: curated,
+		Recommended: req.GetRecommended(), SortOrder: int(req.GetSortOrder()),
+	})
 	if err != nil {
 		return nil, agentRPCError(err)
 	}
-	models, _, err := s.models.Catalog(ctx, uid)
-	if err != nil {
-		return nil, agentRPCError(err)
-	}
-	return &agentv1.SyncModelsReply{Synced: int32(n), Models: modelProtos(models)}, nil
+	out := modelProto(*model, true)
+	out.KeyConfigured = s.models.KeyConfigured(model.KeyRef)
+	return out, nil
 }
 
 func (s *AgentHTTP) UpdateModel(ctx context.Context, req *agentv1.UpdateModelRequest) (*agentv1.Model, error) {
@@ -512,22 +541,69 @@ func (s *AgentHTTP) UpdateModel(ctx context.Context, req *agentv1.UpdateModelReq
 	if err != nil {
 		return nil, err
 	}
-	model, err := s.models.UpdateCuration(ctx, uid, req.GetId(), domain.ModelCuration{
-		DisplayName: req.GetDisplayName(), Icon: req.GetIcon(),
+	update := domain.ModelUpdate{
+		ModelKey: req.ModelKey, Provider: req.Provider, BaseURL: req.BaseUrl,
+		KeyRef: req.KeyRef, MaxTokensField: req.MaxTokensField, ReasoningEffort: req.ReasoningEffort,
 		SupportsTools: req.SupportsTools, SupportsVision: req.SupportsVision,
 		SupportsReasoning: req.SupportsReasoning, Enabled: req.Enabled,
-		Recommended: req.Recommended, SortOrder: modelSortOrder(req),
-	})
+		Recommended: req.Recommended, Curated: req.Curated,
+		InputPricePerMTok: req.InputPricePerMtok, OutputPricePerMTok: req.OutputPricePerMtok,
+		InputCacheReadPricePerMTok: req.InputCacheReadPricePerMtok,
+	}
+	if req.DisplayName != "" {
+		update.DisplayName = &req.DisplayName
+	}
+	if req.Icon != "" {
+		update.Icon = &req.Icon
+	}
+	if req.SortOrder != nil {
+		value := int(req.GetSortOrder())
+		update.SortOrder = &value
+	}
+	if req.ContextWindow != nil {
+		value := int(req.GetContextWindow())
+		update.ContextWindow = &value
+	}
+	if req.MaxOutputTokens != nil {
+		value := int(req.GetMaxOutputTokens())
+		update.MaxOutputTokens = &value
+	}
+	model, err := s.models.UpdateModel(ctx, uid, req.GetId(), update)
 	if err != nil {
 		return nil, agentRPCError(err)
 	}
-	return modelProto(*model), nil
+	out := modelProto(*model, true)
+	out.KeyConfigured = s.models.KeyConfigured(model.KeyRef)
+	return out, nil
 }
 
-func modelSortOrder(req *agentv1.UpdateModelRequest) *int {
-	if req.SortOrder == nil {
-		return nil
+func (s *AgentHTTP) DeleteModel(ctx context.Context, req *agentv1.DeleteModelRequest) (*agentv1.StatusReply, error) {
+	uid, err := s.agentRPCUser(ctx)
+	if err != nil {
+		return nil, err
 	}
-	value := int(req.GetSortOrder())
-	return &value
+	if err := s.models.DeleteModel(ctx, uid, req.GetId()); err != nil {
+		return nil, agentRPCError(err)
+	}
+	return &agentv1.StatusReply{Status: "deleted"}, nil
+}
+
+func (s *AgentHTTP) ProbeModels(ctx context.Context, req *agentv1.ProbeModelsRequest) (*agentv1.ProbeModelsReply, error) {
+	uid, err := s.agentRPCUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models, err := s.models.Probe(ctx, uid, req.GetProvider(), req.GetBaseUrl(), req.GetKeyRef())
+	if err != nil {
+		return nil, agentRPCError(err)
+	}
+	out := &agentv1.ProbeModelsReply{KeyConfigured: s.models.KeyConfigured(req.GetKeyRef())}
+	for i := range models {
+		out.Models = append(out.Models, &agentv1.ProbeModel{
+			ModelKey: models[i].ModelKey, OwnedBy: models[i].OwnedBy,
+			ContextWindow:   int32(models[i].ContextWindow),
+			MaxOutputTokens: int32(models[i].MaxOutputTokens), SupportsVision: models[i].SupportsVision,
+		})
+	}
+	return out, nil
 }

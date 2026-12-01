@@ -3,7 +3,7 @@
 # Derived from config.scale.yaml: same ports, gateways and durability
 # (Kafka required_acks=all, Mongo write_concern=majority), but no Meilisearch
 # and with batching tuned for the hot-group fan-out gates. The lean stack does
-# not start agent-worker/bot-worker/web/bifrost/meilisearch/jaeger.
+# not start agent-worker/bot-worker/web/meilisearch/jaeger.
 server:
   http:
     addr: 0.0.0.0:8000

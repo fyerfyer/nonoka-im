@@ -68,10 +68,14 @@ func agentHTTPError(err error) *httpapi.Error {
 		return httpapi.NotFound(err.Error())
 	case errors.Is(err, domain.ErrModelDisabled), errors.Is(err, domain.ErrModelNotCurated):
 		return httpapi.BadRequest("MODEL_UNAVAILABLE", err.Error())
-	case errors.Is(err, domain.ErrGatewayKeyNotFound):
-		return httpapi.Conflict("GATEWAY_KEY_MISSING", "agent gateway key is not configured; publish the agent first")
-	case errors.Is(err, llm.ErrGatewayRejected), errors.Is(err, llm.ErrGatewayUnavailable):
-		return &httpapi.Error{Status: http.StatusBadGateway, Code: "MODEL_GATEWAY_ERROR", Message: err.Error()}
+	case errors.Is(err, domain.ErrModelInUse), errors.Is(err, llm.ErrModelInUse):
+		return httpapi.Conflict("MODEL_IN_USE", err.Error())
+	case errors.Is(err, llm.ErrConflict), errors.Is(err, domain.ErrModelExists):
+		return httpapi.Conflict("MODEL_EXISTS", err.Error())
+	case errors.Is(err, llm.ErrKeyMissing):
+		return httpapi.BadRequest("PROVIDER_KEY_MISSING", err.Error())
+	case errors.Is(err, llm.ErrProviderRejected), errors.Is(err, llm.ErrProviderUnavailable):
+		return &httpapi.Error{Status: http.StatusBadGateway, Code: "PROVIDER_ERROR", Message: err.Error()}
 	case errors.Is(err, domain.ErrDraftConflict):
 		return httpapi.Conflict("DRAFT_CONFLICT", err.Error())
 	case errors.Is(err, domain.ErrRunState):

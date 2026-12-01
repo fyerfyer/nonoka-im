@@ -20,7 +20,6 @@ type AgentService struct {
 	Store    Store
 	Platform PlatformStore
 	Models   ModelCatalog
-	Keys     GatewayKeys
 	Authz    Authorizer
 	Groups   GroupDirectory
 	Users    UserDirectory
@@ -28,8 +27,8 @@ type AgentService struct {
 	Log      *log.Helper
 }
 
-func NewAgentService(store Store, platform PlatformStore, models ModelCatalog, keys GatewayKeys, az Authorizer, groups GroupDirectory, users UserDirectory, auditor *audit.Service, logger log.Logger) *AgentService {
-	return &AgentService{Store: store, Platform: platform, Models: models, Keys: keys, Authz: az, Groups: groups, Users: users, Audit: auditor, Log: log.NewHelper(logger)}
+func NewAgentService(store Store, platform PlatformStore, models ModelCatalog, az Authorizer, groups GroupDirectory, users UserDirectory, auditor *audit.Service, logger log.Logger) *AgentService {
+	return &AgentService{Store: store, Platform: platform, Models: models, Authz: az, Groups: groups, Users: users, Audit: auditor, Log: log.NewHelper(logger)}
 }
 
 func (s *AgentService) List(ctx context.Context, userID int64, limit, offset int) ([]domain.Agent, int64, int, error) {
@@ -253,50 +252,10 @@ func (s *AgentService) Publish(ctx context.Context, userID, agentID, revision in
 		}
 		return nil, fmt.Errorf("bind tool %q: %w", bindTool, bindErr)
 	}
-	if err := s.ensureGatewayKey(ctx, agentID); err != nil {
-		if rerr := s.Store.RollbackPublish(ctx, agentID, version.Version); rerr != nil {
-			return nil, fmt.Errorf("ensure agent gateway key: %w (rollback failed: %v)", err, rerr)
-		}
-		return nil, fmt.Errorf("ensure agent gateway key: %w", err)
-	}
-	if err := s.record(ctx, userID, "gateway_key.ensure", "agent", strconv.FormatInt(agentID, 10), nil, map[string]any{"status": "active"}); err != nil {
-		return nil, err
-	}
 	if err := s.record(ctx, userID, "agent.publish", "agent", strconv.FormatInt(agentID, 10), agentAuditFields(*agent), versionAuditFields(*version)); err != nil {
 		return nil, err
 	}
 	return version, nil
-}
-
-// ensureGatewayKey keeps the per-agent Bifrost key allowlist in sync with every
-// published version. Keeping older version models avoids breaking in-flight
-// runs when an agent changes models.
-func (s *AgentService) ensureGatewayKey(ctx context.Context, agentID int64) error {
-	if s.Keys == nil || s.Models == nil {
-		return nil
-	}
-	versions, err := s.Store.ListVersions(ctx, agentID)
-	if err != nil {
-		return err
-	}
-	seen := map[int64]bool{}
-	models := make([]domain.Model, 0, len(versions))
-	for i := range versions {
-		id := versions[i].ModelID
-		if id <= 0 || seen[id] {
-			continue
-		}
-		seen[id] = true
-		model, err := s.Models.Lookup(ctx, id)
-		if err != nil {
-			continue
-		}
-		models = append(models, *model)
-	}
-	if len(models) == 0 {
-		return fmt.Errorf("agent %d has no published model", agentID)
-	}
-	return s.Keys.EnsureAgentKey(ctx, agentID, models)
 }
 
 func (s *AgentService) Versions(ctx context.Context, userID, agentID int64) ([]domain.AgentVersion, error) {
@@ -439,18 +398,6 @@ func (s *AgentService) Delete(ctx context.Context, userID, agentID int64) error 
 	}
 	if err := s.Authz.DeleteAgentTuples(ctx, agentID, toolNames); err != nil {
 		s.Log.Warnf("delete agent FGA tuples: agent_id=%d err=%v", agentID, err)
-	}
-	revokeStatus := "not_managed"
-	if s.Keys != nil {
-		if err := s.Keys.RevokeAgentKey(ctx, agentID); err != nil {
-			revokeStatus = "revoked_pending"
-			s.Log.Warnf("revoke agent gateway key: agent_id=%d err=%v (queued for cleanup)", agentID, err)
-		} else {
-			revokeStatus = "revoked"
-		}
-	}
-	if err := s.record(ctx, userID, "gateway_key.revoke", "agent", strconv.FormatInt(agentID, 10), nil, map[string]any{"status": revokeStatus}); err != nil {
-		return err
 	}
 	if err := s.record(ctx, userID, "agent.delete", "agent", strconv.FormatInt(agentID, 10), auditAgentPtr(before), nil); err != nil {
 		return err

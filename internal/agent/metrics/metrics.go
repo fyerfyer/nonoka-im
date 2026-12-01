@@ -33,6 +33,10 @@ type Metrics struct {
 	MCPServerUp            *prometheus.GaugeVec
 	ClaimBatchSize         prometheus.Histogram
 	ClaimBatchDuration     prometheus.Histogram
+	ProviderRequestsTotal  *prometheus.CounterVec
+	ProviderRetriesTotal   *prometheus.CounterVec
+	ProviderLatency        *prometheus.HistogramVec
+	RateLimitRejectedTotal *prometheus.CounterVec
 }
 
 func New() *Metrics {
@@ -126,12 +130,29 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_duration_seconds",
 			Help: "Duration of one batch claim transaction.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
 		}),
+		ProviderRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_requests_total",
+			Help: "Direct OpenAI-compatible provider requests by status.",
+		}, []string{"provider", "model", "status"}),
+		ProviderRetriesTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_retries_total",
+			Help: "Provider request retries by reason.",
+		}, []string{"provider", "reason"}),
+		ProviderLatency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_latency_seconds",
+			Help: "Provider round-trip latency by provider and model.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14),
+		}, []string{"provider", "model"}),
+		RateLimitRejectedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "rate_limit_rejected_total",
+			Help: "Runs rejected by the optional per-agent Redis rate limiter.",
+		}, []string{"reason"}),
 	}
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
-		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration)
+		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
+		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal)
 	return m
 }
 
@@ -215,4 +236,36 @@ func (m *Metrics) ObserveRunFailure(class, code string) {
 		return
 	}
 	m.RunFailuresTotal.WithLabelValues(class, code).Inc()
+}
+
+// ObserveProviderRequest records one provider response status.
+func (m *Metrics) ObserveProviderRequest(provider, model string, status int) {
+	if m == nil {
+		return
+	}
+	m.ProviderRequestsTotal.WithLabelValues(provider, model, strconv.Itoa(status)).Inc()
+}
+
+// ObserveProviderRetry records one transport-level retry.
+func (m *Metrics) ObserveProviderRetry(provider, reason string) {
+	if m == nil {
+		return
+	}
+	m.ProviderRetriesTotal.WithLabelValues(provider, reason).Inc()
+}
+
+// ObserveProviderLatency records one provider round trip.
+func (m *Metrics) ObserveProviderLatency(provider, model string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.ProviderLatency.WithLabelValues(provider, model).Observe(seconds)
+}
+
+// ObserveRateLimitDenied records one local rate-limit rejection.
+func (m *Metrics) ObserveRateLimitDenied(reason string) {
+	if m == nil {
+		return
+	}
+	m.RateLimitRejectedTotal.WithLabelValues(reason).Inc()
 }

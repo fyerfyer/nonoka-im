@@ -1,7 +1,7 @@
 # Agent worker configuration.
 #
 # Precedence: built-in defaults < this file < environment variables.
-# Secrets (JWT secret, seal key, Bifrost virtual key) stay in the environment
+# Secrets (JWT secret, seal key, provider API keys) stay in the environment
 # and are never written here.
 
 data:
@@ -70,9 +70,9 @@ agent_worker:
   bootstrap_owner_id: 0
   bootstrap_name: "Nonoka Assistant"
   bootstrap_instruction: "You are the Nonoka IM assistant. Use concise, helpful answers."
-  # Bootstrap-only preference for the first Bifrost model. Runtime model access
-  # always comes from the curated model_catalog table.
-  bootstrap_model: "deepseek/deepseek-flash"
+  # Bootstrap-only preference for the first direct-provider model. Runtime
+  # model access always comes from the curated model_catalog table.
+  bootstrap_model: "deepseek-flash"
 
 observability:
   health_addr: ":8090"

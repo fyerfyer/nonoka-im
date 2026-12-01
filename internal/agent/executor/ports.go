@@ -31,10 +31,9 @@ type Registry interface {
 	GetTool(ctx context.Context, serverID uint64, name string) (*domain.MCPTool, error)
 }
 
-// ModelResolver resolves the platform model reference frozen into an agent
-// version plus the per-agent or playground virtual key. It must reject
-// disabled/uncurated models and never fall back to a global provider
-// credential.
+// ModelResolver resolves the direct OpenAI-compatible endpoint frozen into an
+// agent version. It must reject disabled/uncurated models and never fall back
+// to a global provider credential.
 type ModelResolver interface {
 	ResolveForRun(ctx context.Context, agentID, modelID int64) (port.ModelEndpoint, error)
 }

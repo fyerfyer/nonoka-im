@@ -6,8 +6,10 @@ import (
 	"encoding/gob"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/adk/middlewares/skill"
@@ -56,9 +58,39 @@ type Engine struct {
 	toolCatalog catalog.Catalog
 	metrics     *agentmetrics.Metrics
 
+	// baseTransport is shared by every provider model so HTTP connections are
+	// pooled across agents. Each model gets a providerTransport wrapper for
+	// status mapping, retries and metrics.
+	baseTransport http.RoundTripper
+	httpTimeout   time.Duration
+	retry         ProviderRetryConfig
+
 	mu     sync.Mutex
 	models map[modelCacheKey]model.ToolCallingChatModel
 	order  []modelCacheKey // FIFO eviction order; capped at modelCacheLimit.
+}
+
+// ProviderRetryConfig controls the in-process retry of provider HTTP calls.
+// Eino may retry a model call again; the transport retry is deliberately
+// smaller and only covers 429/5xx/network failures before a response body is
+// consumed.
+type ProviderRetryConfig struct {
+	MaxRetries int
+	BaseDelay  time.Duration
+	MaxDelay   time.Duration
+}
+
+func (c ProviderRetryConfig) normalize() ProviderRetryConfig {
+	if c.MaxRetries < 0 {
+		c.MaxRetries = 0
+	}
+	if c.BaseDelay <= 0 {
+		c.BaseDelay = 500 * time.Millisecond
+	}
+	if c.MaxDelay <= 0 {
+		c.MaxDelay = 8 * time.Second
+	}
+	return c
 }
 
 // Deps is the complete, immutable dependency set of an Eino engine. The model
@@ -75,15 +107,28 @@ type Deps struct {
 	ToolCatalog         catalog.Catalog
 	NewChatModel        ChatModelFactory
 	Metrics             *agentmetrics.Metrics
+	// HTTPClient supplies the connection pool for direct provider calls. Nil
+	// uses http.DefaultTransport; callers should pass a tuned transport.
+	HTTPClient    *http.Client
+	ProviderRetry ProviderRetryConfig
 }
 
 // New constructs the Eino implementation of port.Runtime.
 func New(_ context.Context, deps Deps) (*Engine, error) {
+	base := http.DefaultTransport
+	timeout := time.Duration(0)
+	if deps.HTTPClient != nil {
+		if deps.HTTPClient.Transport != nil {
+			base = deps.HTTPClient.Transport
+		}
+		timeout = deps.HTTPClient.Timeout
+	}
 	return &Engine{
 		tools: deps.Tools, newModel: deps.NewChatModel, mcpTools: deps.MCPToolProvider,
 		skillBackend: deps.SkillBackendFactory, checkpoints: deps.Checkpoints,
 		ledger: deps.Ledger, markSideEffect: deps.MarkSideEffect, toolCatalog: deps.ToolCatalog,
-		metrics: deps.Metrics,
+		metrics: deps.Metrics, baseTransport: base, httpTimeout: timeout,
+		retry: deps.ProviderRetry.normalize(),
 	}, nil
 }
 

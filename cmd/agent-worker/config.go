@@ -66,8 +66,6 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// ensureAgentGatewayKeys backfills per-agent virtual keys after migration or a
-// Bifrost outage. It is idempotent and retries on a timer.
 func loadDotEnv(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {

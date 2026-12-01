@@ -21,8 +21,10 @@ const _ = http.SupportPackageIsVersion1
 
 const OperationAgentRegistryServiceAddSkillVersion = "/api.agent.v1.AgentRegistryService/AddSkillVersion"
 const OperationAgentRegistryServiceConnectMCPServer = "/api.agent.v1.AgentRegistryService/ConnectMCPServer"
+const OperationAgentRegistryServiceCreateModel = "/api.agent.v1.AgentRegistryService/CreateModel"
 const OperationAgentRegistryServiceCreateSkill = "/api.agent.v1.AgentRegistryService/CreateSkill"
 const OperationAgentRegistryServiceDeleteMCPServer = "/api.agent.v1.AgentRegistryService/DeleteMCPServer"
+const OperationAgentRegistryServiceDeleteModel = "/api.agent.v1.AgentRegistryService/DeleteModel"
 const OperationAgentRegistryServiceDeleteSkill = "/api.agent.v1.AgentRegistryService/DeleteSkill"
 const OperationAgentRegistryServiceDisconnectMCPServer = "/api.agent.v1.AgentRegistryService/DisconnectMCPServer"
 const OperationAgentRegistryServiceDiscoverMCPServer = "/api.agent.v1.AgentRegistryService/DiscoverMCPServer"
@@ -34,12 +36,12 @@ const OperationAgentRegistryServiceListMCPServers = "/api.agent.v1.AgentRegistry
 const OperationAgentRegistryServiceListMCPTools = "/api.agent.v1.AgentRegistryService/ListMCPTools"
 const OperationAgentRegistryServiceListModels = "/api.agent.v1.AgentRegistryService/ListModels"
 const OperationAgentRegistryServiceListSkills = "/api.agent.v1.AgentRegistryService/ListSkills"
+const OperationAgentRegistryServiceProbeModels = "/api.agent.v1.AgentRegistryService/ProbeModels"
 const OperationAgentRegistryServiceRegisterMCPServer = "/api.agent.v1.AgentRegistryService/RegisterMCPServer"
 const OperationAgentRegistryServiceReviewMCPServer = "/api.agent.v1.AgentRegistryService/ReviewMCPServer"
 const OperationAgentRegistryServiceReviewSkill = "/api.agent.v1.AgentRegistryService/ReviewSkill"
 const OperationAgentRegistryServiceReviewSkillVersion = "/api.agent.v1.AgentRegistryService/ReviewSkillVersion"
 const OperationAgentRegistryServiceSetMCPServerStatus = "/api.agent.v1.AgentRegistryService/SetMCPServerStatus"
-const OperationAgentRegistryServiceSyncModels = "/api.agent.v1.AgentRegistryService/SyncModels"
 const OperationAgentRegistryServiceTestMCPServer = "/api.agent.v1.AgentRegistryService/TestMCPServer"
 const OperationAgentRegistryServiceUpdateMCPServer = "/api.agent.v1.AgentRegistryService/UpdateMCPServer"
 const OperationAgentRegistryServiceUpdateModel = "/api.agent.v1.AgentRegistryService/UpdateModel"
@@ -48,8 +50,10 @@ const OperationAgentRegistryServiceUpdateSkill = "/api.agent.v1.AgentRegistrySer
 type AgentRegistryServiceHTTPServer interface {
 	AddSkillVersion(context.Context, *AddSkillVersionRequest) (*SkillVersion, error)
 	ConnectMCPServer(context.Context, *ConnectMCPServerRequest) (*MCPConnection, error)
+	CreateModel(context.Context, *CreateModelRequest) (*Model, error)
 	CreateSkill(context.Context, *CreateSkillRequest) (*Skill, error)
 	DeleteMCPServer(context.Context, *GetMCPServerRequest) (*StatusReply, error)
+	DeleteModel(context.Context, *DeleteModelRequest) (*StatusReply, error)
 	DeleteSkill(context.Context, *GetSkillRequest) (*StatusReply, error)
 	DisconnectMCPServer(context.Context, *DisconnectMCPServerRequest) (*StatusReply, error)
 	DiscoverMCPServer(context.Context, *GetMCPServerRequest) (*MCPToolsReply, error)
@@ -61,12 +65,12 @@ type AgentRegistryServiceHTTPServer interface {
 	ListMCPTools(context.Context, *GetMCPServerRequest) (*MCPToolsReply, error)
 	ListModels(context.Context, *ListModelsRequest) (*ListModelsReply, error)
 	ListSkills(context.Context, *ListSkillsRequest) (*ListSkillsReply, error)
+	ProbeModels(context.Context, *ProbeModelsRequest) (*ProbeModelsReply, error)
 	RegisterMCPServer(context.Context, *RegisterMCPServerRequest) (*MCPServer, error)
 	ReviewMCPServer(context.Context, *ReviewMCPServerRequest) (*ReviewMCPServerReply, error)
 	ReviewSkill(context.Context, *ReviewSkillRequest) (*SkillReviewReply, error)
 	ReviewSkillVersion(context.Context, *ReviewSkillVersionRequest) (*SkillReviewReply, error)
 	SetMCPServerStatus(context.Context, *SetMCPServerStatusRequest) (*SetMCPServerStatusReply, error)
-	SyncModels(context.Context, *SyncModelsRequest) (*SyncModelsReply, error)
 	TestMCPServer(context.Context, *GetMCPServerRequest) (*StatusReply, error)
 	UpdateMCPServer(context.Context, *UpdateMCPServerRequest) (*MCPServer, error)
 	UpdateModel(context.Context, *UpdateModelRequest) (*Model, error)
@@ -98,8 +102,10 @@ func RegisterAgentRegistryServiceHTTPServer(s *http.Server, srv AgentRegistrySer
 	r.POST("/v1/skills/{id}/versions/{version}/review", _AgentRegistryService_ReviewSkillVersion0_HTTP_Handler(srv))
 	r.GET("/v1/agent-tools", _AgentRegistryService_ListAgentTools0_HTTP_Handler(srv))
 	r.GET("/v1/models", _AgentRegistryService_ListModels0_HTTP_Handler(srv))
-	r.POST("/v1/models/sync", _AgentRegistryService_SyncModels0_HTTP_Handler(srv))
+	r.POST("/v1/models", _AgentRegistryService_CreateModel0_HTTP_Handler(srv))
 	r.PATCH("/v1/models/{id}", _AgentRegistryService_UpdateModel0_HTTP_Handler(srv))
+	r.DELETE("/v1/models/{id}", _AgentRegistryService_DeleteModel0_HTTP_Handler(srv))
+	r.POST("/v1/models/probe", _AgentRegistryService_ProbeModels0_HTTP_Handler(srv))
 }
 
 func _AgentRegistryService_ListMCPServers0_HTTP_Handler(srv AgentRegistryServiceHTTPServer) func(ctx http.Context) error {
@@ -623,24 +629,24 @@ func _AgentRegistryService_ListModels0_HTTP_Handler(srv AgentRegistryServiceHTTP
 	}
 }
 
-func _AgentRegistryService_SyncModels0_HTTP_Handler(srv AgentRegistryServiceHTTPServer) func(ctx http.Context) error {
+func _AgentRegistryService_CreateModel0_HTTP_Handler(srv AgentRegistryServiceHTTPServer) func(ctx http.Context) error {
 	return func(ctx http.Context) error {
-		var in SyncModelsRequest
+		var in CreateModelRequest
 		if err := ctx.Bind(&in); err != nil {
 			return err
 		}
 		if err := ctx.BindQuery(&in); err != nil {
 			return err
 		}
-		http.SetOperation(ctx, OperationAgentRegistryServiceSyncModels)
+		http.SetOperation(ctx, OperationAgentRegistryServiceCreateModel)
 		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
-			return srv.SyncModels(ctx, req.(*SyncModelsRequest))
+			return srv.CreateModel(ctx, req.(*CreateModelRequest))
 		})
 		out, err := h(ctx, &in)
 		if err != nil {
 			return err
 		}
-		reply := out.(*SyncModelsReply)
+		reply := out.(*Model)
 		return ctx.Result(200, reply)
 	}
 }
@@ -670,11 +676,57 @@ func _AgentRegistryService_UpdateModel0_HTTP_Handler(srv AgentRegistryServiceHTT
 	}
 }
 
+func _AgentRegistryService_DeleteModel0_HTTP_Handler(srv AgentRegistryServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in DeleteModelRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationAgentRegistryServiceDeleteModel)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.DeleteModel(ctx, req.(*DeleteModelRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*StatusReply)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _AgentRegistryService_ProbeModels0_HTTP_Handler(srv AgentRegistryServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in ProbeModelsRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationAgentRegistryServiceProbeModels)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.ProbeModels(ctx, req.(*ProbeModelsRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ProbeModelsReply)
+		return ctx.Result(200, reply)
+	}
+}
+
 type AgentRegistryServiceHTTPClient interface {
 	AddSkillVersion(ctx context.Context, req *AddSkillVersionRequest, opts ...http.CallOption) (rsp *SkillVersion, err error)
 	ConnectMCPServer(ctx context.Context, req *ConnectMCPServerRequest, opts ...http.CallOption) (rsp *MCPConnection, err error)
+	CreateModel(ctx context.Context, req *CreateModelRequest, opts ...http.CallOption) (rsp *Model, err error)
 	CreateSkill(ctx context.Context, req *CreateSkillRequest, opts ...http.CallOption) (rsp *Skill, err error)
 	DeleteMCPServer(ctx context.Context, req *GetMCPServerRequest, opts ...http.CallOption) (rsp *StatusReply, err error)
+	DeleteModel(ctx context.Context, req *DeleteModelRequest, opts ...http.CallOption) (rsp *StatusReply, err error)
 	DeleteSkill(ctx context.Context, req *GetSkillRequest, opts ...http.CallOption) (rsp *StatusReply, err error)
 	DisconnectMCPServer(ctx context.Context, req *DisconnectMCPServerRequest, opts ...http.CallOption) (rsp *StatusReply, err error)
 	DiscoverMCPServer(ctx context.Context, req *GetMCPServerRequest, opts ...http.CallOption) (rsp *MCPToolsReply, err error)
@@ -686,12 +738,12 @@ type AgentRegistryServiceHTTPClient interface {
 	ListMCPTools(ctx context.Context, req *GetMCPServerRequest, opts ...http.CallOption) (rsp *MCPToolsReply, err error)
 	ListModels(ctx context.Context, req *ListModelsRequest, opts ...http.CallOption) (rsp *ListModelsReply, err error)
 	ListSkills(ctx context.Context, req *ListSkillsRequest, opts ...http.CallOption) (rsp *ListSkillsReply, err error)
+	ProbeModels(ctx context.Context, req *ProbeModelsRequest, opts ...http.CallOption) (rsp *ProbeModelsReply, err error)
 	RegisterMCPServer(ctx context.Context, req *RegisterMCPServerRequest, opts ...http.CallOption) (rsp *MCPServer, err error)
 	ReviewMCPServer(ctx context.Context, req *ReviewMCPServerRequest, opts ...http.CallOption) (rsp *ReviewMCPServerReply, err error)
 	ReviewSkill(ctx context.Context, req *ReviewSkillRequest, opts ...http.CallOption) (rsp *SkillReviewReply, err error)
 	ReviewSkillVersion(ctx context.Context, req *ReviewSkillVersionRequest, opts ...http.CallOption) (rsp *SkillReviewReply, err error)
 	SetMCPServerStatus(ctx context.Context, req *SetMCPServerStatusRequest, opts ...http.CallOption) (rsp *SetMCPServerStatusReply, err error)
-	SyncModels(ctx context.Context, req *SyncModelsRequest, opts ...http.CallOption) (rsp *SyncModelsReply, err error)
 	TestMCPServer(ctx context.Context, req *GetMCPServerRequest, opts ...http.CallOption) (rsp *StatusReply, err error)
 	UpdateMCPServer(ctx context.Context, req *UpdateMCPServerRequest, opts ...http.CallOption) (rsp *MCPServer, err error)
 	UpdateModel(ctx context.Context, req *UpdateModelRequest, opts ...http.CallOption) (rsp *Model, err error)
@@ -732,6 +784,19 @@ func (c *AgentRegistryServiceHTTPClientImpl) ConnectMCPServer(ctx context.Contex
 	return &out, nil
 }
 
+func (c *AgentRegistryServiceHTTPClientImpl) CreateModel(ctx context.Context, in *CreateModelRequest, opts ...http.CallOption) (*Model, error) {
+	var out Model
+	pattern := "/v1/models"
+	path := binding.EncodeURL(pattern, in, false)
+	opts = append(opts, http.Operation(OperationAgentRegistryServiceCreateModel))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *AgentRegistryServiceHTTPClientImpl) CreateSkill(ctx context.Context, in *CreateSkillRequest, opts ...http.CallOption) (*Skill, error) {
 	var out Skill
 	pattern := "/v1/skills"
@@ -750,6 +815,19 @@ func (c *AgentRegistryServiceHTTPClientImpl) DeleteMCPServer(ctx context.Context
 	pattern := "/v1/mcp/servers/{id}"
 	path := binding.EncodeURL(pattern, in, true)
 	opts = append(opts, http.Operation(OperationAgentRegistryServiceDeleteMCPServer))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *AgentRegistryServiceHTTPClientImpl) DeleteModel(ctx context.Context, in *DeleteModelRequest, opts ...http.CallOption) (*StatusReply, error) {
+	var out StatusReply
+	pattern := "/v1/models/{id}"
+	path := binding.EncodeURL(pattern, in, true)
+	opts = append(opts, http.Operation(OperationAgentRegistryServiceDeleteModel))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
 	if err != nil {
@@ -901,6 +979,19 @@ func (c *AgentRegistryServiceHTTPClientImpl) ListSkills(ctx context.Context, in 
 	return &out, nil
 }
 
+func (c *AgentRegistryServiceHTTPClientImpl) ProbeModels(ctx context.Context, in *ProbeModelsRequest, opts ...http.CallOption) (*ProbeModelsReply, error) {
+	var out ProbeModelsReply
+	pattern := "/v1/models/probe"
+	path := binding.EncodeURL(pattern, in, false)
+	opts = append(opts, http.Operation(OperationAgentRegistryServiceProbeModels))
+	opts = append(opts, http.PathTemplate(pattern))
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *AgentRegistryServiceHTTPClientImpl) RegisterMCPServer(ctx context.Context, in *RegisterMCPServerRequest, opts ...http.CallOption) (*MCPServer, error) {
 	var out MCPServer
 	pattern := "/v1/mcp/servers"
@@ -958,19 +1049,6 @@ func (c *AgentRegistryServiceHTTPClientImpl) SetMCPServerStatus(ctx context.Cont
 	pattern := "/v1/mcp/servers/{id}/status"
 	path := binding.EncodeURL(pattern, in, false)
 	opts = append(opts, http.Operation(OperationAgentRegistryServiceSetMCPServerStatus))
-	opts = append(opts, http.PathTemplate(pattern))
-	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-func (c *AgentRegistryServiceHTTPClientImpl) SyncModels(ctx context.Context, in *SyncModelsRequest, opts ...http.CallOption) (*SyncModelsReply, error) {
-	var out SyncModelsReply
-	pattern := "/v1/models/sync"
-	path := binding.EncodeURL(pattern, in, false)
-	opts = append(opts, http.Operation(OperationAgentRegistryServiceSyncModels))
 	opts = append(opts, http.PathTemplate(pattern))
 	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
 	if err != nil {

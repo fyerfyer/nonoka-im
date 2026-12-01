@@ -299,7 +299,7 @@ func TestAgentAuditFailureDoesNotFailCommittedActions(t *testing.T) {
 	defer func() { _ = dropAuditFailureTrigger(ts) }()
 	cleanAuditOutbox(t, ts)
 
-	installAuditFailureTrigger(t, ts, "agent.publish", "agent.delete", "gateway_key.revoke")
+	installAuditFailureTrigger(t, ts, "agent.publish", "agent.delete")
 
 	token, _ := registerAndLogin(t, "audit-outbox-owner", "123456")
 	created := createManagedAgent(t, token, "audit-outbox-agent", "initial instructions")
@@ -322,7 +322,7 @@ func TestAgentAuditFailureDoesNotFailCommittedActions(t *testing.T) {
 	if del.StatusCode != http.StatusOK {
 		t.Fatalf("delete must succeed despite audit insert failure: %d: %s", del.StatusCode, delBody)
 	}
-	for _, action := range []string{"gateway_key.revoke", "agent.delete"} {
+	for _, action := range []string{"agent.delete"} {
 		if got := countAuditRows(t, ts, "audit_outbox", action); got != 1 {
 			t.Fatalf("%s outbox rows = %d, want 1", action, got)
 		}
@@ -333,10 +333,10 @@ func TestAgentAuditFailureDoesNotFailCommittedActions(t *testing.T) {
 	}
 	store := platformdata.NewStore(ts.data.DB())
 	relay := &audit.Relay{Events: store, Outbox: store}
-	if n, err := relay.Relay(t.Context(), 20); err != nil || n != 3 {
+	if n, err := relay.Relay(t.Context(), 20); err != nil || n != 2 {
 		t.Fatalf("relay: n=%d err=%v", n, err)
 	}
-	for _, action := range []string{"agent.publish", "gateway_key.revoke", "agent.delete"} {
+	for _, action := range []string{"agent.publish", "agent.delete"} {
 		if got := countAuditRows(t, ts, "audit_events", action); got != 1 {
 			t.Fatalf("%s audit rows = %d, want 1", action, got)
 		}

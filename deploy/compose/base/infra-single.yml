@@ -170,33 +170,8 @@ services:
       openfga-migrate:
         condition: service_completed_successfully
 
-  # Bifrost owns provider keys, model routing, budgets and the OpenAI-compatible
-  # inference endpoint. ModelService rows only reference a Bifrost virtual key.
-  bifrost:
-    image: maximhq/bifrost:v2.4.0
-    container_name: nonoka_bifrost
-    restart: unless-stopped
-    environment:
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      BIFROST_ENCRYPTION_KEY: ${BIFROST_ENCRYPTION_KEY:-nonoka-bifrost-encryption-key-32b}
-      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
-      BIFROST_ADMIN_USERNAME: ${BIFROST_ADMIN_USERNAME:-admin}
-      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-nonoka-bifrost-admin}
-    ports:
-      - "127.0.0.1:${NONOKA_BIFROST_PORT:-8088}:8080"
-    volumes:
-      - ../../../configs/bifrost/config.json:/app/data/config.json:ro
-      - bifrost_data:/app/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health > /dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-
 volumes:
   postgres_data:
   mongodb_data:
   openfga_data:
-  bifrost_data:
   meilisearch_data:

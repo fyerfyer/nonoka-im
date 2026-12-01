@@ -200,7 +200,11 @@ type Model struct {
 	ID                         int64   `json:"id"`
 	ModelKey                   string  `json:"modelKey"`
 	Provider                   string  `json:"provider"`
-	GatewayModelKey            string  `json:"gatewayModelKey"`
+	BaseURL                    string  `json:"baseUrl,omitempty"`
+	KeyRef                     string  `json:"keyRef,omitempty"`
+	KeyConfigured              bool    `json:"keyConfigured"`
+	MaxTokensField             string  `json:"maxTokensField,omitempty"`
+	ReasoningEffort            string  `json:"reasoningEffort,omitempty"`
 	DisplayName                string  `json:"displayName"`
 	Icon                       string  `json:"icon,omitempty"`
 	ContextWindow              int     `json:"contextWindow"`
@@ -217,15 +221,58 @@ type Model struct {
 	SortOrder                  int     `json:"sortOrder"`
 }
 
-type ModelCuration struct {
-	DisplayName       string `json:"displayName,omitempty"`
-	Icon              string `json:"icon,omitempty"`
-	SupportsTools     *bool  `json:"supportsTools,omitempty"`
-	SupportsVision    *bool  `json:"supportsVision,omitempty"`
-	SupportsReasoning *bool  `json:"supportsReasoning,omitempty"`
-	Enabled           *bool  `json:"enabled,omitempty"`
-	Recommended       *bool  `json:"recommended,omitempty"`
-	SortOrder         *int   `json:"sortOrder,omitempty"`
+type ModelInput struct {
+	ModelKey                   string  `json:"modelKey"`
+	Provider                   string  `json:"provider"`
+	BaseURL                    string  `json:"baseUrl"`
+	KeyRef                     string  `json:"keyRef,omitempty"`
+	MaxTokensField             string  `json:"maxTokensField,omitempty"`
+	ReasoningEffort            string  `json:"reasoningEffort,omitempty"`
+	DisplayName                string  `json:"displayName,omitempty"`
+	Icon                       string  `json:"icon,omitempty"`
+	ContextWindow              int     `json:"contextWindow,omitempty"`
+	MaxOutputTokens            int     `json:"maxOutputTokens,omitempty"`
+	SupportsTools              bool    `json:"supportsTools,omitempty"`
+	SupportsVision             bool    `json:"supportsVision,omitempty"`
+	SupportsReasoning          bool    `json:"supportsReasoning,omitempty"`
+	InputPricePerMtok          float64 `json:"inputPricePerMtok,omitempty"`
+	OutputPricePerMtok         float64 `json:"outputPricePerMtok,omitempty"`
+	InputCacheReadPricePerMtok float64 `json:"inputCacheReadPricePerMtok,omitempty"`
+	Enabled                    *bool   `json:"enabled,omitempty"`
+	Curated                    *bool   `json:"curated,omitempty"`
+	Recommended                bool    `json:"recommended,omitempty"`
+	SortOrder                  int     `json:"sortOrder,omitempty"`
+}
+
+type ModelUpdate struct {
+	ModelKey                   *string  `json:"modelKey,omitempty"`
+	Provider                   *string  `json:"provider,omitempty"`
+	BaseURL                    *string  `json:"baseUrl,omitempty"`
+	KeyRef                     *string  `json:"keyRef,omitempty"`
+	MaxTokensField             *string  `json:"maxTokensField,omitempty"`
+	ReasoningEffort            *string  `json:"reasoningEffort,omitempty"`
+	DisplayName                string   `json:"displayName,omitempty"`
+	Icon                       string   `json:"icon,omitempty"`
+	ContextWindow              *int     `json:"contextWindow,omitempty"`
+	MaxOutputTokens            *int     `json:"maxOutputTokens,omitempty"`
+	SupportsTools              *bool    `json:"supportsTools,omitempty"`
+	SupportsVision             *bool    `json:"supportsVision,omitempty"`
+	SupportsReasoning          *bool    `json:"supportsReasoning,omitempty"`
+	InputPricePerMtok          *float64 `json:"inputPricePerMtok,omitempty"`
+	OutputPricePerMtok         *float64 `json:"outputPricePerMtok,omitempty"`
+	InputCacheReadPricePerMtok *float64 `json:"inputCacheReadPricePerMtok,omitempty"`
+	Enabled                    *bool    `json:"enabled,omitempty"`
+	Curated                    *bool    `json:"curated,omitempty"`
+	Recommended                *bool    `json:"recommended,omitempty"`
+	SortOrder                  *int     `json:"sortOrder,omitempty"`
+}
+
+type ProbeModel struct {
+	ModelKey        string `json:"modelKey"`
+	OwnedBy         string `json:"ownedBy"`
+	ContextWindow   int    `json:"contextWindow"`
+	MaxOutputTokens int    `json:"maxOutputTokens"`
+	SupportsVision  bool   `json:"supportsVision"`
 }
 
 type CapabilityPreset struct {

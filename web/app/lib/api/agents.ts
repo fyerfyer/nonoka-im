@@ -11,7 +11,11 @@ export interface Model {
   id: number;
   modelKey: string;
   provider: string;
-  gatewayModelKey: string;
+  baseUrl?: string;
+  keyRef?: string;
+  keyConfigured?: boolean;
+  maxTokensField?: "max_tokens" | "max_completion_tokens";
+  reasoningEffort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "max";
   displayName: string;
   icon?: string;
   contextWindow: number;
@@ -26,6 +30,43 @@ export interface Model {
   curated: boolean;
   recommended: boolean;
   sortOrder: number;
+}
+
+export interface ModelInput {
+  modelKey: string;
+  provider: string;
+  baseUrl: string;
+  keyRef?: string;
+  maxTokensField?: "max_tokens" | "max_completion_tokens";
+  reasoningEffort?: string;
+  displayName?: string;
+  icon?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  supportsTools?: boolean;
+  supportsVision?: boolean;
+  supportsReasoning?: boolean;
+  inputPricePerMtok?: number;
+  outputPricePerMtok?: number;
+  inputCacheReadPricePerMtok?: number;
+  enabled?: boolean;
+  curated?: boolean;
+  recommended?: boolean;
+  sortOrder?: number;
+}
+
+export type ModelUpdate = Partial<Omit<ModelInput, "modelKey" | "provider" | "baseUrl">> & {
+  modelKey?: string;
+  provider?: string;
+  baseUrl?: string;
+};
+
+export interface ProbeModel {
+  modelKey: string;
+  ownedBy: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  supportsVision: boolean;
 }
 
 export interface CapabilityPreset {
@@ -320,6 +361,8 @@ export interface QuotaLimits {
   dailyRuns: number;
   dailyTokens: number;
   dailyCostUsd: number;
+  monthlyTokens: number;
+  monthlyCostUsd: number;
   maxToolTurns: number;
 }
 
@@ -330,6 +373,8 @@ export interface Quota {
   dailyRuns?: number;
   dailyTokens?: number;
   dailyCostUsd?: number;
+  monthlyTokens?: number;
+  monthlyCostUsd?: number;
   maxToolTurns?: number;
   updatedAt: string;
 }
@@ -506,11 +551,15 @@ export const agentApi = {
   listModels: () =>
     api.get<{ models: Model[]; canManage: boolean }>("/v1/models"),
 
-  syncModels: () =>
-    api.post<{ synced: number; models: Model[] }>("/v1/models/sync", {}),
+  createModel: (input: ModelInput) => api.post<Model>("/v1/models", input),
 
-  updateModel: (id: number, input: Partial<Pick<Model, "displayName" | "enabled" | "recommended" | "supportsVision" | "supportsTools" | "supportsReasoning" | "sortOrder">> & { icon?: string }) =>
+  updateModel: (id: number, input: ModelUpdate) =>
     api.patch<Model>(`/v1/models/${id}`, input),
+
+  deleteModel: (id: number) => api.del<{ status: string }>(`/v1/models/${id}`),
+
+  probeModels: (input: { provider: string; baseUrl: string; keyRef?: string }) =>
+    api.post<{ models: ProbeModel[]; keyConfigured: boolean }>("/v1/models/probe", input),
 
   listMCPServers: () => api.get<{ servers: MCPServer[] }>("/v1/mcp/servers"),
   getMCPServer: (id: number) => api.get<MCPServer>(`/v1/mcp/servers/${id}`),

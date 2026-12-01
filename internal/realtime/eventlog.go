@@ -44,12 +44,15 @@ func NewRedisRunEventStore(client redis.UniversalClient) *RedisRunEventStore {
 	return &RedisRunEventStore{client: client}
 }
 
+// seqKey and listKey share the "{<runID>}" hash tag so the append script can
+// touch both keys atomically on Redis Cluster. Without the tag the two keys
+// hash to different slots and EVAL fails with CROSSSLOT.
 func (s *RedisRunEventStore) seqKey(runID uint64) string {
-	return fmt.Sprintf("%s%d:seq", runEventKeyPrefix, runID)
+	return fmt.Sprintf("%s{%d}:seq", runEventKeyPrefix, runID)
 }
 
 func (s *RedisRunEventStore) listKey(runID uint64) string {
-	return fmt.Sprintf("%s%d:events", runEventKeyPrefix, runID)
+	return fmt.Sprintf("%s{%d}:events", runEventKeyPrefix, runID)
 }
 
 func (s *RedisRunEventStore) Append(ctx context.Context, event RunEvent) (RunEvent, error) {

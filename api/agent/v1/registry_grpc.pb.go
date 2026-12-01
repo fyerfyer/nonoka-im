@@ -42,8 +42,10 @@ const (
 	AgentRegistryService_ReviewSkillVersion_FullMethodName  = "/api.agent.v1.AgentRegistryService/ReviewSkillVersion"
 	AgentRegistryService_ListAgentTools_FullMethodName      = "/api.agent.v1.AgentRegistryService/ListAgentTools"
 	AgentRegistryService_ListModels_FullMethodName          = "/api.agent.v1.AgentRegistryService/ListModels"
-	AgentRegistryService_SyncModels_FullMethodName          = "/api.agent.v1.AgentRegistryService/SyncModels"
+	AgentRegistryService_CreateModel_FullMethodName         = "/api.agent.v1.AgentRegistryService/CreateModel"
 	AgentRegistryService_UpdateModel_FullMethodName         = "/api.agent.v1.AgentRegistryService/UpdateModel"
+	AgentRegistryService_DeleteModel_FullMethodName         = "/api.agent.v1.AgentRegistryService/DeleteModel"
+	AgentRegistryService_ProbeModels_FullMethodName         = "/api.agent.v1.AgentRegistryService/ProbeModels"
 )
 
 // AgentRegistryServiceClient is the client API for AgentRegistryService service.
@@ -76,8 +78,10 @@ type AgentRegistryServiceClient interface {
 	ReviewSkillVersion(ctx context.Context, in *ReviewSkillVersionRequest, opts ...grpc.CallOption) (*SkillReviewReply, error)
 	ListAgentTools(ctx context.Context, in *ListAgentToolsRequest, opts ...grpc.CallOption) (*ListAgentToolsReply, error)
 	ListModels(ctx context.Context, in *ListModelsRequest, opts ...grpc.CallOption) (*ListModelsReply, error)
-	SyncModels(ctx context.Context, in *SyncModelsRequest, opts ...grpc.CallOption) (*SyncModelsReply, error)
+	CreateModel(ctx context.Context, in *CreateModelRequest, opts ...grpc.CallOption) (*Model, error)
 	UpdateModel(ctx context.Context, in *UpdateModelRequest, opts ...grpc.CallOption) (*Model, error)
+	DeleteModel(ctx context.Context, in *DeleteModelRequest, opts ...grpc.CallOption) (*StatusReply, error)
+	ProbeModels(ctx context.Context, in *ProbeModelsRequest, opts ...grpc.CallOption) (*ProbeModelsReply, error)
 }
 
 type agentRegistryServiceClient struct {
@@ -318,10 +322,10 @@ func (c *agentRegistryServiceClient) ListModels(ctx context.Context, in *ListMod
 	return out, nil
 }
 
-func (c *agentRegistryServiceClient) SyncModels(ctx context.Context, in *SyncModelsRequest, opts ...grpc.CallOption) (*SyncModelsReply, error) {
+func (c *agentRegistryServiceClient) CreateModel(ctx context.Context, in *CreateModelRequest, opts ...grpc.CallOption) (*Model, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SyncModelsReply)
-	err := c.cc.Invoke(ctx, AgentRegistryService_SyncModels_FullMethodName, in, out, cOpts...)
+	out := new(Model)
+	err := c.cc.Invoke(ctx, AgentRegistryService_CreateModel_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -332,6 +336,26 @@ func (c *agentRegistryServiceClient) UpdateModel(ctx context.Context, in *Update
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Model)
 	err := c.cc.Invoke(ctx, AgentRegistryService_UpdateModel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRegistryServiceClient) DeleteModel(ctx context.Context, in *DeleteModelRequest, opts ...grpc.CallOption) (*StatusReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StatusReply)
+	err := c.cc.Invoke(ctx, AgentRegistryService_DeleteModel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRegistryServiceClient) ProbeModels(ctx context.Context, in *ProbeModelsRequest, opts ...grpc.CallOption) (*ProbeModelsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProbeModelsReply)
+	err := c.cc.Invoke(ctx, AgentRegistryService_ProbeModels_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -368,8 +392,10 @@ type AgentRegistryServiceServer interface {
 	ReviewSkillVersion(context.Context, *ReviewSkillVersionRequest) (*SkillReviewReply, error)
 	ListAgentTools(context.Context, *ListAgentToolsRequest) (*ListAgentToolsReply, error)
 	ListModels(context.Context, *ListModelsRequest) (*ListModelsReply, error)
-	SyncModels(context.Context, *SyncModelsRequest) (*SyncModelsReply, error)
+	CreateModel(context.Context, *CreateModelRequest) (*Model, error)
 	UpdateModel(context.Context, *UpdateModelRequest) (*Model, error)
+	DeleteModel(context.Context, *DeleteModelRequest) (*StatusReply, error)
+	ProbeModels(context.Context, *ProbeModelsRequest) (*ProbeModelsReply, error)
 	mustEmbedUnimplementedAgentRegistryServiceServer()
 }
 
@@ -449,11 +475,17 @@ func (UnimplementedAgentRegistryServiceServer) ListAgentTools(context.Context, *
 func (UnimplementedAgentRegistryServiceServer) ListModels(context.Context, *ListModelsRequest) (*ListModelsReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListModels not implemented")
 }
-func (UnimplementedAgentRegistryServiceServer) SyncModels(context.Context, *SyncModelsRequest) (*SyncModelsReply, error) {
-	return nil, status.Error(codes.Unimplemented, "method SyncModels not implemented")
+func (UnimplementedAgentRegistryServiceServer) CreateModel(context.Context, *CreateModelRequest) (*Model, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateModel not implemented")
 }
 func (UnimplementedAgentRegistryServiceServer) UpdateModel(context.Context, *UpdateModelRequest) (*Model, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateModel not implemented")
+}
+func (UnimplementedAgentRegistryServiceServer) DeleteModel(context.Context, *DeleteModelRequest) (*StatusReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteModel not implemented")
+}
+func (UnimplementedAgentRegistryServiceServer) ProbeModels(context.Context, *ProbeModelsRequest) (*ProbeModelsReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProbeModels not implemented")
 }
 func (UnimplementedAgentRegistryServiceServer) mustEmbedUnimplementedAgentRegistryServiceServer() {}
 func (UnimplementedAgentRegistryServiceServer) testEmbeddedByValue()                              {}
@@ -890,20 +922,20 @@ func _AgentRegistryService_ListModels_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentRegistryService_SyncModels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SyncModelsRequest)
+func _AgentRegistryService_CreateModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateModelRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentRegistryServiceServer).SyncModels(ctx, in)
+		return srv.(AgentRegistryServiceServer).CreateModel(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentRegistryService_SyncModels_FullMethodName,
+		FullMethod: AgentRegistryService_CreateModel_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentRegistryServiceServer).SyncModels(ctx, req.(*SyncModelsRequest))
+		return srv.(AgentRegistryServiceServer).CreateModel(ctx, req.(*CreateModelRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -922,6 +954,42 @@ func _AgentRegistryService_UpdateModel_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRegistryServiceServer).UpdateModel(ctx, req.(*UpdateModelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRegistryService_DeleteModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteModelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRegistryServiceServer).DeleteModel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRegistryService_DeleteModel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRegistryServiceServer).DeleteModel(ctx, req.(*DeleteModelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRegistryService_ProbeModels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProbeModelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRegistryServiceServer).ProbeModels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRegistryService_ProbeModels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRegistryServiceServer).ProbeModels(ctx, req.(*ProbeModelsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1026,12 +1094,20 @@ var AgentRegistryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentRegistryService_ListModels_Handler,
 		},
 		{
-			MethodName: "SyncModels",
-			Handler:    _AgentRegistryService_SyncModels_Handler,
+			MethodName: "CreateModel",
+			Handler:    _AgentRegistryService_CreateModel_Handler,
 		},
 		{
 			MethodName: "UpdateModel",
 			Handler:    _AgentRegistryService_UpdateModel_Handler,
+		},
+		{
+			MethodName: "DeleteModel",
+			Handler:    _AgentRegistryService_DeleteModel_Handler,
+		},
+		{
+			MethodName: "ProbeModels",
+			Handler:    _AgentRegistryService_ProbeModels_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

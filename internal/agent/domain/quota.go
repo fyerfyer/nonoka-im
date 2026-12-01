@@ -19,6 +19,8 @@ type Quota struct {
 	DailyRuns         *int
 	DailyTokens       *int64
 	DailyCostUSD      *float64
+	MonthlyTokens     *int64
+	MonthlyCostUSD    *float64
 	MaxToolTurns      *int
 	UpdatedBy         int64
 	CreatedAt         time.Time
@@ -32,6 +34,8 @@ type QuotaLimits struct {
 	DailyRuns         int     `json:"dailyRuns"`
 	DailyTokens       int64   `json:"dailyTokens"`
 	DailyCostUSD      float64 `json:"dailyCostUsd"`
+	MonthlyTokens     int64   `json:"monthlyTokens"`
+	MonthlyCostUSD    float64 `json:"monthlyCostUsd"`
 	MaxToolTurns      int     `json:"maxToolTurns"`
 }
 
@@ -128,8 +132,8 @@ func (e *QuotaError) Error() string {
 	return "quota exceeded"
 }
 
-// BudgetError is a terminal cost/token budget denial. It covers both Nonoka
-// daily budgets and Bifrost hard budgets (HTTP 402).
+// BudgetError is a cost/token budget denial for a daily or monthly window, or
+// a provider account balance failure (HTTP 402).
 type BudgetError struct {
 	Scope      string
 	Metric     string

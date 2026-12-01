@@ -15,12 +15,13 @@ import (
 type ModelEndpoint struct {
 	BaseURL            string
 	APIKey             string
-	VirtualKey         string
 	Model              string
 	ModelKey           string
 	ModelID            uint64
 	Provider           string
 	MaxTokens          int
+	MaxTokensField     string
+	ReasoningEffort    string
 	ContextWindow      int
 	SupportsVision     bool
 	InputPricePerMTok  float64
