@@ -174,8 +174,11 @@ func main() {
 			MaxToolTurns:      envInt("AGENT_MAX_TOOL_TURNS", 8),
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
-		MaxGlobalQueued:  envInt("AGENT_MAX_GLOBAL_QUEUED", 200),
-		UsageCacheTTL:    time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
+		// The global cap is a soft admission guard now; it no longer serializes
+		// every dispatcher on one advisory lock. Keep it high enough for a
+		// multi-replica worker pool to drain a burst without deferring runs.
+		MaxGlobalQueued: envInt("AGENT_MAX_GLOBAL_QUEUED", 10000),
+		UsageCacheTTL:   time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
 	})
 
 	replySender := &adapters.Sender{
