@@ -69,6 +69,15 @@ func (e *Executor) ExecuteRun(parent context.Context, runID uint64) {
 	if !ok {
 		return
 	}
+	e.ExecuteClaimed(parent, run)
+}
+
+// ExecuteClaimed runs a run that has already been moved to running by a batch
+// claim. The lease and attempt fence are already owned by this worker.
+func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) {
+	if run == nil || e.Store == nil {
+		return
+	}
 	if e.Metrics != nil && !run.CreatedAt.IsZero() {
 		e.Metrics.ObserveQueueWait(time.Since(run.CreatedAt).Seconds())
 	}
@@ -164,6 +173,42 @@ func (e *Executor) ExecuteRun(parent context.Context, runID uint64) {
 			}, []int64{current.ActorUserID})
 		}
 	}
+}
+
+// ClaimBatch claims several queued candidates in one transaction. The worker
+// uses this instead of claiming each ID after it has already been queued.
+func (e *Executor) ClaimBatch(ctx context.Context, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
+	if len(runs) == 0 {
+		return domain.ClaimBatchResult{}, nil
+	}
+	if e.Quota != nil {
+		return e.Quota.ClaimBatch(ctx, runs, lease, maxClaims)
+	}
+	var result domain.ClaimBatchResult
+	for i := range runs {
+		run, ok, err := e.Store.ClaimRun(ctx, runs[i].ID, lease)
+		if err != nil {
+			return result, err
+		}
+		if ok {
+			result.Claimed = append(result.Claimed, *run)
+		}
+	}
+	return result, nil
+}
+
+// HandleClaimDenial reports a daily budget denial discovered during a batch
+// claim. The run was never moved to running, so no execution state is lost.
+func (e *Executor) HandleClaimDenial(ctx context.Context, denial domain.ClaimDenial) {
+	if denial.Err == nil {
+		return
+	}
+	if e.Notifier != nil {
+		if agent, err := e.Store.GetAgent(context.WithoutCancel(ctx), denial.Run.AgentID); err == nil {
+			e.Notifier.Notify(context.WithoutCancel(ctx), denial.Run.AgentID, agent.BotUserID, denial.Run.ActorUserID, denial.Run.Topic, denial.Run.EventID, "budget_exceeded", denial.Err.Error())
+		}
+	}
+	e.log().Warnf("run %d blocked by budget: %v", denial.Run.ID, denial.Err)
 }
 
 func (e *Executor) claim(ctx context.Context, runID uint64) (*domain.AgentRun, bool, error) {

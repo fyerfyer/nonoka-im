@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"nonoka-im/internal/agent/domain"
 	"nonoka-im/internal/agent/executor"
 	"nonoka-im/internal/agent/metrics"
 	"nonoka-im/internal/agent/sweeper"
@@ -32,15 +34,18 @@ type Worker struct {
 	Metrics    *metrics.Metrics
 	Log        *log.Helper
 
-	RunWorkers int
-	QueuedPoll time.Duration
-	QueueSize  int
+	RunWorkers     int
+	QueuedPoll     time.Duration
+	QueueSize      int
+	ClaimBatchSize int
+	MetricsEvery   time.Duration
 	// StopGrace bounds how long Stop waits for in-flight runs to release their
 	// safe leases before returning. The sweeper handles anything left behind.
 	StopGrace  time.Duration
 	Background []func(context.Context)
 
-	work     chan uint64
+	work     chan *domain.AgentRun
+	active   atomic.Int64
 	cancel   context.CancelFunc
 	stopOnce sync.Once
 	wg       sync.WaitGroup
@@ -55,7 +60,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if queueSize <= 0 {
 		queueSize = 256
 	}
-	w.work = make(chan uint64, queueSize)
+	w.work = make(chan *domain.AgentRun, queueSize)
 	workers := w.RunWorkers
 	if workers < 1 {
 		workers = 1
@@ -71,6 +76,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	go func() {
 		defer w.wg.Done()
 		w.replayLoop(runCtx)
+	}()
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.metricsLoop(runCtx)
 	}()
 	if w.Sweeper != nil {
 		w.wg.Add(1)
@@ -141,30 +151,46 @@ func (w *Worker) runLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case id, ok := <-w.work:
-			if !ok {
+		case run := <-w.work:
+			if run == nil {
 				return
 			}
+			w.active.Add(1)
 			// A panic inside Eino/tool code must not kill the whole worker and
 			// every other in-flight run. The run lease is left for the sweeper.
 			func() {
 				defer func() {
+					w.active.Add(-1)
 					if r := recover(); r != nil {
-						w.log().Errorf("agent run %d panicked: %v\n%s", id, r, debug.Stack())
+						w.log().Errorf("agent run %d panicked: %v\n%s", run.ID, r, debug.Stack())
 					}
 				}()
-				w.Executor.ExecuteRun(ctx, id)
+				w.Executor.ExecuteClaimed(ctx, run)
 			}()
 		}
 	}
 }
 
-// replayLoop polls claimable runs and hands their IDs to the pool. Claiming
-// happens in the pool, so a full queue never holds a lease.
+// replayLoop reads a batch of due candidates, claims them in one transaction,
+// and hands only successfully claimed runs to the pool. Claiming is bounded by
+// the number of idle workers, so a slow model call cannot accumulate leases
+// that are waiting in an in-process queue.
 func (w *Worker) replayLoop(ctx context.Context) {
 	interval := w.QueuedPoll
 	if interval <= 0 {
 		interval = time.Second
+	}
+	batchSize := w.ClaimBatchSize
+	if batchSize <= 0 {
+		batchSize = 16
+	}
+	workers := w.RunWorkers
+	if workers < 1 {
+		workers = 1
+	}
+	lease := time.Duration(0)
+	if w.Executor != nil {
+		lease = w.Executor.Lease
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -173,25 +199,77 @@ func (w *Worker) replayLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runs, err := w.Store.QueuedRuns(ctx, 64)
+			available := workers - int(w.active.Load()) - len(w.work)
+			if available <= 0 {
+				continue
+			}
+			if available > batchSize {
+				available = batchSize
+			}
+			limit := available * 4
+			if limit < 16 {
+				limit = 16
+			}
+			if limit > 64 {
+				limit = 64
+			}
+			runs, err := w.Store.QueuedRuns(ctx, limit)
 			if err != nil {
 				w.log().Errorf("load queued runs: %v", err)
 				continue
 			}
-			if w.Metrics != nil {
-				w.Metrics.QueueDepth.Set(float64(len(runs)))
-				if queued, oldest, err := w.Store.QueueStats(ctx); err == nil {
-					w.Metrics.SetQueueStats(queued, oldest.Seconds())
-				}
+			if len(runs) == 0 || w.Executor == nil {
+				continue
 			}
-			for i := range runs {
+			result, err := w.Executor.ClaimBatch(ctx, runs, lease, available)
+			if err != nil {
+				w.log().Errorf("claim queued runs: %v", err)
+				continue
+			}
+			for _, denial := range result.Denied {
+				w.Executor.HandleClaimDenial(ctx, denial)
+			}
+			for i := range result.Claimed {
+				claimed := &result.Claimed[i]
 				select {
-				case w.work <- runs[i].ID:
+				case w.work <- claimed:
 				case <-ctx.Done():
+					// The run was already claimed and has no side effect yet.
+					// Release it so another worker can pick it up immediately.
+					if w.Executor != nil && w.Executor.Store != nil {
+						_, _ = w.Executor.Store.ReleaseRun(context.WithoutCancel(ctx), claimed.ID, claimed.AttemptID)
+					}
 					return
 				default:
-					// Queue is full; the run stays queued for the next poll.
+					if w.Executor != nil && w.Executor.Store != nil {
+						_, _ = w.Executor.Store.ReleaseRun(ctx, claimed.ID, claimed.AttemptID)
+					}
 				}
+			}
+		}
+	}
+}
+
+// metricsLoop keeps operator gauges off the claim hot path. Counting queued
+// rows and the oldest age is useful, but it must not run every second for every
+// replica.
+func (w *Worker) metricsLoop(ctx context.Context) {
+	interval := w.MetricsEvery
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if w.Metrics == nil {
+				continue
+			}
+			if queued, oldest, err := w.Store.QueueStats(ctx); err == nil {
+				w.Metrics.SetQueueStats(queued, oldest.Seconds())
 			}
 		}
 	}

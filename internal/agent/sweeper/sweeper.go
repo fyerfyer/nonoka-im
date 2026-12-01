@@ -46,6 +46,15 @@ func (s *Sweeper) Run(ctx context.Context) {
 func (s *Sweeper) Sweep(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
+	release, leader, err := s.Store.TrySweepLock(ctx)
+	if err != nil {
+		s.log().Errorf("acquire sweeper leader lock: %v", err)
+		return
+	}
+	if !leader {
+		return
+	}
+	defer release()
 	start := time.Now()
 	requeued, failed, err := s.Store.SweepStaleRuns(ctx, s.MaxAttempts)
 	if s.Metrics != nil {

@@ -261,4 +261,10 @@ message AgentWorker {
   string bootstrap_instruction = 13;
   string bootstrap_model = 15;
   google.protobuf.Duration dispatch_timeout = 16;
+  // claim_batch_size bounds one queued-run claim transaction. The worker also
+  // caps it by the number of idle execution workers.
+  int32 claim_batch_size = 17;
+  // queue_metrics_interval controls how often queue depth/oldest-age gauges are
+  // refreshed. It is deliberately slower than queued_poll.
+  google.protobuf.Duration queue_metrics_interval = 18;
 }

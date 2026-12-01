@@ -3,6 +3,7 @@ package agentdata
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 
@@ -373,6 +374,517 @@ func (s *Store) ClaimRunWithQuota(ctx context.Context, runID uint64, lease time.
 		return nil, false, nil
 	}
 	return claimed, true, nil
+}
+
+// ClaimRunsWithQuota claims a batch of candidates in one transaction. It
+// acquires the same user/agent/session advisory locks as the single-run path,
+// but counts running runs and reads daily usage once per unique key instead of
+// once per run. Candidates that hit a concurrency limit or are blocked by an
+// earlier run in their session stay queued.
+func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim, lease time.Duration, day, retryAt time.Time, maxClaims int) (domain.ClaimBatchResult, error) {
+	var result domain.ClaimBatchResult
+	if len(claims) == 0 {
+		return result, nil
+	}
+	if lease <= 0 {
+		lease = 3 * time.Minute
+	}
+	ids := make([]uint64, 0, len(claims))
+	byID := make(map[uint64]domain.RunClaim, len(claims))
+	for _, c := range claims {
+		if c.RunID == 0 {
+			continue
+		}
+		ids = append(ids, c.RunID)
+		byID[c.RunID] = c
+	}
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []AgentRunRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			return err
+		}
+		rowByID := make(map[uint64]AgentRunRow, len(rows))
+		userSet := make(map[int64]struct{})
+		agentSet := make(map[int64]struct{})
+		keySet := make(map[string]struct{})
+		now := time.Now()
+		for _, row := range rows {
+			rowByID[row.ID] = row
+			if row.Status != domain.RunQueued {
+				continue
+			}
+			if row.NextAttemptAt != nil && row.NextAttemptAt.After(now) {
+				continue
+			}
+			userSet[row.ActorUserID] = struct{}{}
+			agentSet[row.AgentID] = struct{}{}
+			keySet["nonoka:quota:user:"+intKey(row.ActorUserID)] = struct{}{}
+			keySet["nonoka:quota:agent:"+intKey(row.AgentID)] = struct{}{}
+			if row.SessionID != 0 {
+				keySet["nonoka:queue:session:"+strconv.FormatUint(row.SessionID, 10)] = struct{}{}
+			}
+		}
+		keys := make([]string, 0, len(keySet))
+		for key := range keySet {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
+				return err
+			}
+		}
+
+		userIDs := int64Set(userSet)
+		agentIDs := int64Set(agentSet)
+		runningUsers, err := runningCountsTx(ctx, tx, "actor_user_id", userIDs)
+		if err != nil {
+			return err
+		}
+		runningAgents, err := runningCountsTx(ctx, tx, "agent_id", agentIDs)
+		if err != nil {
+			return err
+		}
+		userUsage, err := usageByKeysTx(ctx, tx, day, domain.QuotaScopeUser, int64Keys(userIDs))
+		if err != nil {
+			return err
+		}
+		agentUsage, err := usageByKeysTx(ctx, tx, day, domain.QuotaScopeAgent, int64Keys(agentIDs))
+		if err != nil {
+			return err
+		}
+
+		claimedCount := 0
+		for _, claim := range claims {
+			if maxClaims > 0 && claimedCount >= maxClaims {
+				break
+			}
+			row, ok := rowByID[claim.RunID]
+			if !ok || row.Status != domain.RunQueued {
+				continue
+			}
+			if row.NextAttemptAt != nil && row.NextAttemptAt.After(now) {
+				continue
+			}
+			blocked, err := earlierActiveRunTx(ctx, tx, row.SessionID, row.TopicSeq, row.ID)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				continue
+			}
+			user := userUsage[intKey(row.ActorUserID)]
+			agent := agentUsage[intKey(row.AgentID)]
+			if over, metric, limit, used := budgetExceeded(claim.UserLimits, user); over {
+				denial := claimDenial(row, domain.QuotaScopeUser, metric, limit, used, retryAt)
+				if err := failQueuedTx(ctx, tx, row.ID, denial.Err, retryAt); err != nil {
+					return err
+				}
+				result.Denied = append(result.Denied, denial)
+				continue
+			}
+			if over, metric, limit, used := budgetExceeded(claim.AgentLimits, agent); over {
+				denial := claimDenial(row, domain.QuotaScopeAgent, metric, limit, used, retryAt)
+				if err := failQueuedTx(ctx, tx, row.ID, denial.Err, retryAt); err != nil {
+					return err
+				}
+				result.Denied = append(result.Denied, denial)
+				continue
+			}
+			if claim.UserLimits.MaxConcurrentRuns > 0 && runningUsers[row.ActorUserID] >= claim.UserLimits.MaxConcurrentRuns {
+				continue
+			}
+			if claim.AgentLimits.MaxConcurrentRuns > 0 && runningAgents[row.AgentID] >= claim.AgentLimits.MaxConcurrentRuns {
+				continue
+			}
+
+			attemptID := uuid.NewString()
+			leaseUntil := now.Add(lease)
+			res := tx.Model(&AgentRunRow{}).
+				Where("id = ? AND status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= now())", row.ID, domain.RunQueued).
+				Updates(map[string]interface{}{
+					"status": domain.RunRunning, "attempts": gorm.Expr("attempts + 1"),
+					"attempt_id": attemptID, "started_at": now, "lease_until": leaseUntil,
+					"error_code": "", "error_class": "", "last_error": "",
+					"retry_after_at": nil, "next_attempt_at": nil,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				continue
+			}
+			runningUsers[row.ActorUserID]++
+			runningAgents[row.AgentID]++
+			claimedCount++
+			run := row.toDomain()
+			run.Status = domain.RunRunning
+			run.Attempts = row.Attempts + 1
+			run.AttemptID = attemptID
+			run.StartedAt = &now
+			run.LeaseUntil = &leaseUntil
+			run.NextAttemptAt = nil
+			run.ErrorCode, run.ErrorClass, run.LastError = "", "", ""
+			run.RetryAfterAt = nil
+			result.Claimed = append(result.Claimed, run)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.ClaimBatchResult{}, transientOrDomain(err)
+	}
+	return result, nil
+}
+
+func claimDenial(row AgentRunRow, scope, metric string, limit, used float64, retryAt time.Time) domain.ClaimDenial {
+	message := "You reached your daily " + metric + " budget. Try again after " + retryAt.Format("2006-01-02 15:04 MST") + "."
+	if scope == domain.QuotaScopeAgent {
+		message = "This agent reached its daily " + metric + " budget. Try again after " + retryAt.Format("2006-01-02 15:04 MST") + "."
+	}
+	return domain.ClaimDenial{
+		Run: row.toDomain(),
+		Err: &domain.BudgetError{
+			Scope: scope, Metric: metric, Limit: limit, Used: used,
+			RetryAt: retryAt, RetryAfter: time.Until(retryAt), Message: message,
+		},
+	}
+}
+
+func failQueuedTx(ctx context.Context, tx *gorm.DB, runID uint64, budgetErr *domain.BudgetError, retryAt time.Time) error {
+	return tx.WithContext(ctx).Model(&AgentRunRow{}).
+		Where("id = ? AND status = ?", runID, domain.RunQueued).
+		Updates(map[string]interface{}{
+			"status": domain.RunFailed, "error_code": "budget_exceeded", "error_class": "budget",
+			"last_error": truncateError(budgetErr.Error()), "finished_at": time.Now(),
+			"retry_after_at": retryAt, "next_attempt_at": nil, "attempt_id": "", "lease_until": nil,
+		}).Error
+}
+
+func int64Set(set map[int64]struct{}) []int64 {
+	out := make([]int64, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	return out
+}
+
+func int64Keys(ids []int64) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, intKey(id))
+	}
+	return out
+}
+
+func runningCountsTx(ctx context.Context, tx *gorm.DB, column string, ids []int64) (map[int64]int, error) {
+	out := make(map[int64]int, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID int64
+		N  int64
+	}
+	if err := tx.WithContext(ctx).Model(&AgentRunRow{}).
+		Select(column+" AS id, count(*) AS n").
+		Where(column+" IN ? AND status = ? AND (lease_until IS NULL OR lease_until > now())", ids, domain.RunRunning).
+		Group(column).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = int(row.N)
+	}
+	return out, nil
+}
+
+func usageByKeysTx(ctx context.Context, tx *gorm.DB, day time.Time, scope string, keys []string) (map[string]domain.Usage, error) {
+	out := make(map[string]domain.Usage, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	var rows []UsageRow
+	if err := tx.WithContext(ctx).Where("day = ? AND scope = ? AND scope_key IN ?", dayKey(day), scope, keys).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out[rows[i].ScopeKey] = rows[i].toDomain()
+	}
+	return out, nil
+}
+
+func earlierActiveRunTx(ctx context.Context, tx *gorm.DB, sessionID, topicSeq, runID uint64) (bool, error) {
+	if sessionID == 0 {
+		return false, nil
+	}
+	var row AgentRunRow
+	err := tx.WithContext(ctx).Select("id").
+		Where(`session_id = ? AND id <> ? AND (topic_seq < ? OR (topic_seq = ? AND id < ?))
+		  AND status IN ?`, sessionID, runID, topicSeq, topicSeq, runID,
+			[]string{domain.RunQueued, domain.RunRunning, domain.RunWaitingApproval}).
+		Limit(1).Find(&row).Error
+	if err != nil {
+		return false, err
+	}
+	return row.ID != 0, nil
+}
+
+// EnqueueRunsWithQuota admits all targets of one trigger event in a single
+// transaction. Sessions are upserted first, then user/agent/session locks are
+// taken once in sorted order, daily usage and queue counts are read once per
+// unique key, and the runs are inserted with the existing idempotency key.
+// The global queue cap is a soft admission check: it no longer serializes every
+// dispatcher on a single advisory lock.
+func (s *Store) EnqueueRunsWithQuota(ctx context.Context, candidates []domain.EnqueueCandidate, day, retryAt time.Time, maxSessionQueued, maxGlobalQueued int) ([]domain.AdmissionResult, error) {
+	results := make([]domain.AdmissionResult, len(candidates))
+	if len(candidates) == 0 {
+		return results, nil
+	}
+	now := time.Now()
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for i := range candidates {
+			run := candidates[i].Run
+			if run == nil {
+				continue
+			}
+			if run.Status == "" {
+				run.Status = domain.RunQueued
+			}
+			if run.CreatedAt.IsZero() {
+				run.CreatedAt = now
+			}
+			session, err := getOrCreateSessionTx(ctx, tx, run.AgentID, run.ActorUserID, run.Topic)
+			if err != nil {
+				return err
+			}
+			run.SessionID = session.ID
+		}
+
+		keySet := make(map[string]struct{})
+		userSet := make(map[int64]struct{})
+		agentSet := make(map[int64]struct{})
+		sessionSet := make(map[uint64]struct{})
+		for _, candidate := range candidates {
+			run := candidate.Run
+			if run == nil {
+				continue
+			}
+			userSet[run.ActorUserID] = struct{}{}
+			agentSet[run.AgentID] = struct{}{}
+			sessionSet[run.SessionID] = struct{}{}
+			keySet["nonoka:quota:user:"+intKey(run.ActorUserID)] = struct{}{}
+			keySet["nonoka:quota:agent:"+intKey(run.AgentID)] = struct{}{}
+			if run.SessionID != 0 {
+				keySet["nonoka:queue:session:"+strconv.FormatUint(run.SessionID, 10)] = struct{}{}
+			}
+		}
+		keys := make([]string, 0, len(keySet))
+		for key := range keySet {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
+				return err
+			}
+		}
+
+		userIDs := int64Set(userSet)
+		agentIDs := int64Set(agentSet)
+		sessionIDs := make([]uint64, 0, len(sessionSet))
+		for id := range sessionSet {
+			sessionIDs = append(sessionIDs, id)
+		}
+		sort.Slice(sessionIDs, func(i, j int) bool { return sessionIDs[i] < sessionIDs[j] })
+
+		userUsage, err := usageByKeysTx(ctx, tx, day, domain.QuotaScopeUser, int64Keys(userIDs))
+		if err != nil {
+			return err
+		}
+		agentUsage, err := usageByKeysTx(ctx, tx, day, domain.QuotaScopeAgent, int64Keys(agentIDs))
+		if err != nil {
+			return err
+		}
+		sessionQueued, err := activeSessionCountsTx(ctx, tx, sessionIDs)
+		if err != nil {
+			return err
+		}
+		globalQueued := int64(0)
+		if maxGlobalQueued > 0 {
+			if err := tx.Model(&AgentRunRow{}).
+				Where("status IN ?", []string{domain.RunQueued, domain.RunRunning, domain.RunWaitingApproval}).
+				Count(&globalQueued).Error; err != nil {
+				return err
+			}
+		}
+
+		for i, candidate := range candidates {
+			run := candidate.Run
+			if run == nil {
+				continue
+			}
+			results[i].Run = run
+			user := userUsage[intKey(run.ActorUserID)]
+			agent := agentUsage[intKey(run.AgentID)]
+			if over, metric, limit, used := runsExceeded(candidate.UserLimits, user); over {
+				results[i].QuotaErr = newRunsQuotaError(domain.QuotaScopeUser, metric, limit, used, retryAt)
+				continue
+			}
+			if over, metric, limit, used := runsExceeded(candidate.AgentLimits, agent); over {
+				results[i].QuotaErr = newRunsQuotaError(domain.QuotaScopeAgent, metric, limit, used, retryAt)
+				continue
+			}
+			if maxSessionQueued > 0 && sessionQueued[run.SessionID] >= int64(maxSessionQueued) {
+				results[i].QuotaErr = &domain.QuotaError{
+					Scope: "session", Metric: "queued_runs", Limit: float64(maxSessionQueued), Used: float64(sessionQueued[run.SessionID]),
+					RetryAfter: 5 * time.Second, RetryAt: now.Add(5 * time.Second),
+					Message: "This conversation already has too many queued agent runs. Please wait for the current run to finish.",
+				}
+				continue
+			}
+			if maxGlobalQueued > 0 && globalQueued >= int64(maxGlobalQueued) {
+				results[i].QuotaErr = &domain.QuotaError{
+					Scope: "global", Metric: "queued_runs", Limit: float64(maxGlobalQueued), Used: float64(globalQueued),
+					RetryAfter: 10 * time.Second, RetryAt: now.Add(10 * time.Second),
+					Message: "The agent queue is full. Please try again shortly.",
+				}
+				continue
+			}
+
+			row := agentRunRowFromDomain(*run)
+			res := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "event_id"}, {Name: "agent_id"}},
+				DoNothing: true,
+			}).Create(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			created := res.RowsAffected == 1
+			results[i].Created = created
+			if !created {
+				continue
+			}
+			run.ID = row.ID
+			sessionQueued[run.SessionID]++
+			globalQueued++
+			userUsage[intKey(run.ActorUserID)] = addRunUsage(user, 1)
+			agentUsage[intKey(run.AgentID)] = addRunUsage(agent, 1)
+		}
+
+		userRuns := make(map[int64]int64)
+		agentRuns := make(map[int64]int64)
+		for _, result := range results {
+			if !result.Created || result.Run == nil {
+				continue
+			}
+			userRuns[result.Run.ActorUserID]++
+			agentRuns[result.Run.AgentID]++
+		}
+		if err := incrementDailyRunsBatchTx(ctx, tx, day, userRuns, agentRuns); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, transientOrDomain(err)
+	}
+	return results, nil
+}
+
+func getOrCreateSessionTx(ctx context.Context, tx *gorm.DB, agentID, actorID int64, topic string) (*domain.AgentSession, error) {
+	now := time.Now()
+	row := AgentSessionRow{AgentID: agentID, ActorUserID: actorID, Topic: topic, CreatedAt: now, UpdatedAt: now}
+	err := tx.WithContext(ctx).Raw(`
+		INSERT INTO agent_sessions (agent_id, actor_user_id, topic, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (agent_id, actor_user_id, topic)
+		DO UPDATE SET updated_at = EXCLUDED.updated_at
+		RETURNING id, agent_id, actor_user_id, topic, updated_at, created_at
+	`, agentID, actorID, topic, now, now).Scan(&row).Error
+	if err != nil {
+		return nil, transientOrDomain(err)
+	}
+	session := row.toDomain()
+	return &session, nil
+}
+
+func activeSessionCountsTx(ctx context.Context, tx *gorm.DB, sessionIDs []uint64) (map[uint64]int64, error) {
+	out := make(map[uint64]int64, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		SessionID uint64
+		N         int64
+	}
+	if err := tx.WithContext(ctx).Model(&AgentRunRow{}).
+		Select("session_id, count(*) AS n").
+		Where("session_id IN ? AND status IN ?", sessionIDs,
+			[]string{domain.RunQueued, domain.RunRunning, domain.RunWaitingApproval}).
+		Group("session_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.SessionID] = row.N
+	}
+	return out, nil
+}
+
+func incrementDailyRunsBatchTx(ctx context.Context, tx *gorm.DB, day time.Time, userRuns, agentRuns map[int64]int64) error {
+	userIDs := make([]int64, 0, len(userRuns))
+	for id := range userRuns {
+		userIDs = append(userIDs, id)
+	}
+	sort.Slice(userIDs, func(i, j int) bool { return userIDs[i] < userIDs[j] })
+	agentIDs := make([]int64, 0, len(agentRuns))
+	for id := range agentRuns {
+		agentIDs = append(agentIDs, id)
+	}
+	sort.Slice(agentIDs, func(i, j int) bool { return agentIDs[i] < agentIDs[j] })
+	for _, id := range userIDs {
+		if err := incrementDailyRunsTx(ctx, tx, day, domain.QuotaScopeUser, intKey(id), userRuns[id]); err != nil {
+			return err
+		}
+	}
+	for _, id := range agentIDs {
+		if err := incrementDailyRunsTx(ctx, tx, day, domain.QuotaScopeAgent, intKey(id), agentRuns[id]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func incrementDailyRunsTx(ctx context.Context, tx *gorm.DB, day time.Time, scope, key string, runs int64) error {
+	if runs <= 0 {
+		return nil
+	}
+	return tx.WithContext(ctx).Exec(`
+		INSERT INTO agent_usage_daily (day, scope, scope_key, runs, input_tokens, output_tokens, cost_usd, updated_at)
+		VALUES (?, ?, ?, ?, 0, 0, 0, now())
+		ON CONFLICT (day, scope, scope_key) DO UPDATE SET
+			runs = agent_usage_daily.runs + EXCLUDED.runs,
+			updated_at = now()
+	`, dayKey(day), scope, key, runs).Error
+}
+
+func addRunUsage(usage domain.Usage, runs int64) domain.Usage {
+	usage.Runs += runs
+	return usage
+}
+
+func newRunsQuotaError(scope, metric string, limit, used float64, retryAt time.Time) *domain.QuotaError {
+	message := "You reached your daily agent run limit. Try again tomorrow."
+	if scope == domain.QuotaScopeAgent {
+		message = "This agent reached its daily run limit. Try again tomorrow."
+	}
+	return &domain.QuotaError{
+		Scope: scope, Metric: metric, Limit: limit, Used: used,
+		RetryAfter: time.Until(retryAt), RetryAt: retryAt, Message: message,
+	}
 }
 
 // EnqueueRunWithQuota admits a run at dispatch time. Daily run quotas and the

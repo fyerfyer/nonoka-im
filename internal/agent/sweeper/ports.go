@@ -8,6 +8,7 @@ import (
 // Store is the recovery surface used by the sweeper. The PostgreSQL adapter
 // implements it; the sweeper never imports data.
 type Store interface {
+	TrySweepLock(ctx context.Context) (release func(), ok bool, err error)
 	SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued, failed int64, err error)
 	ExpirePendingApprovals(ctx context.Context, now time.Time) ([]uint64, error)
 	ClaimWaitingRun(ctx context.Context, id uint64) error
