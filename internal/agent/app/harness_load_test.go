@@ -19,7 +19,7 @@ import (
 type loadSender struct{ next atomic.Int64 }
 
 func (*loadSender) Send(context.Context, string, string, string) error { return nil }
-func (s *loadSender) SendWithReceipt(context.Context, string, string, string) (int64, error) {
+func (s *loadSender) SendReply(context.Context, string, string, string) (int64, error) {
 	return s.next.Add(1), nil
 }
 func (*loadSender) SendCard(context.Context, string, string, string) (int64, error) { return 1, nil }

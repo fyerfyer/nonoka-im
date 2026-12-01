@@ -405,7 +405,7 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(sendCtx), 10*time.Second)
 	defer sendCancel()
 	replyCtx, replySpan := otel.Tracer("nonoka-im/agent/harness").Start(sendCtx, "agent.reply.submit")
-	replyMsgID, err := h.Sender.SendWithReceipt(replyCtx, ev.Topic, res.Text, clientID)
+	replyMsgID, err := h.Sender.SendReply(replyCtx, ev.Topic, res.Text, clientID)
 	replySpan.End()
 	if err != nil {
 		class, retryable := port.Classify(err)

@@ -16,6 +16,7 @@ import (
 	"nonoka-im/internal/data"
 	agentdata "nonoka-im/internal/data/agent"
 	"nonoka-im/internal/messaging"
+	"nonoka-im/internal/realtime"
 )
 
 type authorizerStub struct {
@@ -122,7 +123,7 @@ func (r *recordingSender) Send(_ context.Context, _, content, _ string) error {
 	r.sent = append(r.sent, content)
 	return nil
 }
-func (r *recordingSender) SendWithReceipt(_ context.Context, _, content, _ string) (int64, error) {
+func (r *recordingSender) SendReply(_ context.Context, _, content, _ string) (int64, error) {
 	r.sent = append(r.sent, content)
 	return r.receiptID, nil
 }
@@ -312,12 +313,62 @@ func TestHandleResolvedCompletesRunAndTurn(t *testing.T) {
 	}
 }
 
+// captureSink records emitted run events for assertions.
+type captureSink struct{ events []realtime.RunEvent }
+
+func (s *captureSink) Publish(_ context.Context, event realtime.RunEvent, _ []int64) error {
+	s.events = append(s.events, event)
+	return nil
+}
+
+func TestFinalizeCommitsReplyClientIDWithoutReceipt(t *testing.T) {
+	store := &fakeRunStore{}
+	sender := &recordingSender{}
+	sink := &captureSink{}
+	h := &Harness{Store: store, Sender: sender, Stream: sink}
+	ev := messaging.MessageEvent{
+		SchemaVersion: messaging.SchemaVersion, EventID: "evt-pending-receipt",
+		MsgID: 33, Topic: "p2p_1_2", SenderID: 1, Content: "hi",
+	}
+	run := &domain.AgentRun{
+		ID: 11, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic,
+		MsgID: ev.MsgID, AttemptID: "attempt-1", SessionID: 22,
+	}
+	agent := ResolvedAgent{ID: 7, BotID: 2, Version: 1, Model: port.ModelEndpoint{Model: "fake"}}
+	if err := h.finalize(context.Background(), ev, agent, run, port.Result{Text: "ok"}); err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	wantClientID := stableClientID(ev.EventID, agent.ID)
+	if got := store.values["reply_client_msg_id"]; got != wantClientID {
+		t.Fatalf("reply_client_msg_id = %v, want %q", got, wantClientID)
+	}
+	if got := store.values["reply_msg_id"]; got != int64(0) {
+		t.Fatalf("reply_msg_id = %v, want 0", got)
+	}
+	if len(store.turns) != 1 || store.turns[0].ReplyMsgID != 0 {
+		t.Fatalf("turn must keep reply_msg_id 0 until reconciliation: %+v", store.turns)
+	}
+	var completed *realtime.RunEvent
+	for i := range sink.events {
+		if sink.events[i].Type == realtime.RunCompleted {
+			completed = &sink.events[i]
+		}
+	}
+	if completed == nil {
+		t.Fatal("RunCompleted event not emitted")
+	}
+	if completed.ClientMessageID != wantClientID || completed.ReplyMsgID != 0 {
+		t.Fatalf("completed event = %+v, want client id %q and reply id 0", completed, wantClientID)
+	}
+}
+
 // fakeRunStore stubs the harness persistence for retry tests: CompleteRun
 // fails completeFails times before succeeding and records committed turns.
 type fakeRunStore struct {
 	completeCalls int
 	completeFails int
 	turns         []domain.AgentTurn
+	values        map[string]interface{}
 }
 
 func (f *fakeRunStore) UpdateRunFenced(context.Context, uint64, string, map[string]interface{}) error {
@@ -339,11 +390,12 @@ func (f *fakeRunStore) ParkRunForApproval(_ context.Context, _ *domain.AgentRun,
 	}
 	return row, nil
 }
-func (f *fakeRunStore) CompleteRun(_ context.Context, _ *domain.AgentRun, turn *domain.AgentTurn, _ *domain.AgentContextSnapshot, _ map[string]interface{}) error {
+func (f *fakeRunStore) CompleteRun(_ context.Context, _ *domain.AgentRun, turn *domain.AgentTurn, _ *domain.AgentContextSnapshot, values map[string]interface{}) error {
 	f.completeCalls++
 	if f.completeCalls <= f.completeFails {
 		return errors.New("transient commit failure")
 	}
+	f.values = values
 	if turn != nil {
 		f.turns = append(f.turns, *turn)
 	}
