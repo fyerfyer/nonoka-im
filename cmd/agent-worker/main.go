@@ -265,12 +265,18 @@ func main() {
 		}
 	}
 	var runTransport realtime.RunEventTransport
+	var eventBatcher *realtime.RunEventBatcher
 	if len(gatewayAddrs) > 0 {
 		pusher, err := realtime.NewGatewayPusher(gatewayAddrs, logger)
 		if err != nil {
 			panic(err)
 		}
-		runTransport = pusher
+		eventBatcher = realtime.NewRunEventBatcher(pusher, realtime.RunEventBatcherConfig{
+			FlushInterval: envDuration("AGENT_STREAM_BATCH_FLUSH", 10*time.Millisecond),
+			MaxEvents:     envInt("AGENT_STREAM_BATCH_EVENTS", 64),
+			MaxBytes:      envInt("AGENT_STREAM_BATCH_BYTES", 256<<10),
+		}, logger)
+		runTransport = eventBatcher
 	}
 	broadcaster := realtime.NewRunBroadcaster(
 		realtime.NewRedisRunEventStore(dataLayer.Redis),
@@ -291,6 +297,11 @@ func main() {
 	// Redis INCR + gateway gRPC round trip for every chunk. Durable and
 	// terminal events still flush the buffer synchronously.
 	broadcaster.DeltaFlushInterval = envDuration("AGENT_STREAM_DELTA_FLUSH", 25*time.Millisecond)
+	if eventBatcher != nil {
+		// Registered before broadcaster.Close so LIFO shutdown flushes the
+		// broadcaster into the batcher first, then drains the batcher to gRPC.
+		defer eventBatcher.Close()
+	}
 	defer broadcaster.Close()
 
 	harness := &app.Harness{
