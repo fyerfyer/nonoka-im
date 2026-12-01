@@ -156,7 +156,7 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
   docker compose -f docker-compose.yml up -d --build
 ```
 
-在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后执行 `make demo`。该栈不再包含独立 LLM gateway：agent-worker 直连 provider 的 OpenAI-compatible API。模型目录保存 provider、base URL、上游 model key 与环境变量引用（`key_ref`），provider key 的值只存在于进程环境。Web 的 **Operator Console**（`/admin`）可创建/编辑/probe 模型、查看配额/用量、审计、MCP 与 Skill。默认 bootstrap 模型为 `deepseek-flash`，可用 `LLM_BOOTSTRAP_*` 覆盖。
+在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后执行 `make demo`。该栈不再包含独立 LLM gateway：agent-worker 直连 provider 的 OpenAI-compatible API。模型目录保存 provider、base URL、上游 model key 与环境变量引用（`key_ref`），provider key 的值只存在于进程环境。`agent-worker` 运行时需要该 key；`nonoka-im` 管理台也用同一个环境变量展示 key readiness，生产部署应把同一 secret 注入这两个进程。Web 的 **Operator Console**（`/admin`）可创建/编辑/probe 模型、查看配额/用量、审计、MCP 与 Skill。默认 bootstrap 模型为 `deepseek-flash`，可用 `LLM_BOOTSTRAP_*` 覆盖。
 
 平台管理员通过 `AGENT_ADMIN_USER_IDS=<user-id>` 指定，启动时写入 OpenFGA `platform:global#admin`。注册用户后可重启 `nonoka-im` 让该用户获得平台管理权限：
 

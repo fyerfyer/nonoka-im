@@ -118,6 +118,8 @@ GET  /v1/models
 
 ### 2.2 移除 Bifrost
 
+状态：已完成。下面保留决策记录。
+
 决定：
 
 - 删除 Bifrost 作为 LLM gateway / 控制面；

@@ -643,7 +643,7 @@ export function AdminModels() {
             <p className="text-muted-foreground mt-1 max-w-2xl text-xs">
               OpenAI-compatible provider endpoints, key references, routing
               compatibility, pricing and which models agents may select.
-              Provider secrets stay in the gateway environment and are never
+              Provider secrets stay in the platform environment and are never
               displayed here.
             </p>
           </div>
@@ -793,8 +793,8 @@ export function AdminModels() {
                               !model.keyRef
                                 ? "This endpoint is configured without a key reference."
                                 : model.keyConfigured
-                                  ? "The key reference resolves in the gateway environment."
-                                  : "The key reference is not set in the gateway environment."
+                                  ? "The key reference resolves in the platform environment."
+                                  : "The key reference is not set in the platform environment."
                             }
                             className={cn(
                               "text-[9px]",

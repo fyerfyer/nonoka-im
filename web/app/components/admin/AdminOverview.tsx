@@ -267,7 +267,7 @@ export function AdminOverview() {
                     ? ` and ${missingKeys.length - 4} more`
                     : ""
                 }.`
-              : "All catalog key references resolve in the gateway environment."}
+              : "All catalog key references resolve in the platform environment."}
           </p>
         </div>
 

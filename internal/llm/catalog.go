@@ -194,12 +194,14 @@ func (s *Service) UpdateModel(ctx context.Context, userID int64, id uint64, upda
 		return nil, err
 	}
 	// Validate the final row, not just the patch, so a partial update cannot
-	// leave an invalid catalog entry.
-	merged := applyUpdate(*before, normalized)
-	if _, err := s.normalizeModel(merged); err != nil {
+	// leave an invalid catalog entry. Persist the normalized merged row so
+	// defaults (empty max_tokens_field, zero max_output_tokens, blank display
+	// name) are stored consistently instead of only validated in memory.
+	merged, err := s.normalizeModel(applyUpdate(*before, normalized))
+	if err != nil {
 		return nil, err
 	}
-	after, err := s.Store.UpdateModel(ctx, id, normalized)
+	after, err := s.Store.UpdateModel(ctx, id, modelUpdateFrom(merged))
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +336,22 @@ func normalizeUpdate(update domain.ModelUpdate) (domain.ModelUpdate, error) {
 		update.Icon = &v
 	}
 	return update, nil
+}
+
+func modelUpdateFrom(m domain.Model) domain.ModelUpdate {
+	return domain.ModelUpdate{
+		ModelKey: &m.ModelKey, Provider: &m.Provider,
+		BaseURL: &m.BaseURL, KeyRef: &m.KeyRef,
+		MaxTokensField: &m.MaxTokensField, ReasoningEffort: &m.ReasoningEffort,
+		DisplayName: &m.DisplayName, Icon: &m.Icon,
+		ContextWindow: &m.ContextWindow, MaxOutputTokens: &m.MaxOutputTokens,
+		SupportsTools: &m.SupportsTools, SupportsVision: &m.SupportsVision,
+		SupportsReasoning: &m.SupportsReasoning,
+		InputPricePerMTok: &m.InputPricePerMTok, OutputPricePerMTok: &m.OutputPricePerMTok,
+		InputCacheReadPricePerMTok: &m.InputCacheReadPricePerMTok,
+		Enabled:                    &m.Enabled, Curated: &m.Curated, Recommended: &m.Recommended,
+		SortOrder: &m.SortOrder,
+	}
 }
 
 func applyUpdate(m domain.Model, update domain.ModelUpdate) domain.Model {
