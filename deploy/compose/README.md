@@ -195,8 +195,27 @@ unexpected bursts. Raising `MSG_WORKERS` adds 50 connections per replica:
 2*50 + MSG_WORKERS*50 + agent_replicas*30 + bot_replicas*30 <= max_connections * 0.7
 ```
 
-At 4 msgworkers the total crosses the ~70% safety line (350 connections); at
-7 msgworkers even the hard 500-connection limit is exceeded. Either lower
+`make db-budget` (or `./scripts/db-budget.sh`) applies the formula to
+`configs/config.scale.yaml`, `configs/config.docker.yaml`,
+`configs/agent-worker.yaml` and `configs/bot-worker.yaml`. It prints per-process
+connections, the total, the 70% safety line, the PgBouncer server-pool math and
+exits non-zero when the total is over budget:
+
+```bash
+make db-budget
+./scripts/db-budget.sh --msgworker 8 --agent-worker 2 --bot-worker 2
+./scripts/db-budget.sh --profile docker --gateway 2 --msgworker 3
+```
+
+The script defaults to the scale profile (2 gateways, 3 msgworkers, 1 agent
+worker and 1 bot worker). It reads `POSTGRES_MAX_CONNECTIONS` (default `500`)
+and accepts `--gateway`, `--msgworker`, `--agent-worker`, `--bot-worker`,
+`--postgres-max-connections` and the `PGBOUNCER_*` flags shown by
+`./scripts/db-budget.sh --help`. The budget is the 70% safety line, so a
+deployment that fits `max_connections` but exceeds 70% still needs attention.
+
+At 4 msgworkers the total crosses the ~70% safety line (360 vs 350); at 7
+msgworkers even the hard 500-connection limit is exceeded. Either lower
 `max_open_conns`, raise `max_connections` (and the host memory), or put
 PgBouncer in front.
 
@@ -215,13 +234,22 @@ Rules of thumb:
   replicas run with `DB_MIGRATE=off`. This also prevents concurrent goose /
   `CREATE INDEX CONCURRENTLY` races during a cold start or rolling deploy.
 
+The optional `internal/metrics/dbpool` collector exposes
+`nonoka_db_pool_max_open_connections`, `open_connections`, `in_use_connections`,
+`idle_connections`, `wait_count_total` and `wait_duration_seconds_total` from
+`sql.DBStats`. It is nil-safe and not registered by default; a composition root
+wires it with `dbpool.RegisterPoolMetrics(reg, sqlDB, "gateway")`. Alert when
+`in_use_connections` stays at the max or `wait_count_total` grows: the process
+pool is then the bottleneck, before PostgreSQL itself.
+
 ### Optional PgBouncer
 
 The `pgbouncer` profile is opt-in and uses transaction pooling with
 `max_prepared_statements=200` for pgx/GORM. PgBouncer multiplexes many client
 connections onto a small server pool. Its settings are exposed as
 `PGBOUNCER_*` variables in `.env`; `pgbouncer.ini` documents the equivalent
-standalone configuration.
+standalone configuration. Formulas, pool math and 8/16 replica examples are in
+`docs/pgbouncer-sizing.md`.
 
 1. Apply migrations once with the default direct configuration:
    `make demo-scale` runs the one-shot `migrate` service before the gateways
@@ -235,8 +263,8 @@ standalone configuration.
        max_open_conns: 100
        max_idle_conns: 10
    ```
-   Both processes read this file. Keep the pool size at or below
-   `PGBOUNCER_MAX_CLIENT_CONN`.
+   Both processes read this file. Keep the sum of all process pools at or
+   below `PGBOUNCER_MAX_CLIENT_CONN` for each pooler instance.
 3. Point agent/bot workers at it without editing compose:
    ```bash
    WORKER_POSTGRES_DSN='host=pgbouncer user=nonoka password=nonoka dbname=nonoka port=6432 sslmode=disable' \
@@ -249,15 +277,48 @@ standalone configuration.
      psql -h 127.0.0.1 -p 6432 -U nonoka pgbouncer -c 'SHOW POOLS;'
    ```
 
-The profile keeps `PGBOUNCER_DEFAULT_POOL_SIZE=25` and
-`PGBOUNCER_MAX_DB_CONNECTIONS=100`, so one pooler never opens more than 100 real
-PostgreSQL connections even when the application pools are much larger. Scale
-the pooler count by adding instances, not by raising `default_pool_size`
-without checking the database budget.
+The profile keeps `PGBOUNCER_DEFAULT_POOL_SIZE=25`,
+`PGBOUNCER_RESERVE_POOL_SIZE=10` and `PGBOUNCER_MAX_DB_CONNECTIONS=100`.
+PgBouncer limits apply per pooler instance:
+
+```text
+per_pair_ceiling = min(default_pool_size + reserve_pool_size,
+                       max_db_connections,
+                       max_user_connections)
+pooler_servers   = pgbouncer_instances * per_pair_ceiling
+total_servers    = pooler_servers + direct migrations/admin/monitoring
+```
+
+`default_pool_size` is the server pool for each `(database, user)` pair, not a
+global number; with one `nonoka` database and one `nonoka` user there is one
+pair per instance. `reserve_pool_size` raises that pool only after
+`reserve_pool_timeout`; `max_db_connections` caps one database across users and
+`max_user_connections` caps one user across databases. `max_client_conn` limits
+client sockets, not PostgreSQL server connections. A PgBouncer value of `0`
+disables the corresponding cap.
+
+With the compose defaults the burst ceiling is 35 server connections per pair
+(25 + 10), below the 100 hard cap. One pooler therefore uses 35 real PostgreSQL
+connections under burst, two poolers use 70. Application pools can stay much
+larger because PgBouncer multiplexes clients onto the server pool; keep the sum
+of app pools below `pgbouncer_instances * max_client_conn` (1000 per pooler by
+default). `make db-budget` prints this math together with the direct-pool
+budget, for example:
+
+```bash
+PGBOUNCER_INSTANCES=2 make db-budget ARGS="--msgworker 16 --agent-worker 2 --bot-worker 2"
+```
+
+Do not route migrations through the pooler: the one-shot `migrate` service
+connects directly and counts against the 30% headroom, not against
+`PGBOUNCER_MAX_DB_CONNECTIONS`.
 
 If a driver reports duplicate/prepared-statement errors, keep
-`max_prepared_statements` enabled on PgBouncer >= 1.21; as a fallback use
-session pooling, at the cost of connection reuse.
+`max_prepared_statements` enabled on PgBouncer >= 1.21. If the driver still
+cannot use named prepared statements through transaction pooling, set pgx
+`default_query_exec_mode=exec` in the DSN (unnamed statements, no server-side
+prepared-statement cache). Session pooling is the last resort, at the cost of
+connection reuse.
 
 ## Kafka
 

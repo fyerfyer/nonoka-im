@@ -60,6 +60,11 @@ search-reindex:
 agent-bench:
 	@./scripts/agent-perf.sh
 
+.PHONY: db-budget
+# check PostgreSQL pool budget across app replicas and print PgBouncer sizing
+db-budget:
+	@./scripts/db-budget.sh $(ARGS)
+
 .PHONY: test-deps-up test-deps-down
 # start test dependencies (postgres, redis, kafka)
 test-deps-up:
