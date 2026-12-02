@@ -29,6 +29,8 @@ type QuotaStore interface {
 	UsageSeries(ctx context.Context, scope, key string, from, to time.Time) ([]domain.Usage, error)
 	TopUsage(ctx context.Context, day time.Time, scope, metric string, limit int) ([]domain.Usage, error)
 	RecordUsageEvent(ctx context.Context, day time.Time, event domain.UsageEvent) (bool, error)
+	RecordUsageLedger(ctx context.Context, day time.Time, event domain.UsageEvent) (bool, error)
+	AddUsageDeltas(ctx context.Context, deltas []domain.UsageDelta) error
 
 	EnqueueRunWithQuota(ctx context.Context, run *domain.AgentRun, day time.Time, retryAt time.Time, userLimits, agentLimits domain.QuotaLimits, maxSessionQueued, maxGlobalQueued int) (bool, *domain.QuotaError, error)
 	EnqueueRunsWithQuota(ctx context.Context, candidates []domain.EnqueueCandidate, day time.Time, retryAt time.Time, maxSessionQueued, maxGlobalQueued int) ([]domain.AdmissionResult, error)
@@ -70,6 +72,9 @@ type QuotaService struct {
 	Audit *audit.Service
 	Cfg   QuotaConfig
 	Loc   *time.Location
+	// UsageBuffer coalesces daily aggregate writes. Nil keeps the synchronous
+	// RecordUsageEvent path, which is useful for tests and small deployments.
+	UsageBuffer *UsageBuffer
 
 	mu      sync.Mutex
 	cache   map[string]quotaCacheEntry
@@ -315,7 +320,46 @@ func (s *QuotaService) ClaimRun(ctx context.Context, runID uint64, lease time.Du
 }
 
 func (s *QuotaService) RecordUsage(ctx context.Context, ev domain.UsageEvent) (bool, error) {
-	return s.Store.RecordUsageEvent(ctx, s.Day(time.Now()), ev)
+	day := s.Day(time.Now())
+	if s.UsageBuffer == nil {
+		return s.Store.RecordUsageEvent(ctx, day, ev)
+	}
+	inserted, err := s.Store.RecordUsageLedger(ctx, day, ev)
+	if err != nil || !inserted {
+		return inserted, err
+	}
+	deltas := []domain.UsageDelta{
+		{
+			Day: day, Scope: domain.QuotaScopeUser, ScopeKey: key(ev.ActorUserID),
+			InputTokens: int64(ev.InputTokens), OutputTokens: int64(ev.OutputTokens), CostUSD: ev.CostUSD,
+		},
+		{
+			Day: day, Scope: domain.QuotaScopeAgent, ScopeKey: key(ev.AgentID),
+			InputTokens: int64(ev.InputTokens), OutputTokens: int64(ev.OutputTokens), CostUSD: ev.CostUSD,
+		},
+	}
+	if err := s.UsageBuffer.AddBatch(ctx, deltas); err != nil {
+		if s.Cfg.Metrics != nil {
+			s.Cfg.Metrics.ObserveUsageBufferOverflow()
+		}
+		return inserted, fmt.Errorf("%w: usage buffer: %v", domain.ErrTransient, err)
+	}
+	return inserted, nil
+}
+
+// currentUsage returns the durable daily usage plus this process's unflushed
+// deltas. Budget checks must include the pending delta so a hot replica cannot
+// overshoot its own configured limit by a full flush interval.
+func (s *QuotaService) currentUsage(ctx context.Context, day time.Time, scope, scopeKey string) (domain.Usage, error) {
+	usage, err := s.Store.GetUsage(ctx, day, scope, scopeKey)
+	if err != nil {
+		return domain.Usage{}, err
+	}
+	pending := s.UsageBuffer.Pending(day, scope, scopeKey)
+	usage.InputTokens += pending.InputTokens
+	usage.OutputTokens += pending.OutputTokens
+	usage.CostUSD += pending.CostUSD
+	return usage, nil
 }
 
 func (s *QuotaService) Usage(ctx context.Context, scope, key string, days int) ([]domain.Usage, domain.Usage, error) {

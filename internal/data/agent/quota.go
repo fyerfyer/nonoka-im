@@ -226,8 +226,20 @@ func (s *Store) incrementDailyRuns(ctx context.Context, tx *gorm.DB, day time.Ti
 }
 
 // RecordUsageEvent persists one model call's usage exactly once and updates the
-// user/agent daily aggregates plus the run totals.
+// user/agent daily aggregates plus the run totals. It is the synchronous path
+// used by tests, the benchmark and deployments that disable usage buffering.
 func (s *Store) RecordUsageEvent(ctx context.Context, day time.Time, ev domain.UsageEvent) (bool, error) {
+	return s.recordUsage(ctx, day, ev, true)
+}
+
+// RecordUsageLedger persists the idempotent usage ledger entry and the run
+// totals without touching the hot agent_usage_daily rows. The caller is
+// responsible for flushing the daily aggregate through AddUsageDeltas.
+func (s *Store) RecordUsageLedger(ctx context.Context, day time.Time, ev domain.UsageEvent) (bool, error) {
+	return s.recordUsage(ctx, day, ev, false)
+}
+
+func (s *Store) recordUsage(ctx context.Context, day time.Time, ev domain.UsageEvent, aggregate bool) (bool, error) {
 	inserted := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.WithContext(ctx).Exec(`
@@ -245,21 +257,23 @@ func (s *Store) RecordUsageEvent(ctx context.Context, day time.Time, ev domain.U
 			return nil
 		}
 		inserted = true
-		scopes := []struct{ scope, key string }{
-			{domain.QuotaScopeUser, intKey(ev.ActorUserID)},
-			{domain.QuotaScopeAgent, intKey(ev.AgentID)},
-		}
-		for _, sc := range scopes {
-			if err := tx.WithContext(ctx).Exec(`
-				INSERT INTO agent_usage_daily (day, scope, scope_key, runs, input_tokens, output_tokens, cost_usd, updated_at)
-				VALUES (?, ?, ?, 0, ?, ?, ?, now())
-				ON CONFLICT (day, scope, scope_key) DO UPDATE SET
-					input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
-					output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens,
-					cost_usd = agent_usage_daily.cost_usd + EXCLUDED.cost_usd,
-					updated_at = now()
-			`, dayKey(day), sc.scope, sc.key, ev.InputTokens, ev.OutputTokens, ev.CostUSD).Error; err != nil {
-				return err
+		if aggregate {
+			scopes := []struct{ scope, key string }{
+				{domain.QuotaScopeUser, intKey(ev.ActorUserID)},
+				{domain.QuotaScopeAgent, intKey(ev.AgentID)},
+			}
+			for _, sc := range scopes {
+				if err := tx.WithContext(ctx).Exec(`
+					INSERT INTO agent_usage_daily (day, scope, scope_key, runs, input_tokens, output_tokens, cost_usd, updated_at)
+					VALUES (?, ?, ?, 0, ?, ?, ?, now())
+					ON CONFLICT (day, scope, scope_key) DO UPDATE SET
+						input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
+						output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens,
+						cost_usd = agent_usage_daily.cost_usd + EXCLUDED.cost_usd,
+						updated_at = now()
+				`, dayKey(day), sc.scope, sc.key, ev.InputTokens, ev.OutputTokens, ev.CostUSD).Error; err != nil {
+					return err
+				}
 			}
 		}
 		err := tx.WithContext(ctx).Exec(`
@@ -274,6 +288,57 @@ func (s *Store) RecordUsageEvent(ctx context.Context, day time.Time, ev domain.U
 		return err
 	})
 	return inserted, transientOrDomain(err)
+}
+
+// AddUsageDeltas applies one buffered batch of daily usage in a single
+// multi-row upsert. Rows are sorted by the conflict key so concurrent flushes
+// acquire row locks in the same order and cannot deadlock.
+func (s *Store) AddUsageDeltas(ctx context.Context, deltas []domain.UsageDelta) error {
+	if len(deltas) == 0 {
+		return nil
+	}
+	folded := make(map[string]domain.UsageDelta, len(deltas))
+	keys := make([]string, 0, len(deltas))
+	for _, delta := range deltas {
+		if delta.Scope == "" || delta.ScopeKey == "" {
+			continue
+		}
+		key := dayKey(delta.Day) + "\x00" + delta.Scope + "\x00" + delta.ScopeKey
+		current, ok := folded[key]
+		if !ok {
+			current = domain.UsageDelta{
+				Day: delta.Day, Scope: delta.Scope, ScopeKey: delta.ScopeKey,
+			}
+			keys = append(keys, key)
+		}
+		current.InputTokens += delta.InputTokens
+		current.OutputTokens += delta.OutputTokens
+		current.CostUSD += delta.CostUSD
+		folded[key] = current
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+
+	var query strings.Builder
+	query.WriteString(`INSERT INTO agent_usage_daily (day, scope, scope_key, runs, input_tokens, output_tokens, cost_usd, updated_at) VALUES `)
+	args := make([]any, 0, len(keys)*6)
+	for i, key := range keys {
+		if i > 0 {
+			query.WriteString(",")
+		}
+		delta := folded[key]
+		query.WriteString("(?, ?, ?, 0, ?, ?, ?, now())")
+		args = append(args, dayKey(delta.Day), delta.Scope, delta.ScopeKey,
+			delta.InputTokens, delta.OutputTokens, delta.CostUSD)
+	}
+	query.WriteString(` ON CONFLICT (day, scope, scope_key) DO UPDATE SET
+		input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
+		output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens,
+		cost_usd = agent_usage_daily.cost_usd + EXCLUDED.cost_usd,
+		updated_at = now()`)
+	return transientOrDomain(s.db.WithContext(ctx).Exec(query.String(), args...).Error)
 }
 
 func dayKey(t time.Time) string {

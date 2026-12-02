@@ -97,8 +97,9 @@ services:
       retries: 20
     networks: [nonoka]
   # One-shot topic bootstrap. kafka-topics is idempotent: it creates missing
-  # topics and only ever increases partition counts. Keep KAFKA_NUM_PARTITIONS in
-  # sync with data.kafka.partitions in configs/config.scale.yaml.
+  # topics and only ever increases partition counts. Keep KAFKA_IM_PARTITIONS in
+  # sync with data.kafka.partitions in configs/config.scale.yaml. An empty
+  # KAFKA_IM_PARTITIONS falls back to KAFKA_NUM_PARTITIONS, then 12.
   kafka-init:
     image: confluentinc/cp-kafka:7.5.0
     depends_on:
@@ -106,6 +107,8 @@ services:
     environment:
       KAFKA_BOOTSTRAP: kafka:19092
       KAFKA_TOPICS: ${KAFKA_TOPICS:-im-messages im-messages-dlq im-messages-dlq-parked agent-events agent-events-dlq agent-events-dlq-parked}
+      KAFKA_IM_PARTITIONS: ${KAFKA_IM_PARTITIONS:-}
+      KAFKA_AGENT_EVENT_PARTITIONS: ${KAFKA_AGENT_EVENT_PARTITIONS:-64}
       KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
       KAFKA_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR:-1}
       # Unset means: 2 when RF >= 2, otherwise 1. Override explicitly in HA.

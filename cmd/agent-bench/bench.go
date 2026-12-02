@@ -29,6 +29,7 @@ type report struct {
 	QuotaClaim       bool             `json:"quota_claim,omitempty"`
 	BatchClaim       bool             `json:"batch_claim,omitempty"`
 	BatchSize        int              `json:"batch_size,omitempty"`
+	BufferedUsage    bool             `json:"buffered_usage,omitempty"`
 	BenchID          string           `json:"bench_id"`
 	Runs             int              `json:"runs"`
 	Polls            int              `json:"polls,omitempty"`
@@ -63,15 +64,16 @@ type report struct {
 
 func newReport(cfg config) *report {
 	rep := &report{
-		Mode:        cfg.mode,
-		HotAgent:    cfg.hotAgent,
-		QuotaClaim:  cfg.quota && cfg.mode == "claim",
-		BatchClaim:  cfg.batchClaim && cfg.mode == "claim",
-		BatchSize:   cfg.batchSize,
-		Runs:        cfg.runs,
-		Concurrency: cfg.concurrency,
-		Cleanup:     cfg.cleanup,
-		StartedAt:   time.Now().UTC(),
+		Mode:          cfg.mode,
+		HotAgent:      cfg.hotAgent,
+		QuotaClaim:    cfg.quota && cfg.mode == "claim",
+		BatchClaim:    cfg.batchClaim && cfg.mode == "claim",
+		BatchSize:     cfg.batchSize,
+		BufferedUsage: cfg.buffer && cfg.mode == "usage",
+		Runs:          cfg.runs,
+		Concurrency:   cfg.concurrency,
+		Cleanup:       cfg.cleanup,
+		StartedAt:     time.Now().UTC(),
 	}
 	if cfg.mode == "poll" {
 		rep.Polls = cfg.polls
@@ -200,7 +202,7 @@ func percentile(sorted []time.Duration, p float64) time.Duration {
 
 func printHumanReport(w io.Writer, rep *report) {
 	fmt.Fprintf(w, "scenario:   %s\n", rep.Scenario)
-	fmt.Fprintf(w, "mode:       %s (hot_agent=%t, quota_claim=%t, batch_claim=%t)\n", rep.Mode, rep.HotAgent, rep.QuotaClaim, rep.BatchClaim)
+	fmt.Fprintf(w, "mode:       %s (hot_agent=%t, quota_claim=%t, batch_claim=%t, buffered_usage=%t)\n", rep.Mode, rep.HotAgent, rep.QuotaClaim, rep.BatchClaim, rep.BufferedUsage)
 	fmt.Fprintf(w, "runs:       %d  concurrency: %d  polls: %d\n", rep.Runs, rep.Concurrency, rep.Polls)
 	if rep.SeedMS > 0 {
 		fmt.Fprintf(w, "seed:       %.1f ms\n", rep.SeedMS)

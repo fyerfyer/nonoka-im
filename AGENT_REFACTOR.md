@@ -1,7 +1,7 @@
 # AGENT_REFACTOR — Agent 高并发与横向扩展
 
 Status: living document  
-Last updated: 2026-12-01  
+Last updated: 2026-12-02  
 Scope: `cmd/agent-worker`、`internal/agent`、`internal/realtime`、`internal/gateway`、`internal/llm`、`pkg/sdk`、`pkg/botsdk`、Kafka / PostgreSQL / Redis / OpenFGA / MCP 相关部署
 
 ---
@@ -18,15 +18,15 @@ Agent 子域现在已经具备“多副本运行”的基础：
 - run event streaming 已做 per-user batch、Gateway stream lane 和 Redis replay；
 - `make demo-scale` 已验证 2 个 agent-worker replica 均 healthy。
 
-但“开很多 worker 集群扛高并发”仍受以下限制：
+上述限制已在 Phase 1/2 收敛（2026-12-02）：
 
-1. **LLM provider / 可选 OpenAI-compatible gateway 的并发与 429**；
-2. **Kafka `agent-events` partition 数**；
-3. **PostgreSQL 历史数据增长和 claim 写入压力**；
-4. **Agent Worker 向多个 Gateway 静态广播**；
-5. **Redis Cluster 下 run event Lua 的跨 slot 问题**；
-6. **每副本重复执行的后台维护任务**；
-7. **per-agent / per-user 配额硬上限**。
+1. provider 有 per-endpoint 并发上限、429/5xx circuit breaker 和 `Retry-After` 冷却；
+2. `agent-events` 默认 64 分区，topic 增长只增不减；
+3. PostgreSQL 有 retention/归档、usage buffer、runtime cache 和 pool 指标；
+4. Agent Worker 已接 GatewayRouter；
+5. run event Lua 使用 hash tag，Redis Cluster 兼容；
+6. 后台维护任务通过 PG advisory lock 每 pass 选一个副本；
+7. per-agent / per-user 配额仍是硬上限，provider 限额仍是外部硬约束。
 
 本文件记录当前已完成内容、后续决策和分阶段实施计划。
 
@@ -256,7 +256,7 @@ agent:run:{<runID>}:events
 
 ### P0-3 Kafka partition 数与 worker 副本数
 
-当前 `agent-events` 默认 12 分区。
+状态：已完成。`agent-events` 默认 64 分区，`EnsureTopicAtLeast` 只增不减，agent-worker 支持 fake runtime 副本压测。
 
 Kafka consumer group 的并行度上限是 partition 数：
 
@@ -279,6 +279,8 @@ Kafka consumer group 的并行度上限是 partition 数：
 - broker CPU / 网络 / rebalance 稳定。
 
 ### P0-4 PostgreSQL 历史数据治理
+
+状态：已完成基础能力。`DeleteExpiredTerminalRuns` / `DeleteUsageEventsBefore` / `ReconcileUsageDaily` + maintenance leader + 可选 NDJSON.gz 归档；分区仍按 `docs/agent-retention.md` 的阈值后置。
 
 现状：
 
@@ -358,6 +360,8 @@ Kafka consumer group 的并行度上限是 partition 数：
 
 ### P0-6 PgBouncer + 每副本 DB pool 核算
 
+状态：已完成工具与指标。`make db-budget` 核算连接预算；gateway/agent-worker 暴露 `sql.DBStats` pool 指标；PgBouncer profile 保留 transaction pooling + prepared statements。
+
 现状：
 
 - `configs/agent-worker.yaml` 默认 `max_open_conns=30`、`max_idle_conns=5`；
@@ -389,6 +393,8 @@ sum(service replicas × max_open_conns) + admin reserve < PG max_connections
 
 ### P1-1 OpenAI-compatible provider 容量 / 429 策略
 
+状态：已完成。provider guard 支持 per-endpoint 并发上限、最终 429/5xx circuit breaker、`Retry-After` 冷却；Eino 内建重试保持关闭。
+
 替换原 Bifrost 容量项。
 
 需要确认：
@@ -414,6 +420,8 @@ sum(service replicas × max_open_conns) + admin reserve < PG max_connections
 
 ### P1-2 每副本重复的后台任务
 
+状态：已完成。MCP health、reply reconcile、audit/agent retention、usage reconcile 通过 `internal/agent/maintenance` 的 per-pass PG advisory lock 选一个副本；本地 MCP janitor 和 group invalidation subscriber 仍每副本运行。
+
 当前每副本可能运行：
 
 - `mcpAdmin.HealthCheckLoop`；
@@ -437,6 +445,8 @@ Bifrost 移除后：
 
 ### P1-3 usage / quota 行锁
 
+状态：已完成。ledger 同步写，daily aggregate 由 `UsageBuffer` 1s/512 key 批量 upsert；预算检查包含 pending；每日 ledger 对账。
+
 当前每个 model turn 仍写：
 
 - `agent_usage_events`；
@@ -456,6 +466,8 @@ Bifrost 移除后：
 
 ### P1-4 Agent runtime config cache
 
+状态：已完成。`internal/agent/runtimecache` 缓存 agent/version/model/MCP；管理端写操作通过 Redis pub/sub 失效。
+
 每个 run 仍查询：
 
 - `GetAgent`；
@@ -473,6 +485,8 @@ Bifrost 移除后：
 
 ### P1-5 OpenFGA 多副本 + 短 TTL authz cache
 
+状态：已完成。cache 可配置 TTL/容量，Redis pub/sub 跨副本失效，Prometheus collector 暴露命中/驱逐/条目数。
+
 - OpenFGA 多副本共享 DB；
 - 对 `CanAccessTopic` / `CanUseAgent` 做短 TTL cache；
 - 权限撤销必须主动失效或使用很短 TTL；
@@ -480,6 +494,8 @@ Bifrost 移除后：
 - 压测 OpenFGA p99、连接数、缓存命中率。
 
 ### P1-6 MCP 连接和外部工具并发
+
+状态：已完成。Provider 增加 global/per-server semaphore、per-server circuit breaker 和 inflight/error/circuit metrics；写工具继续走 approval。
 
 每个 agent-worker 副本：
 
@@ -583,24 +599,39 @@ Bifrost 移除后：
 
 可与 Phase 0 并行的小项：
 
-- [ ] `feat/agent-gateway-router`：Agent Worker 接 GatewayRouter；
-- [ ] `fix/realtime-redis-cluster`：run event hash tag + Cluster 测试；
-- [ ] `perf/http-transport-pools`：统一 HTTP Transport。
+- [x] `feat/agent-gateway-router`：Agent Worker 接 GatewayRouter；
+- [x] `fix/realtime-redis-cluster`：run event hash tag + Cluster 测试；
+- [x] `perf/http-transport-pools`：统一 HTTP Transport。
 
 随后：
 
-- [ ] `perf/kafka-partitions`：64/128 分区 + 副本压测；
-- [ ] `perf/agent-retention`：retention/归档；分区评估；
-- [ ] `chore/pgbouncer-sizing`：PgBouncer + pool 核算。
+- [x] `perf/kafka-partitions`：64/128 分区 + 副本压测入口；
+- [x] `perf/agent-retention`：retention/归档；分区评估；
+- [x] `chore/pgbouncer-sizing`：PgBouncer + pool 核算。
 
 ### Phase 2：P1 稳定性
 
-- [ ] `perf/agent-usage-buffer`；
-- [ ] `perf/agent-runtime-cache`；
-- [ ] `chore/agent-maintenance-leader`；
-- [ ] `perf/openfga-authz-cache`；
-- [ ] `perf/mcp-concurrency`；
-- [ ] provider 429 / 容量策略。
+- [x] `perf/agent-usage-buffer`；
+- [x] `perf/agent-runtime-cache`；
+- [x] `chore/agent-maintenance-leader`；
+- [x] `perf/openfga-authz-cache`；
+- [x] `perf/mcp-concurrency`；
+- [x] provider 429 / 容量策略。
+
+### Phase 1/2 实现补充（2026-12-02）
+
+- Kafka：`agent-events` 默认 64 分区；`EnsureTopicAtLeast` 只增不减；`kafka-init` 支持 IM 12 / agent 64 的 per-topic 配置。`make agent-replica-bench REPLICAS=4` 会用 `AGENT_FAKE_RUNTIME=1` 启动 scale stack，并打印 topic/consumer-group 视图，便于 4/8/16 副本验证。
+- Usage：`agent_usage_events` 继续同步写 ledger，`agent_usage_daily` 改为 1s/512 key 聚合 flush；预算检查包含本副本 pending delta；maintenance 每天用 ledger 对账昨日聚合。
+- Runtime cache：agent/version/model/MCP 短 TTL 缓存 + Redis pub/sub 失效；管理端 publish/status/delete、MCP registry、model catalog 写入会广播失效。
+- Maintenance：MCP health、reply reconcile、audit retention、agent retention、usage reconcile 改为每次 pass 抢 PG advisory lock；sweeper 继续独立 leader。
+- OpenFGA：cache 配置化、容量上限、Redis 跨副本失效、Prometheus collector。
+- MCP：全局/每 server 并发 semaphore + per-server circuit breaker + metrics。
+- Provider：每 provider+baseURL+model 并发上限、最终 429/5xx circuit breaker、`Retry-After` 冷却；Eino 重试仍关闭。
+- Retention：终态 run 默认 180 天、usage ledger 365 天；支持 dry-run、NDJSON.gz 归档、usage 对账；分区阈值和 DDL 见 `docs/agent-retention.md`。
+- PgBouncer：`make db-budget` 核算连接预算；gateway/agent-worker 暴露 `sql.DBStats` pool 指标。
+- Bot SDK：`pkg/botsdk` 默认 tuned transport、可配置 retry/backoff、Stream stats、Webhook `MaxInFlight`；`pkg/sdk` 修复 heartbeat（seq 0）被 RunStream 去重丢弃的问题。
+- Bench：hot-agent c32 usage 从约 360/s、p99 502ms 提升到约 737/s、p99 264ms（本机 PostgreSQL，包含一次 flush，非生产 SLA）。
+- 验收：`make demo` + Playwright 完成注册、Agent 创建/发布、真实 DeepSeek 回复；DB 中 run 与 user/agent daily usage 一致。`make agent-replica-bench REPLICAS=2` 验证 64 分区 + 2 个 healthy agent-worker 副本及 consumer group 分配。
 
 ### Phase 3：P2 多租户 / 多集群
 
@@ -687,11 +718,16 @@ Bifrost 移除后：
 
 ### DB / Redis / MCP
 
-- PG pool in use / wait
+- `nonoka_db_pool_in_use_connections` / `nonoka_db_pool_wait_count_total`
 - claim lock waits
 - autovacuum lag / table size
 - Redis memory / evictions
-- MCP p99 / inflight / errors
+- `nonoka_agent_usage_buffer_pending`
+- `nonoka_agent_runtime_cache_hits_total` / `entries`
+- `nonoka_agent_provider_inflight` / `provider_circuit_open`
+- `nonoka_agent_mcp_inflight_calls` / `mcp_circuit_open`
+- `nonoka_agent_maintenance_leader` / `last_success_timestamp`
+- `nonoka_openfga_cache_hits_total` / `entries`
 
 ---
 
@@ -769,14 +805,22 @@ Bifrost 移除后：
 - `internal/agent/executor/executor.go`
 - `internal/agent/sweeper/sweeper.go`
 - `internal/agent/app/quota.go`
+- `internal/agent/app/usage_buffer.go`
+- `internal/agent/app/retention.go`
 - `internal/agent/app/reply_reconciler.go`
 - `internal/agent/app/harness.go`
+- `internal/agent/runtimecache/`
+- `internal/agent/maintenance/`
+- `internal/agent/fakeruntime/`
 - `internal/data/agent/agent.go`
 - `internal/data/agent/quota.go`
+- `internal/data/agent/retention.go`
+- `internal/data/agent/lock.go`
 - `internal/data/agent/reply_reconcile.go`
 - `internal/data/migrations/026_agent_queue_concurrency.sql`
 - `internal/data/migrations/027_agent_reply_reconcile.sql`
 - `internal/data/migrations/028_agent_runs_analyze.sql`
+- `internal/data/migrations/030_agent_retention.sql`
 
 ### Streaming / gateway
 
@@ -816,7 +860,11 @@ Bifrost 移除后：
 
 - `cmd/agent-bench/`
 - `scripts/agent-perf.sh`
+- `scripts/agent-replica-bench.sh`
+- `scripts/db-budget.sh`
 - `docs/agent-concurrency-2026-12.md`
+- `docs/agent-retention.md`
+- `docs/pgbouncer-sizing.md`
 - `AGENT_REFACTOR.md`
 
 ---
@@ -844,18 +892,18 @@ Bifrost 移除后：
 
 ---
 
-## 14. 待确认
+## 14. 已确认默认值（2026-12-02）
 
-- [ ] provider 列表：只 DeepSeek，还是预留多个 OpenAI-compatible endpoint；
-- [ ] 月度 budget 粒度：per-agent / per-user / global；
-- [ ] retention 天数：90 / 120 / 180；
-- [ ] 是否启用 Redis token bucket；
-- [ ] 是否需要可选 OpenAI-compatible gateway（LiteLLM/Higress）；
-- [ ] 目标副本数：4 / 8 / 16；
-- [ ] 目标 Kafka 分区数：64 / 128。
+- [x] provider：继续以 OpenAI-compatible 协议为准，可配置多个 endpoint；
+- [x] 月度 budget：per-user + per-agent；
+- [x] retention：runs 180 天、usage ledger 365 天、turns 默认不单独删除；
+- [x] Redis token bucket：保留可选，默认关闭，provider 429/circuit 为兜底；
+- [x] 可选 OpenAI-compatible gateway：保留为部署选项，不作为代码依赖；
+- [x] 目标副本数：8，压测覆盖 4/8/16；
+- [x] 目标 Kafka 分区数：agent-events 64，128 作为压测选项。
 
 ---
 
 ## 15. 一句话
 
-Agent Worker 已能安全多副本；接下来先把 LLM 控制面从 Bifrost 收敛到 OpenAI-compatible direct provider，再补 GatewayRouter、Redis Cluster hash tag、Kafka 分区、PG retention、HTTP 连接池和 PgBouncer。单个热门 Agent 的并发仍由 per-agent 配额和 provider 限额决定，不能靠无限加 worker 解决。
+Agent Worker 已能安全多副本；GatewayRouter、Redis Cluster hash tag、Kafka 64 分区、HTTP 连接池、PG retention、usage buffer、runtime cache、maintenance leader、OpenFGA cache、provider/MCP capacity guard 和 PgBouncer 预算均已落地。单个热门 Agent 的并发仍由 per-agent 配额和 provider 限额决定，不能靠无限加 worker 解决。

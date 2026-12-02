@@ -31,12 +31,37 @@ type Metrics struct {
 	QueueWait              prometheus.Histogram
 	RunFailuresTotal       *prometheus.CounterVec
 	MCPServerUp            *prometheus.GaugeVec
+	MCPInflight            *prometheus.GaugeVec
+	MCPCallsTotal          *prometheus.CounterVec
+	MCPCallDuration        *prometheus.HistogramVec
+	MCPCircuitOpen         *prometheus.GaugeVec
 	ClaimBatchSize         prometheus.Histogram
 	ClaimBatchDuration     prometheus.Histogram
 	ProviderRequestsTotal  *prometheus.CounterVec
 	ProviderRetriesTotal   *prometheus.CounterVec
 	ProviderLatency        *prometheus.HistogramVec
+	ProviderInflight       *prometheus.GaugeVec
+	ProviderAcquireWait    *prometheus.HistogramVec
+	ProviderCircuitOpen    *prometheus.GaugeVec
 	RateLimitRejectedTotal *prometheus.CounterVec
+
+	UsageBufferPending     prometheus.Gauge
+	UsageBufferFlushBatch  prometheus.Histogram
+	UsageBufferFlushDur    prometheus.Histogram
+	UsageBufferFlushErrors prometheus.Counter
+	UsageBufferOverflow    prometheus.Counter
+
+	RuntimeCacheHits      *prometheus.CounterVec
+	RuntimeCacheMisses    *prometheus.CounterVec
+	RuntimeCacheEntries   prometheus.Gauge
+	RuntimeCacheEvictions prometheus.Counter
+	RuntimeCacheInvalid   *prometheus.CounterVec
+
+	MaintenanceLeader      *prometheus.GaugeVec
+	MaintenanceDuration    *prometheus.HistogramVec
+	MaintenanceLastSuccess *prometheus.GaugeVec
+	MaintenanceErrors      *prometheus.CounterVec
+	RetentionDeletedTotal  *prometheus.CounterVec
 }
 
 func New() *Metrics {
@@ -122,6 +147,22 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_server_up",
 			Help: "MCP server health (1 healthy, 0 unhealthy/needs_auth).",
 		}, []string{"server"}),
+		MCPInflight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_inflight_calls",
+			Help: "In-flight MCP tool calls by server.",
+		}, []string{"server"}),
+		MCPCallsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_calls_total",
+			Help: "MCP tool calls by server and terminal status.",
+		}, []string{"server", "status"}),
+		MCPCallDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_call_duration_seconds",
+			Help: "MCP tool call duration by server.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 12),
+		}, []string{"server"}),
+		MCPCircuitOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_circuit_open",
+			Help: "Per-server MCP circuit breaker state (1 open, 0 closed).",
+		}, []string{"server"}),
 		ClaimBatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_size",
 			Help: "Number of runs claimed in one transaction.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64},
@@ -142,17 +183,97 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "provider_latency_seconds",
 			Help: "Provider round-trip latency by provider and model.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14),
 		}, []string{"provider", "model"}),
+		ProviderInflight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_inflight",
+			Help: "In-flight direct provider requests by provider and model.",
+		}, []string{"provider", "model"}),
+		ProviderAcquireWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_acquire_wait_seconds",
+			Help: "Time spent waiting for a provider concurrency slot.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
+		}, []string{"provider", "model"}),
+		ProviderCircuitOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_circuit_open",
+			Help: "Provider circuit state (1 open/half-open, 0 closed).",
+		}, []string{"provider", "model"}),
 		RateLimitRejectedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "rate_limit_rejected_total",
 			Help: "Runs rejected by the optional per-agent Redis rate limiter.",
 		}, []string{"reason"}),
+		UsageBufferPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_pending",
+			Help: "Daily usage aggregate keys buffered in this process.",
+		}),
+		UsageBufferFlushBatch: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_batch_size",
+			Help: "Usage aggregate keys written by one flush.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024},
+		}),
+		UsageBufferFlushDur: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_duration_seconds",
+			Help: "Duration of one usage aggregate flush.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
+		}),
+		UsageBufferFlushErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_errors_total",
+			Help: "Failed usage aggregate flushes.",
+		}),
+		UsageBufferOverflow: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_overflow_total",
+			Help: "Usage writes rejected because the pending buffer could not be drained.",
+		}),
+		RuntimeCacheHits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_hits_total",
+			Help: "Agent runtime cache hits by kind.",
+		}, []string{"kind"}),
+		RuntimeCacheMisses: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_misses_total",
+			Help: "Agent runtime cache misses by kind.",
+		}, []string{"kind"}),
+		RuntimeCacheEntries: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_entries",
+			Help: "Entries held by the agent runtime cache.",
+		}),
+		RuntimeCacheEvictions: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_evictions_total",
+			Help: "Agent runtime cache entries evicted by size.",
+		}),
+		RuntimeCacheInvalid: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_invalidations_total",
+			Help: "Agent runtime cache invalidation messages by scope.",
+		}, []string{"scope"}),
+		MaintenanceLeader: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_leader",
+			Help: "Whether this process ran a maintenance task in the last interval.",
+		}, []string{"task"}),
+		MaintenanceDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_duration_seconds",
+			Help: "Duration of one maintenance task pass.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
+		}, []string{"task"}),
+		MaintenanceLastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_last_success_timestamp",
+			Help: "Unix timestamp of the last successful maintenance pass.",
+		}, []string{"task"}),
+		MaintenanceErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_errors_total",
+			Help: "Failed maintenance task passes.",
+		}, []string{"task"}),
+		RetentionDeletedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "retention_deleted_total",
+			Help: "Rows deleted by agent retention by table.",
+		}, []string{"table"}),
 	}
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
-		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
-		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal)
+		m.MCPServerUp, m.MCPInflight, m.MCPCallsTotal, m.MCPCallDuration, m.MCPCircuitOpen,
+		m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
+		m.ProviderRetriesTotal, m.ProviderLatency, m.ProviderInflight, m.ProviderAcquireWait,
+		m.ProviderCircuitOpen, m.RateLimitRejectedTotal,
+		m.UsageBufferPending, m.UsageBufferFlushBatch, m.UsageBufferFlushDur,
+		m.UsageBufferFlushErrors, m.UsageBufferOverflow,
+		m.RuntimeCacheHits, m.RuntimeCacheMisses, m.RuntimeCacheEntries,
+		m.RuntimeCacheEvictions, m.RuntimeCacheInvalid,
+		m.MaintenanceLeader, m.MaintenanceDuration, m.MaintenanceLastSuccess,
+		m.MaintenanceErrors, m.RetentionDeletedTotal)
 	return m
 }
 
@@ -230,6 +351,45 @@ func (m *Metrics) SetMCPHealth(server, status string) {
 	m.MCPServerUp.WithLabelValues(server).Set(value)
 }
 
+// IncMCPInflight records one started MCP tool call.
+func (m *Metrics) IncMCPInflight(server string) {
+	if m == nil {
+		return
+	}
+	m.MCPInflight.WithLabelValues(server).Inc()
+}
+
+// DecMCPInflight records one finished MCP tool call.
+func (m *Metrics) DecMCPInflight(server string) {
+	if m == nil {
+		return
+	}
+	m.MCPInflight.WithLabelValues(server).Dec()
+}
+
+// ObserveMCPCall records one MCP tool call result. Labels stay bounded to the
+// server name and a small status set (ok, error, timeout, canceled, busy,
+// circuit_open).
+func (m *Metrics) ObserveMCPCall(server, status string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.MCPCallsTotal.WithLabelValues(server, status).Inc()
+	m.MCPCallDuration.WithLabelValues(server).Observe(seconds)
+}
+
+// SetMCPCircuitOpen records whether the per-server circuit is open.
+func (m *Metrics) SetMCPCircuitOpen(server string, open bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if open {
+		value = 1
+	}
+	m.MCPCircuitOpen.WithLabelValues(server).Set(value)
+}
+
 // ObserveRunFailure records a terminal failure class/code.
 func (m *Metrics) ObserveRunFailure(class, code string) {
 	if m == nil {
@@ -262,10 +422,144 @@ func (m *Metrics) ObserveProviderLatency(provider, model string, seconds float64
 	m.ProviderLatency.WithLabelValues(provider, model).Observe(seconds)
 }
 
+// IncProviderInflight records one provider request entering the capacity guard.
+func (m *Metrics) IncProviderInflight(provider, model string) {
+	if m == nil {
+		return
+	}
+	m.ProviderInflight.WithLabelValues(provider, model).Inc()
+}
+
+// DecProviderInflight records one provider request leaving the capacity guard.
+func (m *Metrics) DecProviderInflight(provider, model string) {
+	if m == nil {
+		return
+	}
+	m.ProviderInflight.WithLabelValues(provider, model).Dec()
+}
+
+// ObserveProviderAcquireWait records time spent waiting for a concurrency slot.
+func (m *Metrics) ObserveProviderAcquireWait(provider, model string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.ProviderAcquireWait.WithLabelValues(provider, model).Observe(seconds)
+}
+
+// SetProviderCircuitOpen records the circuit breaker state for one endpoint.
+func (m *Metrics) SetProviderCircuitOpen(provider, model string, open bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if open {
+		value = 1
+	}
+	m.ProviderCircuitOpen.WithLabelValues(provider, model).Set(value)
+}
+
 // ObserveRateLimitDenied records one local rate-limit rejection.
 func (m *Metrics) ObserveRateLimitDenied(reason string) {
 	if m == nil {
 		return
 	}
 	m.RateLimitRejectedTotal.WithLabelValues(reason).Inc()
+}
+
+// SetUsageBufferPending records the number of buffered aggregate keys.
+func (m *Metrics) SetUsageBufferPending(size int) {
+	if m == nil {
+		return
+	}
+	m.UsageBufferPending.Set(float64(size))
+}
+
+// ObserveUsageFlush records one usage aggregate flush.
+func (m *Metrics) ObserveUsageFlush(size int, seconds float64, failed bool) {
+	if m == nil {
+		return
+	}
+	m.UsageBufferFlushBatch.Observe(float64(size))
+	m.UsageBufferFlushDur.Observe(seconds)
+	if failed {
+		m.UsageBufferFlushErrors.Inc()
+	}
+}
+
+// ObserveUsageFlushError records a detached flush failure.
+func (m *Metrics) ObserveUsageFlushError() {
+	if m == nil {
+		return
+	}
+	m.UsageBufferFlushErrors.Inc()
+}
+
+// ObserveUsageBufferOverflow records a rejected usage write.
+func (m *Metrics) ObserveUsageBufferOverflow() {
+	if m == nil {
+		return
+	}
+	m.UsageBufferOverflow.Inc()
+}
+
+// ObserveRuntimeCache records a cache hit/miss and current size.
+func (m *Metrics) ObserveRuntimeCache(kind string, hit bool, entries int) {
+	if m == nil {
+		return
+	}
+	if hit {
+		m.RuntimeCacheHits.WithLabelValues(kind).Inc()
+	} else {
+		m.RuntimeCacheMisses.WithLabelValues(kind).Inc()
+	}
+	m.RuntimeCacheEntries.Set(float64(entries))
+}
+
+// ObserveRuntimeCacheEviction records one size-driven eviction.
+func (m *Metrics) ObserveRuntimeCacheEviction() {
+	if m == nil {
+		return
+	}
+	m.RuntimeCacheEvictions.Inc()
+}
+
+// ObserveRuntimeCacheInvalidation records an invalidation scope.
+func (m *Metrics) ObserveRuntimeCacheInvalidation(scope string) {
+	if m == nil {
+		return
+	}
+	m.RuntimeCacheInvalid.WithLabelValues(scope).Inc()
+}
+
+// SetMaintenanceLeader records whether this process ran a task pass.
+func (m *Metrics) SetMaintenanceLeader(task string, leader bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if leader {
+		value = 1
+	}
+	m.MaintenanceLeader.WithLabelValues(task).Set(value)
+}
+
+// ObserveMaintenance records one maintenance pass.
+func (m *Metrics) ObserveMaintenance(task string, seconds float64, err error) {
+	if m == nil {
+		return
+	}
+	m.MaintenanceDuration.WithLabelValues(task).Observe(seconds)
+	if err != nil {
+		m.MaintenanceErrors.WithLabelValues(task).Inc()
+		return
+	}
+	m.MaintenanceLastSuccess.WithLabelValues(task).SetToCurrentTime()
+}
+
+// ObserveRetentionDeleted records deleted rows by table.
+func (m *Metrics) ObserveRetentionDeleted(table string, rows int64) {
+	if m == nil || rows <= 0 {
+		return
+	}
+	m.RetentionDeletedTotal.WithLabelValues(table).Add(float64(rows))
 }

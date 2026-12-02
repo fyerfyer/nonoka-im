@@ -22,6 +22,10 @@ services:
       OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
       OPENFGA_MODEL_ID: ${OPENFGA_MODEL_ID:-}
       OPENFGA_API_TOKEN: ${OPENFGA_API_TOKEN:-nonoka-openfga-dev-key}
+      OPENFGA_CACHE_TTL: ${OPENFGA_CACHE_TTL:-30s}
+      OPENFGA_CACHE_DENY_TTL: ${OPENFGA_CACHE_DENY_TTL:-2s}
+      OPENFGA_CACHE_MAX_ENTRIES: ${OPENFGA_CACHE_MAX_ENTRIES:-100000}
+      OPENFGA_CACHE_DISABLED: ${OPENFGA_CACHE_DISABLED:-false}
       # This must match the agent worker so bot send tokens are accepted.
       AGENT_WORKER_JWT_SECRET: ${AGENT_WORKER_JWT_SECRET:-nonoka-local-agent-worker-jwt-secret-change-me}
       # Encrypts per-agent/bot credentials at rest; every writer must agree.

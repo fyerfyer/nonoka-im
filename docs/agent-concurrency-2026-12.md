@@ -5,9 +5,10 @@ baseline, and the `cmd/agent-bench` / `scripts/agent-perf.sh` tooling used to
 compare changes. It is a lab document, not a production SLA.
 
 Status: Phase 1/2 queue work (bounded scan, batch claim/enqueue, sweeper
-leader, quota cache), reply receipt decoupling and stream batching are
-implemented on `feat/agent-concurrency`. Usage buffering is the remaining
-Phase 2 item and is marked below.
+leader, quota cache), reply receipt decoupling, stream batching and usage
+aggregate buffering are implemented. Runtime config caching, maintenance
+leadership, provider/MCP capacity guards and retention are covered by
+`AGENT_REFACTOR.md` and their focused tests.
 
 The measured path is only the PostgreSQL admission/queue work:
 
@@ -235,8 +236,12 @@ far from being reached. The local probe saw hot-agent claims at ~129/s (c8)
 versus ~292/s for distinct agents (c8), with advisory-lock waits above one
 second at c32. The wait is the cost of correctness, not just query latency.
 
-Implemented in this branch: the quota cache (5s TTL, invalidated on admin
-updates). Still planned: usage buffering.
+Implemented: the quota cache (5s TTL, invalidated on admin updates) and usage
+aggregate buffering (`app.UsageBuffer`, `Store.RecordUsageLedger` +
+`Store.AddUsageDeltas`). The durable `agent_usage_events` row is still written
+synchronously; only the hot `agent_usage_daily` upsert is coalesced. Budget
+checks read DB usage plus the process-local pending delta, and a daily
+maintenance pass reconciles closed days from the ledger.
 
 Target shape for usage buffering:
 
@@ -259,6 +264,17 @@ The hot-agent `-quota` bench scenario isolates this serialization. After
 buffering, compare hot-agent claims/s and p99 against the same scenario; the
 target is for hot-agent throughput to approach the distinct-agent curve rather
 than the lock-bound line.
+
+Local post-change probe (200 runs, 2 steps, flush included, same host):
+
+| Scenario | Before | After buffer |
+| --- | ---: | ---: |
+| usage hot-agent c32 | ~360/s, p99 502ms | ~737/s, p99 264ms |
+| usage hot-agent c8 | ~537/s, p99 87ms | ~506/s, p99 140ms |
+
+The c8 number is within run-to-run noise on this host; the c32 result shows the
+expected removal of the hot-row serialization. `agent-bench -mode=usage
+-buffer` reproduces it.
 
 ## 6. Streaming batching
 
@@ -523,7 +539,7 @@ measurements.
 | Batch claim | `claim -batch -batch-size=16` (batch path) and `claim` per-ID baseline |
 | Batch enqueue | `enqueue` (plain path floor); multi-agent quota path still needs a dedicated scenario |
 | Sweeper leader | not covered by the DB bench (run two agent-worker replicas and compare sweeper metrics/logs) |
-| Quota cache / usage buffering | `claim -quota -hot-agent` isolates advisory-lock serialization; usage buffering remains future work |
+| Quota cache / usage buffering | `claim -quota -hot-agent` isolates advisory-lock serialization; `usage -hot-agent -buffer` measures buffered daily aggregates |
 | Streaming batching | not covered by the DB bench (Gateway `stream` lane and event counters) |
 | Reply receipt decoupling | not covered (reply relay age/count and an IM send-latency fault test) |
 

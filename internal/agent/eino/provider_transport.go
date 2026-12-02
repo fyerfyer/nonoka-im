@@ -35,7 +35,9 @@ type providerTransport struct {
 	base     http.RoundTripper
 	retry    ProviderRetryConfig
 	metrics  *agentmetrics.Metrics
+	guard    *providerGuard
 	provider string
+	baseURL  string
 	model    string
 }
 
@@ -46,6 +48,25 @@ func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	retry := t.retry.normalize()
 	body, replayable := replayableRequestBody(req)
+
+	key := providerKey{provider: t.provider, baseURL: t.baseURL, model: t.model}
+	release := func() {}
+	if t.guard != nil {
+		var err error
+		release, err = t.guard.acquire(req.Context(), key)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// The concurrency slot is held for the whole retry sequence and is handed
+	// to the response body on success, so a streaming response keeps its slot
+	// until the caller closes or drains it.
+	bodyOwned := false
+	defer func() {
+		if !bodyOwned {
+			release()
+		}
+	}()
 
 	for attempt := 0; ; attempt++ {
 		attemptReq := requestWithBody(req, body)
@@ -60,10 +81,14 @@ func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 					t.metrics.ObserveProviderRetry(t.provider, "network")
 				}
 				if serr := sleepContext(req.Context(), retryDelay(attempt, retry)); serr != nil {
+					t.guard.abandon(key)
 					return nil, serr
 				}
 				continue
 			}
+			// Network failures do not count against the circuit, but a
+			// half-open probe must be released for the next request.
+			t.guard.abandon(key)
 			return nil, err
 		}
 		if t.metrics != nil {
@@ -78,19 +103,32 @@ func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 					t.metrics.ObserveProviderRetry(t.provider, retryReason(resp.StatusCode))
 				}
 				if serr := sleepContext(req.Context(), delay); serr != nil {
+					t.guard.abandon(key)
 					return nil, serr
 				}
 				continue
 			}
 			// Retries clamp the wait to MaxDelay; the final typed error keeps
 			// the provider's Retry-After (bounded to 5 minutes) so the run can
-			// be requeued at the right time.
+			// be requeued at the right time. Only an explicit hint extends the
+			// circuit cooldown; the typed error fallback is not a hint.
 			finalDelay := responseRetryAfter(resp, payload, 60*time.Second)
+			t.guard.failure(key, resp.StatusCode, responseRetryAfter(resp, payload, 0))
 			return nil, mapProviderError(resp.StatusCode, payload, finalDelay)
 		}
+		// Any other response proves the endpoint is reachable; a 4xx client or
+		// config error must not keep an open circuit from closing.
+		t.guard.success(key)
 		if resp.StatusCode >= 400 {
 			payload := readErrorBody(resp)
 			return nil, mapProviderError(resp.StatusCode, payload, 0)
+		}
+		if resp.Body == nil {
+			release()
+			bodyOwned = true
+		} else {
+			resp.Body = &releaseBody{ReadCloser: resp.Body, release: release}
+			bodyOwned = true
 		}
 		return resp, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -21,13 +22,71 @@ import (
 const (
 	defaultUserAgent    = "nonoka-botsdk-go/1"
 	defaultJSONAttempts = 3
+
+	defaultHTTPClientTimeout   = 30 * time.Second
+	defaultMaxIdleConns        = 256
+	defaultMaxIdleConnsPerHost = 64
+	defaultIdleConnTimeout     = 90 * time.Second
+	defaultTLSHandshakeTimeout = 10 * time.Second
+	defaultRetryBaseDelay      = 200 * time.Millisecond
+	defaultRetryMaxDelay       = 10 * time.Second
 )
+
+// PoolConfig tunes the HTTP connection pool the SDK creates when
+// Config.HTTPClient is nil. Zero values use the defaults documented on each
+// field. It is ignored when the caller supplies Config.HTTPClient.
+type PoolConfig struct {
+	// MaxIdleConns is the total number of idle connections kept across hosts.
+	// Defaults to 256.
+	MaxIdleConns int
+	// MaxIdleConnsPerHost is the number of idle connections kept per host.
+	// Defaults to 64, high enough for a bot that fans out concurrent sends.
+	MaxIdleConnsPerHost int
+	// IdleConnTimeout is how long an idle connection is kept. Defaults to 90s.
+	IdleConnTimeout time.Duration
+	// TLSHandshakeTimeout bounds the TLS handshake. Defaults to 10s.
+	TLSHandshakeTimeout time.Duration
+}
+
+func (p PoolConfig) withDefaults() PoolConfig {
+	if p.MaxIdleConns <= 0 {
+		p.MaxIdleConns = defaultMaxIdleConns
+	}
+	if p.MaxIdleConnsPerHost <= 0 {
+		p.MaxIdleConnsPerHost = defaultMaxIdleConnsPerHost
+	}
+	if p.IdleConnTimeout <= 0 {
+		p.IdleConnTimeout = defaultIdleConnTimeout
+	}
+	if p.TLSHandshakeTimeout <= 0 {
+		p.TLSHandshakeTimeout = defaultTLSHandshakeTimeout
+	}
+	return p
+}
 
 type Config struct {
 	BaseURL string
 	Token   string
-	// HTTPClient is optional. The SDK uses a 30s client by default.
+	// HTTPClient is optional. The SDK uses a 30s client with a tuned
+	// connection pool by default.
 	HTTPClient *http.Client
+	// Transport optionally supplies the RoundTripper used by the client the
+	// SDK builds when HTTPClient is nil. When HTTPClient is set, Transport is
+	// ignored. The SDK never closes a caller-owned transport.
+	Transport http.RoundTripper
+	// PoolConfig tunes the connection pool used when HTTPClient and Transport
+	// are both nil.
+	PoolConfig PoolConfig
+	// MaxRetries is the number of additional attempts for JSON requests.
+	// Zero uses the default (2, for three total attempts); a negative value
+	// disables retries.
+	MaxRetries int
+	// RetryBaseDelay is the first retry delay; later retries double it up to
+	// RetryMaxDelay. Defaults to 200ms. A Retry-After header or API error
+	// delay is honored when it is larger, then capped by RetryMaxDelay.
+	RetryBaseDelay time.Duration
+	// RetryMaxDelay caps a single retry delay. Defaults to 10s.
+	RetryMaxDelay time.Duration
 	// ReceiptTimeout waits for the durable message id after Send. Zero
 	// disables the wait and returns the accepted client message id immediately.
 	ReceiptTimeout time.Duration
@@ -40,6 +99,9 @@ type Client struct {
 	http           *http.Client
 	userAgent      string
 	receiptTimeout time.Duration
+	maxAttempts    int
+	retryBaseDelay time.Duration
+	retryMaxDelay  time.Duration
 }
 
 func New(cfg Config) (*Client, error) {
@@ -55,16 +117,62 @@ func New(cfg Config) (*Client, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		transport := cfg.Transport
+		if transport == nil {
+			transport = newPooledTransport(cfg.PoolConfig.withDefaults())
+		}
+		httpClient = &http.Client{Transport: transport, Timeout: defaultHTTPClientTimeout}
 	}
 	agent := cfg.UserAgent
 	if agent == "" {
 		agent = defaultUserAgent
 	}
+	maxAttempts := defaultJSONAttempts
+	switch {
+	case cfg.MaxRetries < 0:
+		maxAttempts = 1
+	case cfg.MaxRetries > 0:
+		maxAttempts = 1 + cfg.MaxRetries
+	}
+	retryBase := cfg.RetryBaseDelay
+	if retryBase <= 0 {
+		retryBase = defaultRetryBaseDelay
+	}
+	retryMax := cfg.RetryMaxDelay
+	if retryMax <= 0 {
+		retryMax = defaultRetryMaxDelay
+	}
+	if retryMax < retryBase {
+		retryMax = retryBase
+	}
 	return &Client{
 		baseURL: base, token: strings.TrimSpace(cfg.Token), http: httpClient,
 		userAgent: agent, receiptTimeout: cfg.ReceiptTimeout,
+		maxAttempts: maxAttempts, retryBaseDelay: retryBase, retryMaxDelay: retryMax,
 	}, nil
+}
+
+// newPooledTransport clones the standard transport so proxy, dialer and HTTP/2
+// defaults stay intact, then applies the SDK's keep-alive pool settings.
+func newPooledTransport(pool PoolConfig) *http.Transport {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	transport := base.Clone()
+	if transport.Proxy == nil {
+		transport.Proxy = http.ProxyFromEnvironment
+	}
+	if transport.DialContext == nil {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		transport.DialContext = dialer.DialContext
+	}
+	transport.MaxIdleConns = pool.MaxIdleConns
+	transport.MaxIdleConnsPerHost = pool.MaxIdleConnsPerHost
+	transport.IdleConnTimeout = pool.IdleConnTimeout
+	transport.TLSHandshakeTimeout = pool.TLSHandshakeTimeout
+	transport.ForceAttemptHTTP2 = true
+	return transport
 }
 
 type Bot struct {
@@ -291,13 +399,14 @@ func (c *Client) History(ctx context.Context, topic string, limit int, beforeSeq
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
-	return c.doJSONAttempts(ctx, defaultJSONAttempts, method, path, in, out)
+	return c.doJSONAttempts(ctx, c.maxAttempts, method, path, in, out, nil)
 }
 
-// doJSONAttempts performs an idempotent JSON request with up to attempts
-// tries. Retryable failures use exponential backoff; non-retryable API errors
-// are returned immediately.
-func (c *Client) doJSONAttempts(ctx context.Context, attempts int, method, path string, in, out any) error {
+// doJSONAttempts performs a JSON request with exactly the requested number of
+// attempts. The explicit count is deliberate: callers such as Stream own their
+// retry budget, so the client-level MaxRetries is not applied on top. onRetry
+// runs after a retry delay has elapsed and immediately before the next attempt.
+func (c *Client) doJSONAttempts(ctx context.Context, attempts int, method, path string, in, out any, onRetry func()) error {
 	if attempts < 1 {
 		attempts = 1
 	}
@@ -318,24 +427,32 @@ func (c *Client) doJSONAttempts(ctx context.Context, attempts int, method, path 
 		resp, err := c.do(ctx, method, path, body)
 		if err != nil {
 			lastErr = err
-			if attempt+1 >= attempts || !sleepBackoff(ctx, attempt) {
+			if attempt+1 >= attempts || !sleep(ctx, c.retryDelay(attempt)) {
 				return lastErr
+			}
+			if onRetry != nil {
+				onRetry()
 			}
 			continue
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			lastErr = decodeAPIError(resp)
 			retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
-			resp.Body.Close()
-			if attempt+1 >= attempts || !sleepRetry(ctx, attempt, retryAfter) {
+			if retryAfter <= 0 {
+				if apiErr, ok := lastErr.(*APIError); ok {
+					retryAfter = apiErr.RetryAfter
+				}
+			}
+			if attempt+1 >= attempts || !sleepRetry(ctx, c.retryDelay(attempt), retryAfter, c.retryMaxDelay) {
 				return lastErr
+			}
+			if onRetry != nil {
+				onRetry()
 			}
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			err := decodeAPIError(resp)
-			resp.Body.Close()
-			return err
+			return decodeAPIError(resp)
 		}
 		defer resp.Body.Close()
 		if out == nil {
@@ -413,17 +530,28 @@ func parseRetryAfter(raw string) time.Duration {
 	return 0
 }
 
-func sleepBackoff(ctx context.Context, attempt int) bool {
-	return sleep(ctx, time.Duration(200*(1<<attempt))*time.Millisecond)
+// retryDelay returns the exponential backoff for a zero-based retry attempt.
+func (c *Client) retryDelay(attempt int) time.Duration {
+	delay := c.retryBaseDelay
+	for i := 0; i < attempt && delay < c.retryMaxDelay; i++ {
+		if delay > c.retryMaxDelay/2 {
+			delay = c.retryMaxDelay
+			break
+		}
+		delay *= 2
+	}
+	if delay > c.retryMaxDelay {
+		delay = c.retryMaxDelay
+	}
+	return delay
 }
 
-func sleepRetry(ctx context.Context, attempt int, retryAfter time.Duration) bool {
-	delay := time.Duration(500*(1<<attempt)) * time.Millisecond
+func sleepRetry(ctx context.Context, delay, retryAfter, maxDelay time.Duration) bool {
 	if retryAfter > delay {
 		delay = retryAfter
 	}
-	if delay > 10*time.Second {
-		delay = 10 * time.Second
+	if delay > maxDelay {
+		delay = maxDelay
 	}
 	return sleep(ctx, delay)
 }

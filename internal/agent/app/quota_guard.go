@@ -59,11 +59,11 @@ func (s *QuotaService) BeginRun(ctx context.Context, run *domain.AgentRun, model
 	}
 	now := time.Now()
 	day := s.Day(now)
-	userUsage, err := s.Store.GetUsage(ctx, day, domain.QuotaScopeUser, key(run.ActorUserID))
+	userUsage, err := s.currentUsage(ctx, day, domain.QuotaScopeUser, key(run.ActorUserID))
 	if err != nil {
 		return nil, 0, err
 	}
-	agentUsage, err := s.Store.GetUsage(ctx, day, domain.QuotaScopeAgent, key(run.AgentID))
+	agentUsage, err := s.currentUsage(ctx, day, domain.QuotaScopeAgent, key(run.AgentID))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -189,11 +189,11 @@ func (g *RunGuard) AfterModel(ctx context.Context, cumulative port.Usage) error 
 
 func (g *RunGuard) refreshAndCheckLocked(ctx context.Context) error {
 	if g.lastRefresh.IsZero() || !g.refreshDay.Equal(g.day) || time.Since(g.lastRefresh) >= g.refreshEvery {
-		userUsage, err := g.quota.Store.GetUsage(ctx, g.day, domain.QuotaScopeUser, key(g.run.ActorUserID))
+		userUsage, err := g.quota.currentUsage(ctx, g.day, domain.QuotaScopeUser, key(g.run.ActorUserID))
 		if err != nil {
 			return fmt.Errorf("refresh user usage: %w", err)
 		}
-		agentUsage, err := g.quota.Store.GetUsage(ctx, g.day, domain.QuotaScopeAgent, key(g.run.AgentID))
+		agentUsage, err := g.quota.currentUsage(ctx, g.day, domain.QuotaScopeAgent, key(g.run.AgentID))
 		if err != nil {
 			return fmt.Errorf("refresh agent usage: %w", err)
 		}

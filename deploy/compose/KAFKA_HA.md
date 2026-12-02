@@ -19,10 +19,11 @@ production sizing reference.
 - KRaft combined mode, cluster ID pinned in the compose file.
 - Default replication factor `3`, `min.insync.replicas=2`, unclean leader
   election left at the Kafka default (`false`).
-- `kafka-ha-init` creates `im-messages`, `im-messages-dlq`, `agent-events`,
-  `agent-events-dlq` and `kafka-fault-drill` with 12 partitions, RF=3 and
-  min ISR=2. Override the list/partitions with `KAFKA_HA_TOPICS` /
-  `KAFKA_HA_PARTITIONS`.
+- `kafka-ha-init` creates `im-messages`, `im-messages-dlq`,
+  `agent-events`, `agent-events-dlq` and `kafka-fault-drill` with RF=3 and
+  min ISR=2. IM topics default to 12 partitions and `agent-events*` to 64.
+  Override the list/partitions with `KAFKA_HA_TOPICS`,
+  `KAFKA_HA_PARTITIONS` and `KAFKA_HA_AGENT_EVENT_PARTITIONS`.
 - Broker log directories are container-local on purpose. `docker kill` +
   `docker start` keeps the data; `docker compose down` discards the lab.
 

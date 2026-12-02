@@ -50,3 +50,36 @@ func TestHandleAgentRunEventBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleAgentRunEventBatchSkipsNilAndDecodesHeartbeat(t *testing.T) {
+	client := &RealtimeClient{subs: map[uint64]chan RealtimeEvent{}}
+	events, cancel := client.Subscribe()
+	defer cancel()
+
+	client.handlePacket(&v1.Packet{
+		Cmd: v1.Command_CMD_AGENT_RUN_EVENT_BATCH,
+		Payload: &v1.Packet_AgentRunEventBatch{
+			AgentRunEventBatch: &v1.AgentRunEventBatch{
+				Events: []*v1.AgentRunEvent{
+					nil,
+					{RunId: 7, Seq: 0, Type: v1.AgentRunEventType_AGENT_RUN_HEARTBEAT, Status: "running"},
+					{RunId: 7, Seq: 4, Type: v1.AgentRunEventType_AGENT_RUN_COMPLETED, ReplyMsgId: 99},
+				},
+			},
+		},
+	})
+
+	first := <-events
+	if first.RunEvent == nil || first.RunEvent.Type != RunEventHeartbeat || first.RunEvent.Seq != 0 {
+		t.Fatalf("first batch event = %+v, want heartbeat seq 0", first.RunEvent)
+	}
+	second := <-events
+	if second.RunEvent == nil || second.RunEvent.Type != RunEventCompleted || second.RunEvent.Seq != 4 {
+		t.Fatalf("second batch event = %+v, want completed seq 4", second.RunEvent)
+	}
+	select {
+	case extra := <-events:
+		t.Fatalf("unexpected extra event: %+v", extra)
+	default:
+	}
+}

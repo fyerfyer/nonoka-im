@@ -61,6 +61,7 @@ type config struct {
 	quota       bool
 	batchClaim  bool
 	batchSize   int
+	buffer      bool
 	cleanup     bool
 	jsonOut     bool
 }
@@ -112,6 +113,7 @@ func parseFlags(args []string) (config, error) {
 	fs.BoolVar(&cfg.quota, "quota", false, "claim mode: use ClaimRunWithQuota (production advisory-lock admission path)")
 	fs.BoolVar(&cfg.batchClaim, "batch", false, "claim mode: claim in batches with ClaimRunsWithQuota")
 	fs.IntVar(&cfg.batchSize, "batch-size", 16, "batch claim size when -batch is set")
+	fs.BoolVar(&cfg.buffer, "buffer", false, "usage mode: buffer daily aggregates and flush once")
 	fs.BoolVar(&cfg.cleanup, "cleanup", false, "delete this run's rows before exiting (never drops tables)")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print the report as one compact JSON object on stdout")
 	if err := fs.Parse(args); err != nil {

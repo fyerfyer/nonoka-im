@@ -373,3 +373,59 @@ func TestKafkaEnsureTopicCreatesAndValidates(t *testing.T) {
 		t.Fatal("EnsureTopic accepted a partition mismatch")
 	}
 }
+
+// TestKafkaEnsureTopicAtLeastGrowsNeverShrinks verifies the safe-growth
+// bootstrap path: create when missing, grow to the requested minimum, and
+// treat a larger existing topic as success without shrinking it.
+func TestKafkaEnsureTopicAtLeastGrowsNeverShrinks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode: requires kafka")
+	}
+	if err := waitForKafka(testKafkaBroker); err != nil {
+		t.Fatalf("kafka not ready: %v", err)
+	}
+	topic := fmt.Sprintf("kafka-at-least-%d", time.Now().UnixNano())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		conn, err := kafka.Dial("tcp", testKafkaBroker)
+		if err != nil {
+			return
+		}
+		_ = conn.DeleteTopics(topic)
+		_ = conn.Close()
+	})
+
+	spec := kafkax.TopicSpec{Topic: topic, Partitions: 2, ReplicationFactor: 1}
+	if err := kafkax.EnsureTopicAtLeast(ctx, []string{testKafkaBroker}, spec); err != nil {
+		t.Fatalf("create topic: %v", err)
+	}
+	waitForPartitionCount := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			partitions, err := kafkax.TopicPartitionCount(ctx, []string{testKafkaBroker}, topic)
+			if err == nil && partitions == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("partitions=%d err=%v, want %d", partitions, err, want)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	waitForPartitionCount(2)
+
+	spec.Partitions = 4
+	if err := kafkax.EnsureTopicAtLeast(ctx, []string{testKafkaBroker}, spec); err != nil {
+		t.Fatalf("grow topic: %v", err)
+	}
+	waitForPartitionCount(4)
+
+	// Requesting fewer partitions must not shrink the topic.
+	spec.Partitions = 3
+	if err := kafkax.EnsureTopicAtLeast(ctx, []string{testKafkaBroker}, spec); err != nil {
+		t.Fatalf("ensure at-least on larger topic: %v", err)
+	}
+	waitForPartitionCount(4)
+}

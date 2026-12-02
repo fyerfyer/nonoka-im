@@ -24,6 +24,7 @@ type AgentService struct {
 	Groups   GroupDirectory
 	Users    UserDirectory
 	Audit    *audit.Service
+	Cache    AgentCacheInvalidator
 	Log      *log.Helper
 }
 
@@ -255,6 +256,7 @@ func (s *AgentService) Publish(ctx context.Context, userID, agentID, revision in
 	if err := s.record(ctx, userID, "agent.publish", "agent", strconv.FormatInt(agentID, 10), agentAuditFields(*agent), versionAuditFields(*version)); err != nil {
 		return nil, err
 	}
+	s.invalidate(ctx, agentID)
 	return version, nil
 }
 
@@ -305,7 +307,11 @@ func (s *AgentService) SetStatus(ctx context.Context, userID, agentID int64, sta
 		return err
 	}
 	after, _ := s.Store.GetAgent(ctx, agentID)
-	return s.record(ctx, userID, "agent.status", "agent", strconv.FormatInt(agentID, 10), auditAgentPtr(before), auditAgentPtr(after))
+	if err := s.record(ctx, userID, "agent.status", "agent", strconv.FormatInt(agentID, 10), auditAgentPtr(before), auditAgentPtr(after)); err != nil {
+		return err
+	}
+	s.invalidate(ctx, agentID)
+	return nil
 }
 
 func (s *AgentService) Share(ctx context.Context, userID, agentID int64, kind, target, role string, enabled bool) error {
@@ -402,7 +408,14 @@ func (s *AgentService) Delete(ctx context.Context, userID, agentID int64) error 
 	if err := s.record(ctx, userID, "agent.delete", "agent", strconv.FormatInt(agentID, 10), auditAgentPtr(before), nil); err != nil {
 		return err
 	}
+	s.invalidate(ctx, agentID)
 	return nil
+}
+
+func (s *AgentService) invalidate(ctx context.Context, agentID int64) {
+	if s.Cache != nil {
+		s.Cache.InvalidateAgent(ctx, agentID)
+	}
 }
 
 func auditAgentPtr(a *domain.Agent) map[string]any {
