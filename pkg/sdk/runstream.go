@@ -64,10 +64,15 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 		var lastSeq uint64
 		var lastEventAt time.Time
 		emit := func(event RunEvent) bool {
-			if event.Seq <= lastSeq {
-				return false
+			// Heartbeats are liveness-only and carry seq 0: they never enter
+			// the replay buffer, so they must not be deduplicated against the
+			// replay cursor. Sequenced events stay monotonic.
+			if event.Seq != 0 {
+				if event.Seq <= lastSeq {
+					return false
+				}
+				lastSeq = event.Seq
 			}
-			lastSeq = event.Seq
 			lastEventAt = time.Now()
 			if event.Type == RunEventFailed {
 				s.setErr(&APIError{Code: event.ErrorCode, Message: fmt.Sprintf("agent run failed: %s", event.ErrorCode), Retryable: event.Retryable})

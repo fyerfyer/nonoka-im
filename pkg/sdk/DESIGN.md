@@ -79,7 +79,8 @@ without losing subscriptions.
 
 1. `GET /v1/agent-runs/{id}/events?afterSeq=0`.
 2. Subscribe to realtime events filtered by run ID.
-3. Deduplicate by `(runID, seq)`.
+3. Deduplicate sequenced events by `(runID, seq)`. Heartbeats carry `seq 0`
+   and are forwarded for liveness without advancing the replay cursor.
 4. Poll the replay endpoint every 2s while the WebSocket is unavailable.
 5. Close on completed/failed/cancelled; `Err()` carries a typed failure.
 

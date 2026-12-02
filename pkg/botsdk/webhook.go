@@ -94,13 +94,18 @@ type WebhookConfig struct {
 	Deduper   Deduper
 	Tolerance time.Duration
 	MaxBody   int64
+	// MaxInFlight bounds concurrently handled events. When the limit is
+	// reached, the handler returns 503 without acknowledging the event so the
+	// sender can retry. Defaults to 256.
+	MaxInFlight int
 }
 
 type Webhook struct {
-	secret    []byte
-	deduper   Deduper
-	tolerance time.Duration
-	maxBody   int64
+	secret      []byte
+	deduper     Deduper
+	tolerance   time.Duration
+	maxBody     int64
+	maxInFlight int
 
 	mu       sync.Mutex
 	inFlight map[string]struct{}
@@ -125,9 +130,13 @@ func NewWebhook(cfg WebhookConfig) (*Webhook, error) {
 	if maxBody <= 0 {
 		maxBody = 1 << 20
 	}
+	maxInFlight := cfg.MaxInFlight
+	if maxInFlight <= 0 {
+		maxInFlight = 256
+	}
 	return &Webhook{
 		secret: key, deduper: cfg.Deduper, tolerance: tolerance, maxBody: maxBody,
-		inFlight: make(map[string]struct{}),
+		maxInFlight: maxInFlight, inFlight: make(map[string]struct{}),
 	}, nil
 }
 
@@ -175,6 +184,13 @@ func (w *Webhook) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		// Acknowledging a duplicate before the first handler finishes would
 		// lose the event if that handler fails. Ask the sender to retry.
 		http.Error(rw, "event is already being processed", http.StatusServiceUnavailable)
+		return
+	}
+	if len(w.inFlight) >= w.maxInFlight {
+		w.mu.Unlock()
+		// No state was claimed. A 503 tells the sender to retry this event
+		// later instead of acknowledging work that never started.
+		http.Error(rw, "too many events in flight", http.StatusServiceUnavailable)
 		return
 	}
 	w.inFlight[eventID] = struct{}{}
