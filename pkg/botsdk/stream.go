@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,6 +64,28 @@ func (c StreamConfig) normalized() StreamConfig {
 		c.MaxRetries = defaultStreamRetries
 	}
 	return c
+}
+
+// StreamStats is a point-in-time snapshot of a Stream. BufferedBytes is data
+// accepted from Write but not staged for a request yet; PendingBytes is a
+// chunk that is in flight or awaiting retry. Flushes counts drain cycles that
+// successfully sent at least one chunk, and Chunks counts accepted chunk
+// requests. Retries counts automatic request retries plus background flush
+// attempts scheduled after a failure. LastError is the most recent chunk or
+// finalize error and is cleared by the next successful operation.
+type StreamStats struct {
+	BufferedBytes int
+	PendingBytes  int
+	Flushes       uint64
+	Chunks        uint64
+	Retries       uint64
+	LastError     string
+}
+
+type streamCounters struct {
+	flushes atomic.Uint64
+	chunks  atomic.Uint64
+	retries atomic.Uint64
 }
 
 // StreamOption configures NewStream. It is the same type as SendOption, so
@@ -170,6 +193,9 @@ type Stream struct {
 	pending    string // staged payload; retried verbatim after a failure
 	pendingSeq uint64
 	buffer     strings.Builder
+	lastErr    string
+
+	stats streamCounters
 
 	bgCtx    context.Context
 	cancel   context.CancelFunc
@@ -181,6 +207,24 @@ type Stream struct {
 
 func (s *Stream) ID() string          { return s.id }
 func (s *Stream) ClientMsgID() string { return s.clientMsgID }
+
+// Stats returns a concurrency-safe snapshot of buffering and transport
+// counters. It is safe to call while writes, flushes and finalize are running.
+func (s *Stream) Stats() StreamStats {
+	if s == nil {
+		return StreamStats{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return StreamStats{
+		BufferedBytes: s.buffer.Len(),
+		PendingBytes:  len(s.pending),
+		Flushes:       s.stats.flushes.Load(),
+		Chunks:        s.stats.chunks.Load(),
+		Retries:       s.stats.retries.Load(),
+		LastError:     s.lastErr,
+	}
+}
 
 // Write appends one delta. It flushes synchronously when the buffered bytes
 // reach BatchSize.
@@ -250,6 +294,7 @@ func (s *Stream) flush(ctx context.Context) error {
 // must hold sendMu. A failed send leaves pending untouched, so the retry uses
 // the same seq and exactly the same delta.
 func (s *Stream) drain(ctx context.Context) error {
+	sent := 0
 	for {
 		s.mu.Lock()
 		var delta string
@@ -264,26 +309,44 @@ func (s *Stream) drain(ctx context.Context) error {
 			s.pending, s.pendingSeq = delta, seq
 		default:
 			s.mu.Unlock()
+			if sent > 0 {
+				s.stats.flushes.Add(1)
+				s.setLastError(nil)
+			}
 			return nil
 		}
 		s.mu.Unlock()
 
 		if err := s.sendChunk(ctx, seq, delta); err != nil {
+			s.setLastError(err)
 			return err
 		}
+		s.stats.chunks.Add(1)
 
 		s.mu.Lock()
 		s.pending = ""
 		s.pendingSeq = 0
 		s.seq = seq
 		s.mu.Unlock()
+		sent++
 	}
 }
 
 func (s *Stream) sendChunk(ctx context.Context, seq uint64, delta string) error {
 	return s.client.doJSONAttempts(ctx, 1+s.maxRetries, http.MethodPost,
 		"/v1/bot/streams/"+url.PathEscape(s.id)+"/chunks",
-		map[string]any{"seq": seq, "delta": delta}, nil)
+		map[string]any{"seq": seq, "delta": delta}, nil,
+		func() { s.stats.retries.Add(1) })
+}
+
+func (s *Stream) setLastError(err error) {
+	s.mu.Lock()
+	if err == nil {
+		s.lastErr = ""
+	} else {
+		s.lastErr = err.Error()
+	}
+	s.mu.Unlock()
 }
 
 // Finalize flushes pending deltas and persists the final message. If the
@@ -307,10 +370,23 @@ func (s *Stream) Finalize(ctx context.Context, content string) (SendResult, erro
 	s.mu.Unlock()
 
 	s.sendMu.Lock()
+	s.mu.Lock()
+	state := s.state
+	s.mu.Unlock()
+	if state != streamFinalizing {
+		// Close or Abort won the race after the state transition above.
+		s.sendMu.Unlock()
+		return SendResult{}, ErrStreamClosed
+	}
 	err := s.drain(ctx)
 	var result SendResult
 	if err == nil {
 		result, err = s.requestFinalize(ctx, content)
+	}
+	if err == nil {
+		s.mu.Lock()
+		s.state = streamClosed
+		s.mu.Unlock()
 	}
 	s.sendMu.Unlock()
 	if err != nil {
@@ -318,9 +394,6 @@ func (s *Stream) Finalize(ctx context.Context, content string) (SendResult, erro
 		return SendResult{}, err
 	}
 
-	s.mu.Lock()
-	s.state = streamClosed
-	s.mu.Unlock()
 	s.stopLoop()
 	return result, nil
 }
@@ -332,16 +405,25 @@ func (s *Stream) requestFinalize(ctx context.Context, content string) (SendResul
 	}
 	err := s.client.doJSONAttempts(ctx, 1+s.maxRetries, http.MethodPost,
 		"/v1/bot/streams/"+url.PathEscape(s.id)+"/finalize",
-		map[string]string{"content": content}, &accepted)
+		map[string]string{"content": content}, &accepted,
+		func() { s.stats.retries.Add(1) })
 	if err != nil {
+		s.setLastError(err)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == "STREAM_EXPIRED" {
-			return s.client.Send(ctx, SendRequest{
+			result, fallbackErr := s.client.Send(ctx, SendRequest{
 				Topic: s.topic, ClientMsgID: s.clientMsgID, Content: content,
 			})
+			if fallbackErr != nil {
+				s.setLastError(fallbackErr)
+			} else {
+				s.setLastError(nil)
+			}
+			return result, fallbackErr
 		}
 		return SendResult{}, err
 	}
+	s.setLastError(nil)
 	result := SendResult{ClientMsgID: accepted.ClientMsgID}
 	if result.ClientMsgID == "" {
 		result.ClientMsgID = s.clientMsgID
@@ -365,6 +447,9 @@ func (s *Stream) Abort(ctx context.Context) error {
 		return nil
 	}
 	s.state = streamClosed
+	s.buffer.Reset()
+	s.pending = ""
+	s.pendingSeq = 0
 	s.mu.Unlock()
 	s.stopLoop()
 
@@ -389,6 +474,9 @@ func (s *Stream) Abort(ctx context.Context) error {
 func (s *Stream) Close() error {
 	s.mu.Lock()
 	s.state = streamClosed
+	s.buffer.Reset()
+	s.pending = ""
+	s.pendingSeq = 0
 	s.mu.Unlock()
 	s.stopLoop()
 	return nil
@@ -423,6 +511,7 @@ func (s *Stream) flushLoop() {
 				delay := s.flushInterval
 				if failures > 0 {
 					delay = retryDelay(s.flushInterval, failures)
+					s.stats.retries.Add(1)
 				}
 				timerC = resetTimer(timer, delay)
 			}

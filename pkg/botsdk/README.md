@@ -47,6 +47,30 @@ log.Fatal(http.ListenAndServe(":8095", nil))
 
 The full runnable example is in [`examples/bot`](../../examples/bot/main.go).
 
+## HTTP transport and retries
+
+When `Config.HTTPClient` is nil, `New` builds a 30s client with a keep-alive
+pool sized for concurrent sends (`MaxIdleConns` 256, `MaxIdleConnsPerHost` 64,
+`IdleConnTimeout` 90s, `TLSHandshakeTimeout` 10s). Tune it with `PoolConfig`,
+supply a custom `Transport`, or pass a fully custom `HTTPClient`. The SDK
+never closes a caller-owned transport.
+
+JSON requests retry retryable transport errors, `429` and `5xx` responses
+three times total by default. `MaxRetries` sets the number of additional
+attempts (negative disables retries); `RetryBaseDelay` and `RetryMaxDelay`
+bound the exponential backoff (200ms base, 10s cap by default). A `Retry-After`
+header or the API's `retryAfterMs` is honored and capped by `RetryMaxDelay`.
+Stream chunk/finalize requests use the stream's own `WithMaxRetries` budget, so
+the client-level policy is not applied a second time.
+
+## Webhooks
+
+`WebhookConfig.MaxInFlight` (default 256) bounds concurrently handled events.
+Over the limit, and for an event id that is already being processed, the
+handler returns `503` without running the handler or marking the event as seen,
+so the sender can retry. Dedupe is still applied before the handler and marked
+only after it succeeds.
+
 ## Streaming replies
 
 `NewStream` creates an ephemeral reply. Deltas are buffered and posted as
@@ -93,6 +117,24 @@ result, err := stream.Finalize(ctx, fullText)
 
 `Write`, `WriteBatch`, `Flush`, `Finalize`, `Abort` and `Close` are safe for
 concurrent use; only one chunk request is in flight per stream.
+
+`Stats()` returns a snapshot without blocking writers:
+
+```go
+stats := stream.Stats()
+log.Printf("buffered=%d pending=%d flushes=%d chunks=%d retries=%d lastErr=%q",
+    stats.BufferedBytes, stats.PendingBytes, stats.Flushes,
+    stats.Chunks, stats.Retries, stats.LastError)
+```
+
+`BufferedBytes` has been accepted by `Write` but is not staged yet;
+`PendingBytes` is a chunk in flight or awaiting retry. `Flushes` counts drain
+cycles that sent at least one chunk, `Chunks` counts accepted chunk requests,
+and `Retries` counts automatic request retries plus background flush retries
+scheduled after a failure. `LastError` is cleared by the next successful
+operation. `Finalize` always drains buffered deltas before posting the final
+content; `Close` and `Abort` discard buffers and wait for the background
+flusher to exit.
 
 If a chunk request fails, its payload and sequence stay pending and are
 retried with the same `seq` by `Flush`, `Finalize` or the background flusher.

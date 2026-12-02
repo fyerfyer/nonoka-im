@@ -210,6 +210,8 @@ if err := stream.Err(); err != nil { ... }
 `RunStream` first replays `GET /v1/agent-runs/{id}/events?afterSeq=...`, then
 follows WebSocket events and polls the replay endpoint after reconnects. Deltas
 are transient; the final answer still arrives as a normal IM message.
+Heartbeat events carry `seq 0`; they are forwarded without advancing the replay
+cursor or hiding a missed sequenced event.
 
 ## Realtime events
 

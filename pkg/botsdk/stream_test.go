@@ -28,10 +28,11 @@ type streamRecord struct {
 	finalizes int
 	aborted   bool
 
-	chunkC       chan struct{}
-	failChunks   atomic.Int32
-	failFinal    atomic.Int32
-	deleteCalled atomic.Int32
+	chunkC        chan struct{}
+	failChunks    atomic.Int32
+	failFinal     atomic.Int32
+	deleteCalled  atomic.Int32
+	chunkRequests atomic.Int32
 }
 
 func newStreamServer(t *testing.T, rec *streamRecord) *httptest.Server {
@@ -47,6 +48,7 @@ func newStreamServer(t *testing.T, rec *streamRecord) *httptest.Server {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			rec.chunkRequests.Add(1)
 			if rec.failChunks.Load() > 0 {
 				rec.failChunks.Add(-1)
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -437,5 +439,161 @@ func TestStreamConcurrentWrites(t *testing.T) {
 				t.Fatalf("token %q appears %d times", token, got)
 			}
 		}
+	}
+}
+
+func TestStreamStatsSnapshot(t *testing.T) {
+	stream, _ := newTestStream(t, WithBatchSize(10), WithFlushInterval(time.Hour))
+	if stats := stream.Stats(); stats != (StreamStats{}) {
+		t.Fatalf("initial stats = %+v, want zero", stats)
+	}
+	if err := stream.Write(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	stats := stream.Stats()
+	if stats.BufferedBytes != 3 || stats.PendingBytes != 0 || stats.Flushes != 0 || stats.Chunks != 0 {
+		t.Fatalf("buffered stats = %+v", stats)
+	}
+	if err := stream.Write(context.Background(), "defghij"); err != nil {
+		t.Fatal(err)
+	}
+	stats = stream.Stats()
+	if stats.BufferedBytes != 0 || stats.PendingBytes != 0 {
+		t.Fatalf("post-flush bytes = %+v", stats)
+	}
+	if stats.Flushes != 1 || stats.Chunks != 1 || stats.LastError != "" {
+		t.Fatalf("post-flush counters = %+v", stats)
+	}
+}
+
+func TestStreamStatsRecordFailureAndRecovery(t *testing.T) {
+	stream, rec := newTestStream(t,
+		WithBatchSize(1), WithFlushInterval(time.Hour), WithMaxRetries(-1))
+	rec.failChunks.Store(1)
+	if err := stream.Write(context.Background(), "hello"); err == nil {
+		t.Fatal("expected the chunk request to fail")
+	}
+	stats := stream.Stats()
+	if stats.BufferedBytes != 0 || stats.PendingBytes != 5 {
+		t.Fatalf("failed chunk bytes = %+v, want pending 5", stats)
+	}
+	if stats.Flushes != 0 || stats.Chunks != 0 || stats.LastError == "" {
+		t.Fatalf("failed chunk counters = %+v", stats)
+	}
+
+	if err := stream.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stats = stream.Stats()
+	if stats.PendingBytes != 0 || stats.Flushes != 1 || stats.Chunks != 1 || stats.LastError != "" {
+		t.Fatalf("recovered stats = %+v", stats)
+	}
+}
+
+func TestStreamRetryBudgetIsNotMultiplied(t *testing.T) {
+	rec := &streamRecord{chunkC: make(chan struct{}, 8)}
+	server := newStreamServer(t, rec)
+	client, err := New(Config{
+		BaseURL: server.URL, Token: "nb_test",
+		RetryBaseDelay: time.Millisecond, RetryMaxDelay: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := client.NewStream(context.Background(), "grp_test",
+		WithClientMsgID("stream-1"), WithBatchSize(1), WithFlushInterval(time.Hour), WithMaxRetries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+
+	rec.failChunks.Store(1)
+	if err := stream.Write(context.Background(), "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.chunkRequests.Load(); got != 2 {
+		t.Fatalf("chunk requests = %d, want 2 (one retry, not the client default)", got)
+	}
+	stats := stream.Stats()
+	if stats.Retries != 1 || stats.Flushes != 1 || stats.Chunks != 1 || stats.LastError != "" {
+		t.Fatalf("retry stats = %+v", stats)
+	}
+}
+
+func TestStreamWriteBatchBackpressureIsAtomic(t *testing.T) {
+	stream, rec := newTestStream(t,
+		WithBatchSize(1024), WithMaxPendingBytes(5), WithFlushInterval(time.Hour))
+	ctx := context.Background()
+
+	if err := stream.WriteBatch(ctx, "ab", "cd"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.WriteBatch(ctx, "ef", "gh"); !errors.Is(err, ErrStreamBackpressure) {
+		t.Fatalf("oversized batch = %v, want ErrStreamBackpressure", err)
+	}
+	stats := stream.Stats()
+	if stats.BufferedBytes != 4 || stats.PendingBytes != 0 {
+		t.Fatalf("rejected batch changed the buffer: %+v", stats)
+	}
+	if err := stream.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	chunks := rec.chunkSnapshot()
+	if len(chunks) != 1 || chunks[0].Delta != "abcd" {
+		t.Fatalf("unexpected chunks after rejected batch: %+v", chunks)
+	}
+}
+
+func TestStreamConcurrentWriteFinalizeClose(t *testing.T) {
+	stream, _ := newTestStream(t,
+		WithBatchSize(16), WithFlushInterval(time.Hour), WithMaxPendingBytes(1<<20))
+	const writers, perWriter = 8, 64
+
+	var writersWG sync.WaitGroup
+	errs := make(chan error, writers*perWriter+2)
+	for writer := 0; writer < writers; writer++ {
+		writersWG.Add(1)
+		go func(writer int) {
+			defer writersWG.Done()
+			for i := 0; i < perWriter; i++ {
+				err := stream.Write(context.Background(), fmt.Sprintf("%02d-%02d|", writer, i))
+				if err == nil {
+					continue
+				}
+				if errors.Is(err, ErrStreamClosed) || errors.Is(err, ErrStreamBackpressure) {
+					return
+				}
+				errs <- err
+				return
+			}
+		}(writer)
+	}
+
+	var control sync.WaitGroup
+	control.Add(2)
+	go func() {
+		defer control.Done()
+		if _, err := stream.Finalize(context.Background(), "done"); err != nil && !errors.Is(err, ErrStreamClosed) {
+			errs <- err
+		}
+	}()
+	go func() {
+		defer control.Done()
+		_ = stream.Close()
+	}()
+
+	writersWG.Wait()
+	control.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	waitStreamLoopDone(t, stream)
+	if err := stream.Write(context.Background(), "late"); !errors.Is(err, ErrStreamClosed) {
+		t.Fatalf("write after close = %v, want ErrStreamClosed", err)
+	}
+	stats := stream.Stats()
+	if stats.BufferedBytes != 0 || stats.PendingBytes != 0 {
+		t.Fatalf("closed stream retained bytes: %+v", stats)
 	}
 }
