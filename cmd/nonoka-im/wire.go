@@ -332,6 +332,40 @@ func provideRuntimeInvalidator(redisClient redis.UniversalClient, logger log.Log
 	return runtimecache.NewInvalidator(redisClient, nil, logger)
 }
 
+func provideOpenFGA(dataData *data.Data) (*authz.OpenFGA, error) {
+	opts := authz.CacheOptions{
+		PositiveTTL: 30 * time.Second,
+		DenyTTL:     2 * time.Second,
+		MaxEntries:  100000,
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_TTL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil {
+			opts.PositiveTTL = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_DENY_TTL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil {
+			opts.DenyTTL = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_MAX_ENTRIES")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			opts.MaxEntries = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_DISABLED")); raw != "" {
+		opts.Disabled = raw == "1" || strings.EqualFold(raw, "true")
+	}
+	az, err := authz.NewOpenFGAFromEnvWithOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if dataData != nil && dataData.Redis != nil {
+		az.AttachInvalidationBus(context.Background(), authz.NewRedisInvalidationBus(dataData.Redis))
+	}
+	return az, nil
+}
+
 func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, cache *runtimecache.Invalidator, logger log.Logger) *admin.AgentService {
 	svc := admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
 	svc.Cache = cache
@@ -706,7 +740,7 @@ func wireApp(*conf.Server, *conf.Data, *conf.Auth, *conf.Dispatch, *conf.Gateway
 		platformdata.NewStore,
 		provideMetrics,
 		provideMetricsSlice,
-		authz.NewOpenFGAFromEnv,
+		provideOpenFGA,
 		wire.Bind(new(authz.Authorizer), new(*authz.OpenFGA)),
 		wire.Bind(new(authz.PlatformAuthorizer), new(*authz.OpenFGA)),
 		newApp,

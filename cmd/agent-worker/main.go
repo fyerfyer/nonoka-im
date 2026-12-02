@@ -119,10 +119,16 @@ func main() {
 	pingCancel()
 	mongoDB := mongoClient.Database(bc.Data.Mongodb.Database)
 
-	az, err := authz.NewOpenFGAFromEnv()
+	az, err := authz.NewOpenFGAFromEnvWithOptions(authz.CacheOptions{
+		PositiveTTL: envDuration("OPENFGA_CACHE_TTL", 30*time.Second),
+		DenyTTL:     envDuration("OPENFGA_CACHE_DENY_TTL", 2*time.Second),
+		MaxEntries:  envInt("OPENFGA_CACHE_MAX_ENTRIES", 100000),
+		Disabled:    envBool("OPENFGA_CACHE_DISABLED", false),
+	})
 	if err != nil {
 		panic(err)
 	}
+	az.AttachInvalidationBus(ctx, authz.NewRedisInvalidationBus(dataLayer.Redis))
 	store := agentdata.NewStore(dataLayer.DB())
 	registry := platformdata.NewStore(dataLayer.DB())
 
