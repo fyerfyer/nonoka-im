@@ -462,8 +462,8 @@ func main() {
 					if !envBool("AGENT_USAGE_RECONCILE_ENABLED", true) {
 						return nil
 					}
-					day := time.Now().AddDate(0, 0, -1)
-					result, err := store.ReconcileUsageDaily(ctx, time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local))
+					day := quotaService.Day(time.Now().AddDate(0, 0, -1))
+					result, err := store.ReconcileUsageDaily(ctx, day)
 					if err == nil {
 						logger.Log(log.LevelInfo, "msg", fmt.Sprintf("usage reconcile day=%s events=%d rows=%d tokens=%d/%d cost=%.6f",
 							result.Day.Format("2006-01-02"), result.Events, result.Rows, result.InputTokens, result.OutputTokens, result.CostUSD))
