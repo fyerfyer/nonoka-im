@@ -36,6 +36,9 @@ type Metrics struct {
 	ProviderRequestsTotal  *prometheus.CounterVec
 	ProviderRetriesTotal   *prometheus.CounterVec
 	ProviderLatency        *prometheus.HistogramVec
+	ProviderInflight       *prometheus.GaugeVec
+	ProviderAcquireWait    *prometheus.HistogramVec
+	ProviderCircuitOpen    *prometheus.GaugeVec
 	RateLimitRejectedTotal *prometheus.CounterVec
 }
 
@@ -142,6 +145,18 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "provider_latency_seconds",
 			Help: "Provider round-trip latency by provider and model.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14),
 		}, []string{"provider", "model"}),
+		ProviderInflight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_inflight",
+			Help: "In-flight direct provider requests by provider and model.",
+		}, []string{"provider", "model"}),
+		ProviderAcquireWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_acquire_wait_seconds",
+			Help: "Time spent waiting for a provider concurrency slot.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
+		}, []string{"provider", "model"}),
+		ProviderCircuitOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "provider_circuit_open",
+			Help: "Provider circuit state (1 open/half-open, 0 closed).",
+		}, []string{"provider", "model"}),
 		RateLimitRejectedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "rate_limit_rejected_total",
 			Help: "Runs rejected by the optional per-agent Redis rate limiter.",
@@ -152,7 +167,8 @@ func New() *Metrics {
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
 		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
-		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal)
+		m.ProviderRetriesTotal, m.ProviderLatency, m.ProviderInflight, m.ProviderAcquireWait,
+		m.ProviderCircuitOpen, m.RateLimitRejectedTotal)
 	return m
 }
 
@@ -260,6 +276,42 @@ func (m *Metrics) ObserveProviderLatency(provider, model string, seconds float64
 		return
 	}
 	m.ProviderLatency.WithLabelValues(provider, model).Observe(seconds)
+}
+
+// IncProviderInflight records one provider request entering the capacity guard.
+func (m *Metrics) IncProviderInflight(provider, model string) {
+	if m == nil {
+		return
+	}
+	m.ProviderInflight.WithLabelValues(provider, model).Inc()
+}
+
+// DecProviderInflight records one provider request leaving the capacity guard.
+func (m *Metrics) DecProviderInflight(provider, model string) {
+	if m == nil {
+		return
+	}
+	m.ProviderInflight.WithLabelValues(provider, model).Dec()
+}
+
+// ObserveProviderAcquireWait records time spent waiting for a concurrency slot.
+func (m *Metrics) ObserveProviderAcquireWait(provider, model string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.ProviderAcquireWait.WithLabelValues(provider, model).Observe(seconds)
+}
+
+// SetProviderCircuitOpen records the circuit breaker state for one endpoint.
+func (m *Metrics) SetProviderCircuitOpen(provider, model string, open bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if open {
+		value = 1
+	}
+	m.ProviderCircuitOpen.WithLabelValues(provider, model).Set(value)
 }
 
 // ObserveRateLimitDenied records one local rate-limit rejection.
