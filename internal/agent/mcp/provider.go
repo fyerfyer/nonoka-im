@@ -24,6 +24,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"nonoka-im/internal/agent/domain"
+	agentmetrics "nonoka-im/internal/agent/metrics"
 	"nonoka-im/internal/agent/port"
 	"nonoka-im/internal/agent/tools"
 	"nonoka-im/internal/authz"
@@ -60,6 +61,21 @@ type Provider struct {
 	IdleTTL time.Duration
 	// MaxClients bounds the number of cached connections.
 	MaxClients int
+	// MaxConcurrentCalls bounds in-flight MCP tool calls per replica across
+	// every server. Zero disables the global limit.
+	MaxConcurrentCalls int
+	// MaxConcurrentPerServer bounds in-flight calls to one MCP server. Zero
+	// disables the per-server limit.
+	MaxConcurrentPerServer int
+	// CircuitFailures opens a per-server circuit after this many consecutive
+	// infrastructure failures or timeouts. Zero disables the breaker.
+	CircuitFailures int
+	// CircuitCooldown is how long an open circuit rejects calls before one
+	// half-open probe is allowed. Values <= 0 use 30s when the breaker is on.
+	CircuitCooldown time.Duration
+	// Metrics optionally records MCP concurrency, call results and circuit
+	// state. It is nil-safe.
+	Metrics *agentmetrics.Metrics
 
 	mu      sync.Mutex
 	clients map[string]*clientEntry
@@ -67,6 +83,9 @@ type Provider struct {
 	// one cache replacement cannot close a client another run is still using.
 	sf      singleflight.Group
 	retired []retiredEntry
+	// limiter is shared by every tool this provider creates so the caps and
+	// circuit state apply per replica, not per run.
+	limiter *callLimiter
 }
 
 type retiredEntry struct {
@@ -96,6 +115,7 @@ func ExposedName(serverID uint64, toolName string) string {
 // dropping.
 func (p *Provider) Tools(ctx context.Context, bindings []port.MCPTool) ([]tool.BaseTool, error) {
 	result := make([]tool.BaseTool, 0, len(bindings))
+	limiter := p.toolLimiter()
 	for _, binding := range bindings {
 		if binding.ServerID == 0 || binding.Tool == "" {
 			return nil, fmt.Errorf("invalid mcp binding")
@@ -119,9 +139,28 @@ func (p *Provider) Tools(ctx context.Context, bindings []port.MCPTool) ([]tool.B
 		if exposed == "" {
 			exposed = ExposedName(binding.ServerID, binding.Tool)
 		}
-		result = append(result, &guardedTool{inner: raw, guard: p.ToolGuard, exposed: exposed})
+		result = append(result, &guardedTool{
+			inner: raw, guard: p.ToolGuard, exposed: exposed,
+			serverID: binding.ServerID, serverName: mcpServerLabel(binding.ServerID, entry.server.Name),
+			limiter: limiter,
+		})
 	}
 	return result, nil
+}
+
+// toolLimiter lazily creates the shared limiter from the provider's startup
+// configuration. Tools created after this call keep the same limiter, so the
+// caps are replica-wide and survive across runs and reconnections.
+func (p *Provider) toolLimiter() *callLimiter {
+	if p.MaxConcurrentCalls <= 0 && p.MaxConcurrentPerServer <= 0 && p.CircuitFailures <= 0 && p.Metrics == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limiter == nil {
+		p.limiter = newCallLimiter(p.MaxConcurrentCalls, p.MaxConcurrentPerServer, p.CircuitFailures, p.CircuitCooldown, p.Metrics)
+	}
+	return p.limiter
 }
 
 // Discover connects with the supplied target credential (or none) and returns
@@ -571,9 +610,12 @@ func truncateResult(result *mcp.CallToolResult) *mcp.CallToolResult {
 // call through the shared guard. MCP tools carry no IM resource, so the
 // resource scope is "external".
 type guardedTool struct {
-	inner   tool.BaseTool
-	guard   tools.Guard
-	exposed string
+	inner      tool.BaseTool
+	guard      tools.Guard
+	exposed    string
+	serverID   uint64
+	serverName string
+	limiter    *callLimiter
 }
 
 func (g *guardedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -586,7 +628,7 @@ func (g *guardedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 	return &copied, nil
 }
 
-func (g *guardedTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
+func (g *guardedTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (out string, err error) {
 	rc, ok := tools.GetRunContext(ctx)
 	if !ok {
 		return "", fmt.Errorf("run context missing")
@@ -606,5 +648,10 @@ func (g *guardedTool) InvokableRun(ctx context.Context, argumentsInJSON string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcpToolCallTimeout)
 	defer cancel()
+	permit, err := g.limiter.acquire(ctx, g.serverID, g.serverName)
+	if err != nil {
+		return "", err
+	}
+	defer func() { permit.Done(err) }()
 	return inner.InvokableRun(ctx, argumentsInJSON, opts...)
 }
