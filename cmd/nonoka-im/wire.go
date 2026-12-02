@@ -18,6 +18,7 @@ import (
 	"nonoka-im/internal/agent/credential"
 	"nonoka-im/internal/agent/domain"
 	agentmcp "nonoka-im/internal/agent/mcp"
+	"nonoka-im/internal/agent/runtimecache"
 	"nonoka-im/internal/alert"
 	"nonoka-im/internal/audit"
 	"nonoka-im/internal/authz"
@@ -327,8 +328,14 @@ func provideIdempotency(d *data.Data) *httpapi.Idempotency {
 	return &httpapi.Idempotency{Store: platformdata.NewIdempotencyStore(d.DB()), LockTTL: 30 * time.Second}
 }
 
-func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, logger log.Logger) *admin.AgentService {
-	return admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
+func provideRuntimeInvalidator(redisClient redis.UniversalClient, logger log.Logger) *runtimecache.Invalidator {
+	return runtimecache.NewInvalidator(redisClient, nil, logger)
+}
+
+func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, cache *runtimecache.Invalidator, logger log.Logger) *admin.AgentService {
+	svc := admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
+	svc.Cache = cache
+	return svc
 }
 
 func provideAuditService(platform *platformdata.Store) *audit.Service {
@@ -457,9 +464,10 @@ func envString(key, fallback string) string {
 // provideModelService wires the direct-provider model catalog. Provider
 // credentials are resolved by key_ref at runtime; the gateway never stores or
 // serves key values.
-func provideModelService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service) *llm.Service {
+func provideModelService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, cache *runtimecache.Invalidator) *llm.Service {
 	svc := llm.NewService(platform, az, llm.EnvKeyResolver{}, llm.ConfigFromEnv())
 	svc.Audit = auditor
+	svc.Cache = cache
 	return svc
 }
 
@@ -541,13 +549,15 @@ func provideAgentApprovalService(store *agentdata.Store, az *authz.OpenFGA, audi
 	return svc
 }
 
-func provideAgentMCPService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, logger log.Logger) *admin.MCPService {
+func provideAgentMCPService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, cache *runtimecache.Invalidator, logger log.Logger) *admin.MCPService {
 	sealKey, _ := credential.SealKeyFromEnv()
 	sealer := credential.EnvSealer{Key: sealKey}
 	discovery := &agentmcp.Provider{
 		Store: platform, Sealer: sealer, Guard: agentmcp.NewGuardFromEnv(),
 	}
-	return admin.NewMCPService(platform, az, discovery, sealer, auditor, logger)
+	svc := admin.NewMCPService(platform, az, discovery, sealer, auditor, logger)
+	svc.Cache = cache
+	return svc
 }
 
 func provideAgentSkillService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service) *admin.SkillService {
@@ -668,6 +678,7 @@ func wireApp(*conf.Server, *conf.Data, *conf.Auth, *conf.Dispatch, *conf.Gateway
 		provideIMOutboxService,
 		provideOutboxAdmin,
 		provideIdempotency,
+		provideRuntimeInvalidator,
 		provideAgentAdminService,
 		provideAuditService,
 		provideQuotaService,

@@ -37,6 +37,24 @@ type Metrics struct {
 	ProviderRetriesTotal   *prometheus.CounterVec
 	ProviderLatency        *prometheus.HistogramVec
 	RateLimitRejectedTotal *prometheus.CounterVec
+
+	UsageBufferPending     prometheus.Gauge
+	UsageBufferFlushBatch  prometheus.Histogram
+	UsageBufferFlushDur    prometheus.Histogram
+	UsageBufferFlushErrors prometheus.Counter
+	UsageBufferOverflow    prometheus.Counter
+
+	RuntimeCacheHits      *prometheus.CounterVec
+	RuntimeCacheMisses    *prometheus.CounterVec
+	RuntimeCacheEntries   prometheus.Gauge
+	RuntimeCacheEvictions prometheus.Counter
+	RuntimeCacheInvalid   *prometheus.CounterVec
+
+	MaintenanceLeader      *prometheus.GaugeVec
+	MaintenanceDuration    *prometheus.HistogramVec
+	MaintenanceLastSuccess *prometheus.GaugeVec
+	MaintenanceErrors      *prometheus.CounterVec
+	RetentionDeletedTotal  *prometheus.CounterVec
 }
 
 func New() *Metrics {
@@ -146,13 +164,79 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "rate_limit_rejected_total",
 			Help: "Runs rejected by the optional per-agent Redis rate limiter.",
 		}, []string{"reason"}),
+		UsageBufferPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_pending",
+			Help: "Daily usage aggregate keys buffered in this process.",
+		}),
+		UsageBufferFlushBatch: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_batch_size",
+			Help: "Usage aggregate keys written by one flush.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024},
+		}),
+		UsageBufferFlushDur: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_duration_seconds",
+			Help: "Duration of one usage aggregate flush.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
+		}),
+		UsageBufferFlushErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_flush_errors_total",
+			Help: "Failed usage aggregate flushes.",
+		}),
+		UsageBufferOverflow: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "usage_buffer_overflow_total",
+			Help: "Usage writes rejected because the pending buffer could not be drained.",
+		}),
+		RuntimeCacheHits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_hits_total",
+			Help: "Agent runtime cache hits by kind.",
+		}, []string{"kind"}),
+		RuntimeCacheMisses: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_misses_total",
+			Help: "Agent runtime cache misses by kind.",
+		}, []string{"kind"}),
+		RuntimeCacheEntries: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_entries",
+			Help: "Entries held by the agent runtime cache.",
+		}),
+		RuntimeCacheEvictions: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_evictions_total",
+			Help: "Agent runtime cache entries evicted by size.",
+		}),
+		RuntimeCacheInvalid: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "runtime_cache_invalidations_total",
+			Help: "Agent runtime cache invalidation messages by scope.",
+		}, []string{"scope"}),
+		MaintenanceLeader: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_leader",
+			Help: "Whether this process ran a maintenance task in the last interval.",
+		}, []string{"task"}),
+		MaintenanceDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_duration_seconds",
+			Help: "Duration of one maintenance task pass.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
+		}, []string{"task"}),
+		MaintenanceLastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_last_success_timestamp",
+			Help: "Unix timestamp of the last successful maintenance pass.",
+		}, []string{"task"}),
+		MaintenanceErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "maintenance_errors_total",
+			Help: "Failed maintenance task passes.",
+		}, []string{"task"}),
+		RetentionDeletedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "retention_deleted_total",
+			Help: "Rows deleted by agent retention by table.",
+		}, []string{"table"}),
 	}
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
 		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
-		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal)
+		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal,
+		m.UsageBufferPending, m.UsageBufferFlushBatch, m.UsageBufferFlushDur,
+		m.UsageBufferFlushErrors, m.UsageBufferOverflow,
+		m.RuntimeCacheHits, m.RuntimeCacheMisses, m.RuntimeCacheEntries,
+		m.RuntimeCacheEvictions, m.RuntimeCacheInvalid,
+		m.MaintenanceLeader, m.MaintenanceDuration, m.MaintenanceLastSuccess,
+		m.MaintenanceErrors, m.RetentionDeletedTotal)
 	return m
 }
 
@@ -268,4 +352,102 @@ func (m *Metrics) ObserveRateLimitDenied(reason string) {
 		return
 	}
 	m.RateLimitRejectedTotal.WithLabelValues(reason).Inc()
+}
+
+// SetUsageBufferPending records the number of buffered aggregate keys.
+func (m *Metrics) SetUsageBufferPending(size int) {
+	if m == nil {
+		return
+	}
+	m.UsageBufferPending.Set(float64(size))
+}
+
+// ObserveUsageFlush records one usage aggregate flush.
+func (m *Metrics) ObserveUsageFlush(size int, seconds float64, failed bool) {
+	if m == nil {
+		return
+	}
+	m.UsageBufferFlushBatch.Observe(float64(size))
+	m.UsageBufferFlushDur.Observe(seconds)
+	if failed {
+		m.UsageBufferFlushErrors.Inc()
+	}
+}
+
+// ObserveUsageFlushError records a detached flush failure.
+func (m *Metrics) ObserveUsageFlushError() {
+	if m == nil {
+		return
+	}
+	m.UsageBufferFlushErrors.Inc()
+}
+
+// ObserveUsageBufferOverflow records a rejected usage write.
+func (m *Metrics) ObserveUsageBufferOverflow() {
+	if m == nil {
+		return
+	}
+	m.UsageBufferOverflow.Inc()
+}
+
+// ObserveRuntimeCache records a cache hit/miss and current size.
+func (m *Metrics) ObserveRuntimeCache(kind string, hit bool, entries int) {
+	if m == nil {
+		return
+	}
+	if hit {
+		m.RuntimeCacheHits.WithLabelValues(kind).Inc()
+	} else {
+		m.RuntimeCacheMisses.WithLabelValues(kind).Inc()
+	}
+	m.RuntimeCacheEntries.Set(float64(entries))
+}
+
+// ObserveRuntimeCacheEviction records one size-driven eviction.
+func (m *Metrics) ObserveRuntimeCacheEviction() {
+	if m == nil {
+		return
+	}
+	m.RuntimeCacheEvictions.Inc()
+}
+
+// ObserveRuntimeCacheInvalidation records an invalidation scope.
+func (m *Metrics) ObserveRuntimeCacheInvalidation(scope string) {
+	if m == nil {
+		return
+	}
+	m.RuntimeCacheInvalid.WithLabelValues(scope).Inc()
+}
+
+// SetMaintenanceLeader records whether this process ran a task pass.
+func (m *Metrics) SetMaintenanceLeader(task string, leader bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if leader {
+		value = 1
+	}
+	m.MaintenanceLeader.WithLabelValues(task).Set(value)
+}
+
+// ObserveMaintenance records one maintenance pass.
+func (m *Metrics) ObserveMaintenance(task string, seconds float64, err error) {
+	if m == nil {
+		return
+	}
+	m.MaintenanceDuration.WithLabelValues(task).Observe(seconds)
+	if err != nil {
+		m.MaintenanceErrors.WithLabelValues(task).Inc()
+		return
+	}
+	m.MaintenanceLastSuccess.WithLabelValues(task).SetToCurrentTime()
+}
+
+// ObserveRetentionDeleted records deleted rows by table.
+func (m *Metrics) ObserveRetentionDeleted(table string, rows int64) {
+	if m == nil || rows <= 0 {
+		return
+	}
+	m.RetentionDeletedTotal.WithLabelValues(table).Add(float64(rows))
 }

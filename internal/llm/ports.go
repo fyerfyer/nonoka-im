@@ -32,12 +32,18 @@ type Authorizer interface {
 	SetPlatformAdmin(ctx context.Context, userID int64, enabled bool) error
 }
 
+// ModelCacheInvalidator drops cached resolved endpoints after a catalog write.
+type ModelCacheInvalidator interface {
+	InvalidateModel(ctx context.Context)
+}
+
 type Service struct {
 	Store  Store
 	Authz  Authorizer
 	Keys   KeyResolver
 	Config Config
 	Audit  *audit.Service
+	Cache  ModelCacheInvalidator
 }
 
 func NewService(store Store, authz Authorizer, keys KeyResolver, cfg Config) *Service {

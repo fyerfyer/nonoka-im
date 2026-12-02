@@ -42,6 +42,7 @@ func ApplyEnv(bc *conf.Bootstrap) Secrets {
 	setString(&bc.Data.Kafka.Topic, "AGENT_EVENTS_TOPIC")
 	setString(&bc.Data.Kafka.ConsumerGroup, "AGENT_EVENTS_GROUP")
 	setString(&bc.Data.Kafka.DlqTopic, "AGENT_EVENTS_DLQ_TOPIC")
+	setInt32(&bc.Data.Kafka.Partitions, "AGENT_EVENT_PARTITIONS")
 	setInt32(&bc.Data.Kafka.WorkerCount, "AGENT_WORKERS")
 	setInt32(&bc.Data.Kafka.MaxRetries, "AGENT_MAX_RETRIES")
 

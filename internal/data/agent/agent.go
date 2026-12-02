@@ -308,35 +308,7 @@ func (s *Store) MarkRunSideEffect(ctx context.Context, id uint64, attemptID stri
 // dedicated database connection, so a crashed process releases it when the
 // connection closes. All other replicas return ok=false and skip the pass.
 func (s *Store) TrySweepLock(ctx context.Context) (func(), bool, error) {
-	sqlDB, err := s.db.DB()
-	if err != nil {
-		return nil, false, err
-	}
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	var locked bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended('nonoka:agent:sweeper', 0))").Scan(&locked); err != nil {
-		_ = conn.Close()
-		return nil, false, err
-	}
-	if !locked {
-		_ = conn.Close()
-		return nil, false, nil
-	}
-	var released bool
-	release := func() {
-		if released {
-			return
-		}
-		released = true
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended('nonoka:agent:sweeper', 0))")
-		_ = conn.Close()
-	}
-	return release, true, nil
+	return s.TryAdvisoryLock(ctx, "nonoka:agent:sweeper")
 }
 
 // SweepStaleRuns recovers runs whose worker stopped heartbeating. Runs under

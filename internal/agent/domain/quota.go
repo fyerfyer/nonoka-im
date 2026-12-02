@@ -50,6 +50,17 @@ type Usage struct {
 	CostUSD      float64
 }
 
+// UsageDelta is one buffered contribution to a daily aggregate. The data
+// layer folds multiple deltas for the same (day, scope, key) into one upsert.
+type UsageDelta struct {
+	Day          time.Time
+	Scope        string
+	ScopeKey     string
+	InputTokens  int64
+	OutputTokens int64
+	CostUSD      float64
+}
+
 // UsageEvent is one model call's accounted usage. Step is unique within a run
 // attempt, making settlement idempotent across retries.
 type UsageEvent struct {

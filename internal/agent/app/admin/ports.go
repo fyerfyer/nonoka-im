@@ -128,6 +128,19 @@ type ModelCatalog interface {
 	Lookup(ctx context.Context, modelID int64) (*domain.Model, error)
 }
 
+// AgentCacheInvalidator drops a worker's cached runtime config after a
+// management write. Implementations are best-effort; the cache TTL is the
+// correctness backstop.
+type AgentCacheInvalidator interface {
+	InvalidateAgent(ctx context.Context, id int64)
+}
+
+// MCPCacheInvalidator drops cached MCP server/tool definitions after a
+// registry or discovery write.
+type MCPCacheInvalidator interface {
+	InvalidateMCP(ctx context.Context, id uint64)
+}
+
 // Input is the transport-neutral agent draft request.
 type Input struct {
 	Name              string

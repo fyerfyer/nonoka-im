@@ -177,6 +177,7 @@ func (s *Service) CreateModel(ctx context.Context, userID int64, in domain.Model
 			return nil, err
 		}
 	}
+	s.invalidateModel(ctx)
 	return created, nil
 }
 
@@ -214,6 +215,7 @@ func (s *Service) UpdateModel(ctx context.Context, userID int64, id uint64, upda
 			return nil, err
 		}
 	}
+	s.invalidateModel(ctx)
 	return after, nil
 }
 
@@ -244,7 +246,14 @@ func (s *Service) DeleteModel(ctx context.Context, userID int64, id uint64) erro
 			return err
 		}
 	}
+	s.invalidateModel(ctx)
 	return nil
+}
+
+func (s *Service) invalidateModel(ctx context.Context) {
+	if s.Cache != nil {
+		s.Cache.InvalidateModel(ctx)
+	}
 }
 
 var keyRefPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

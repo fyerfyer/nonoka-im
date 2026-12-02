@@ -16,10 +16,13 @@ import (
 	"nonoka-im/internal/agent/domain"
 	"nonoka-im/internal/agent/eino"
 	"nonoka-im/internal/agent/executor"
+	"nonoka-im/internal/agent/fakeruntime"
+	"nonoka-im/internal/agent/maintenance"
 	agentmcp "nonoka-im/internal/agent/mcp"
 	agentmetrics "nonoka-im/internal/agent/metrics"
 	agentport "nonoka-im/internal/agent/port"
 	"nonoka-im/internal/agent/ratelimit"
+	"nonoka-im/internal/agent/runtimecache"
 	agentskills "nonoka-im/internal/agent/skills"
 	agentstore "nonoka-im/internal/agent/store"
 	"nonoka-im/internal/agent/sweeper"
@@ -123,6 +126,15 @@ func main() {
 	store := agentdata.NewStore(dataLayer.DB())
 	registry := platformdata.NewStore(dataLayer.DB())
 
+	runtimeCache := runtimecache.New(runtimecache.Options{
+		AgentTTL:   envDuration("AGENT_RUNTIME_CACHE_AGENT_TTL", 15*time.Second),
+		ModelTTL:   envDuration("AGENT_RUNTIME_CACHE_MODEL_TTL", 15*time.Second),
+		MCPTTL:     envDuration("AGENT_RUNTIME_CACHE_MCP_TTL", 30*time.Second),
+		MaxEntries: envInt("AGENT_RUNTIME_CACHE_MAX_ENTRIES", 10000),
+		Metrics:    agentMetrics,
+	})
+	runtimeInvalidator := runtimecache.NewInvalidator(dataLayer.Redis, runtimeCache, logger)
+
 	sealKey, err := credential.SealKeyFromEnv()
 	if err != nil {
 		sealKey = []byte(secrets.SecretKey)
@@ -151,6 +163,16 @@ func main() {
 			RequestPerMinute: envInt("AGENT_RATE_LIMIT_RPM", 60),
 			TokenPerMinute:   envInt("AGENT_RATE_LIMIT_TPM", 200000),
 			Window:           time.Minute,
+		})
+	}
+	var usageBuffer *app.UsageBuffer
+	if envBool("AGENT_USAGE_BUFFER_ENABLED", true) {
+		usageBuffer = app.NewUsageBuffer(store, app.UsageBufferConfig{
+			FlushInterval: envDuration("AGENT_USAGE_FLUSH_INTERVAL", time.Second),
+			BatchSize:     envInt("AGENT_USAGE_FLUSH_BATCH", 512),
+			MaxPending:    envInt("AGENT_USAGE_MAX_PENDING", 10000),
+			Metrics:       agentMetrics,
+			Log:           log.NewHelper(logger),
 		})
 	}
 	quotaService := app.NewQuotaService(store, app.QuotaConfig{
@@ -184,6 +206,7 @@ func main() {
 		RateLimitFailClosed:  envBool("AGENT_RATE_LIMIT_FAIL_CLOSED", false),
 		Metrics:              agentMetrics,
 	})
+	quotaService.UsageBuffer = usageBuffer
 
 	replySender := &adapters.Sender{
 		Client: &httpclient.Client{BaseURL: aw.ImHttpUrl, HTTP: httpx.NewClient(httpx.DefaultPoolConfig(), 30*time.Second)},
@@ -260,9 +283,16 @@ func main() {
 	for _, t := range builtinRegistry.Tools() {
 		deps.Tools = append(deps.Tools, t)
 	}
-	rt, err := eino.New(ctx, deps)
-	if err != nil {
-		panic(err)
+	var rt agentport.Runtime
+	if envBool("AGENT_FAKE_RUNTIME", false) {
+		logger.Log(log.LevelWarn, "msg", "AGENT_FAKE_RUNTIME is enabled; model calls are disabled")
+		rt = fakeruntime.New(envDuration("AGENT_FAKE_RUNTIME_DELAY", 150*time.Millisecond))
+	} else {
+		engine, err := eino.New(ctx, deps)
+		if err != nil {
+			panic(err)
+		}
+		rt = engine
 	}
 
 	gatewayGRPC := strings.TrimSpace(os.Getenv("GATEWAY_GRPC_ADDR"))
@@ -337,7 +367,8 @@ func main() {
 	}
 	quotaNotifier := &app.QuotaNotifier{Quota: quotaService, Sender: replySender}
 	exec := &executor.Executor{
-		Store: store, Registry: registry, Models: modelSvc, Authorizer: az, Harness: harness,
+		Store: runtimecache.WrapStore(store, runtimeCache), Registry: runtimecache.WrapRegistry(registry, runtimeCache),
+		Models: runtimecache.WrapModels(modelSvc, runtimeCache), Authorizer: az, Harness: harness,
 		Reader: toolsBackend.Reader,
 		Quota:  quotaService, Notifier: quotaNotifier,
 		MaxAttempts: int(aw.MaxAttempts), RunTimeout: aw.RunTimeout.AsDuration(),
@@ -362,11 +393,64 @@ func main() {
 	}
 	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, credential.EnvSealer{Key: sealKey}, auditSvc, logger)
 	mcpAdmin.Metrics = agentMetrics
+	mcpAdmin.Cache = runtimeInvalidator
 	dispatcher := &worker.Dispatcher{
 		Store: store, Authorizer: az, Reader: toolsBackend.Reader,
 		Quota: quotaService, Notifier: quotaNotifier, Log: log.NewHelper(logger),
 	}
 	sweeperRunner := &sweeper.Sweeper{Store: store, Metrics: agentMetrics, Log: log.NewHelper(logger), Interval: aw.SweepInterval.AsDuration(), MaxAttempts: int(aw.MaxAttempts)}
+
+	maintenanceRunner := &maintenance.Runner{
+		Locker: store, Metrics: agentMetrics, Log: log.NewHelper(logger),
+		Tasks: []maintenance.Task{
+			{
+				Name: "mcp-health", Interval: envDuration("AGENT_MCP_HEALTH_INTERVAL", 5*time.Minute), Timeout: 2 * time.Minute,
+				Run: func(ctx context.Context) error { mcpAdmin.HealthCheckAll(ctx); return nil },
+			},
+			{
+				Name: "reply-reconcile", Interval: envDuration("AGENT_REPLY_RECONCILE_INTERVAL", 10*time.Second), Timeout: 30 * time.Second,
+				Run: func(ctx context.Context) error {
+					_, err := replyReconciler.Reconcile(ctx)
+					return err
+				},
+			},
+			{
+				Name: "audit-retention", Interval: 24 * time.Hour, Timeout: 30 * time.Minute,
+				Run: func(ctx context.Context) error {
+					days := envInt("AUDIT_RETENTION_DAYS", 365)
+					if days <= 0 {
+						return nil
+					}
+					cutoff := time.Now().AddDate(0, 0, -days)
+					n, err := registry.PurgeAuditEvents(ctx, cutoff, 5000)
+					if err == nil && n > 0 {
+						logger.Log(log.LevelInfo, "msg", fmt.Sprintf("audit retention purge removed %d events", n))
+					}
+					return err
+				},
+			},
+		},
+	}
+	if usageBuffer != nil {
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = usageBuffer.Close(closeCtx)
+		}()
+	}
+
+	if expected := int(bc.Data.Kafka.Partitions); expected > 0 {
+		checkCtx, checkCancel := context.WithTimeout(ctx, 5*time.Second)
+		partitions, checkErr := kafkax.TopicPartitionCount(checkCtx, bc.Data.Kafka.Brokers, bc.Data.Kafka.Topic)
+		checkCancel()
+		if checkErr != nil {
+			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("kafka partition validation skipped for %s: %v", bc.Data.Kafka.Topic, checkErr))
+		} else if partitions < expected {
+			logger.Log(log.LevelError, "msg", fmt.Sprintf(
+				"kafka topic %s has %d partitions but config expects %d; agent-worker replicas above that limit will sit idle",
+				bc.Data.Kafka.Topic, partitions, expected))
+		}
+	}
 
 	consumer := kafkax.NewConsumer(kafkax.ConsumerConfig{
 		Brokers: bc.Data.Kafka.Brokers, Topic: bc.Data.Kafka.Topic, GroupID: bc.Data.Kafka.ConsumerGroup,
@@ -411,33 +495,17 @@ func main() {
 		Background: []func(context.Context){
 			func(ctx context.Context) { groupMembers.StartInvalidationSubscriber(ctx) },
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },
-			func(ctx context.Context) { mcpAdmin.HealthCheckLoop(ctx, 5*time.Minute) },
+			func(ctx context.Context) { runtimeInvalidator.Run(ctx) },
+			func(ctx context.Context) {
+				if usageBuffer != nil {
+					usageBuffer.Start(ctx)
+				}
+			},
 			func(ctx context.Context) { auditRelay.Run(ctx) },
-			func(ctx context.Context) { replyReconciler.Run(ctx) },
+			func(ctx context.Context) { maintenanceRunner.Start(ctx) },
 			func(ctx context.Context) {
 				if dlqReplayer != nil {
 					_ = dlqReplayer.Start(ctx)
-				}
-			},
-			func(ctx context.Context) {
-				ticker := time.NewTicker(24 * time.Hour)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						days := envInt("AUDIT_RETENTION_DAYS", 365)
-						if days <= 0 {
-							continue
-						}
-						cutoff := time.Now().AddDate(0, 0, -days)
-						if n, err := registry.PurgeAuditEvents(ctx, cutoff, 5000); err != nil {
-							logger.Log(log.LevelWarn, "msg", fmt.Sprintf("audit retention purge: %v", err))
-						} else if n > 0 {
-							logger.Log(log.LevelInfo, "msg", fmt.Sprintf("audit retention purge removed %d events", n))
-						}
-					}
 				}
 			},
 		},

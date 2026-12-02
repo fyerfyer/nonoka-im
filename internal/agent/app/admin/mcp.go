@@ -49,6 +49,7 @@ type MCPService struct {
 	Sealer    CredentialSealer
 	Audit     *audit.Service
 	Metrics   *agentmetrics.Metrics
+	Cache     MCPCacheInvalidator
 	Log       *log.Helper
 }
 
@@ -122,6 +123,7 @@ func (s *MCPService) Register(ctx context.Context, userID int64, input MCPInput)
 	if err := recordAudit(ctx, s.Audit, userID, "mcp.register", "mcp_server", uintKey(server.ID), nil, mcpAuditFields(*updated)); err != nil {
 		return nil, err
 	}
+	s.invalidate(ctx, server.ID)
 	return updated, nil
 }
 
@@ -198,6 +200,7 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	if err := recordAudit(ctx, s.Audit, userID, "mcp.update", "mcp_server", uintKey(id), mcpAuditFields(before), mcpAuditFields(*updated)); err != nil {
 		return nil, err
 	}
+	s.invalidate(ctx, id)
 	return updated, nil
 }
 
@@ -213,7 +216,11 @@ func (s *MCPService) SetStatus(ctx context.Context, userID int64, id uint64, ena
 		return err
 	}
 	after, _ := s.Store.GetServerByID(ctx, id)
-	return recordAudit(ctx, s.Audit, userID, "mcp.status", "mcp_server", uintKey(id), mcpAuditFields(*server), mcpAuditPtr(after))
+	if err := recordAudit(ctx, s.Audit, userID, "mcp.status", "mcp_server", uintKey(id), mcpAuditFields(*server), mcpAuditPtr(after)); err != nil {
+		return err
+	}
+	s.invalidate(ctx, id)
+	return nil
 }
 
 func (s *MCPService) Delete(ctx context.Context, userID int64, id uint64) error {
@@ -227,7 +234,11 @@ func (s *MCPService) Delete(ctx context.Context, userID int64, id uint64) error 
 	if err := s.Store.DeleteServer(ctx, id); err != nil {
 		return err
 	}
-	return recordAudit(ctx, s.Audit, userID, "mcp.delete", "mcp_server", uintKey(id), mcpAuditFields(*server), nil)
+	if err := recordAudit(ctx, s.Audit, userID, "mcp.delete", "mcp_server", uintKey(id), mcpAuditFields(*server), nil); err != nil {
+		return err
+	}
+	s.invalidate(ctx, id)
+	return nil
 }
 
 func (s *MCPService) Discover(ctx context.Context, userID int64, id uint64) ([]domain.MCPTool, error) {
@@ -245,6 +256,7 @@ func (s *MCPService) Discover(ctx context.Context, userID int64, id uint64) ([]d
 	if err := s.discoverAndStore(ctx, server, plain); err != nil {
 		return nil, err
 	}
+	s.invalidate(ctx, id)
 	return s.Store.ListTools(ctx, id)
 }
 
@@ -280,7 +292,17 @@ func (s *MCPService) Review(ctx context.Context, userID int64, id uint64, status
 		return err
 	}
 	after, _ := s.Store.GetServerByID(ctx, id)
-	return recordAudit(ctx, s.Audit, userID, "mcp.review", "mcp_server", uintKey(id), mcpAuditPtr(before), mcpAuditPtr(after))
+	if err := recordAudit(ctx, s.Audit, userID, "mcp.review", "mcp_server", uintKey(id), mcpAuditPtr(before), mcpAuditPtr(after)); err != nil {
+		return err
+	}
+	s.invalidate(ctx, id)
+	return nil
+}
+
+func (s *MCPService) invalidate(ctx context.Context, id uint64) {
+	if s.Cache != nil {
+		s.Cache.InvalidateMCP(ctx, id)
+	}
 }
 
 func (s *MCPService) ListTools(ctx context.Context, userID int64, id uint64) ([]domain.MCPTool, error) {
