@@ -51,19 +51,22 @@ import (
 const defaultDSN = "host=127.0.0.1 user=postgres password=root dbname=nonoka_im_test port=5433 sslmode=disable"
 
 type config struct {
-	dsn         string
-	mode        string
-	runs        int
-	concurrency int
-	polls       int
-	steps       int
-	hotAgent    bool
-	quota       bool
-	batchClaim  bool
-	batchSize   int
-	buffer      bool
-	cleanup     bool
-	jsonOut     bool
+	dsn             string
+	mode            string
+	runs            int
+	concurrency     int
+	polls           int
+	steps           int
+	hotAgent        bool
+	quota           bool
+	batchClaim      bool
+	batchSize       int
+	buffer          bool
+	cleanup         bool
+	jsonOut         bool
+	fairOtherAgents int
+	fairHeads       int
+	fairPerAgent    int
 }
 
 func main() {
@@ -116,6 +119,9 @@ func parseFlags(args []string) (config, error) {
 	fs.BoolVar(&cfg.buffer, "buffer", false, "usage mode: buffer daily aggregates and flush once")
 	fs.BoolVar(&cfg.cleanup, "cleanup", false, "delete this run's rows before exiting (never drops tables)")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print the report as one compact JSON object on stdout")
+	fs.IntVar(&cfg.fairOtherAgents, "fair-other-agents", 20, "fair mode: number of non-hot agents with one queued run each")
+	fs.IntVar(&cfg.fairHeads, "fair-heads", 64, "fair mode: head limit passed to QueuedRunsFair")
+	fs.IntVar(&cfg.fairPerAgent, "fair-per-agent", 4, "fair mode: per-agent candidate limit passed to QueuedRunsFair")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
 	}
@@ -123,9 +129,9 @@ func parseFlags(args []string) (config, error) {
 		return cfg, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 	switch cfg.mode {
-	case "enqueue", "claim", "poll", "usage":
+	case "enqueue", "claim", "poll", "usage", "fair":
 	default:
-		return cfg, fmt.Errorf("-mode must be enqueue, claim, poll or usage (got %q)", cfg.mode)
+		return cfg, fmt.Errorf("-mode must be enqueue, claim, poll, usage or fair (got %q)", cfg.mode)
 	}
 	if cfg.runs < 1 {
 		return cfg, fmt.Errorf("-runs must be >= 1")
@@ -171,6 +177,8 @@ func execute(ctx context.Context, cfg config) (*report, error) {
 		err = runPoll(ctx, cfg, db, store, bench, rep)
 	case "usage":
 		err = runUsage(ctx, cfg, db, store, bench, rep)
+	case "fair":
+		err = runFair(ctx, cfg, db, store, bench, rep)
 	}
 
 	rep.Interrupted = ctx.Err() != nil
@@ -253,6 +261,8 @@ func scenarioName(cfg config) string {
 		return fmt.Sprintf("poll-64-%d-%s", cfg.runs, shape)
 	case "usage":
 		return fmt.Sprintf("usage-%s-steps%d", shape, cfg.steps)
+	case "fair":
+		return fmt.Sprintf("fair-%d-hot-%d-other", cfg.runs, cfg.fairOtherAgents)
 	default:
 		return cfg.mode
 	}

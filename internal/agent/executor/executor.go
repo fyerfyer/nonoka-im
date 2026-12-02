@@ -36,14 +36,15 @@ type Executor struct {
 	Quota      *app.QuotaService
 	Notifier   *app.QuotaNotifier
 
-	MaxAttempts   int
-	RunTimeout    time.Duration
-	Lease         time.Duration
-	Heartbeat     time.Duration
-	Stream        realtime.RunEventSink
-	Metrics       *agentmetrics.Metrics
-	SearchEnabled bool
-	Log           *log.Helper
+	MaxAttempts         int
+	RunTimeout          time.Duration
+	Lease               time.Duration
+	Heartbeat           time.Duration
+	StarvationThreshold time.Duration
+	Stream              realtime.RunEventSink
+	Metrics             *agentmetrics.Metrics
+	SearchEnabled       bool
+	Log                 *log.Helper
 }
 
 // ExecuteRun claims one queued run and executes it under a heartbeat. It is
@@ -78,8 +79,21 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 	if run == nil || e.Store == nil {
 		return
 	}
-	if e.Metrics != nil && !run.CreatedAt.IsZero() {
-		e.Metrics.ObserveQueueWait(time.Since(run.CreatedAt).Seconds())
+	runStart := time.Now()
+	outcome := "completed"
+	defer func() {
+		if e.Metrics != nil {
+			e.Metrics.ObserveRun(run.RunClass, outcome, time.Since(runStart).Seconds())
+		}
+	}()
+	if !run.CreatedAt.IsZero() {
+		wait := time.Since(run.CreatedAt)
+		if e.Metrics != nil {
+			e.Metrics.ObserveQueueWait(run.RunClass, wait.Seconds())
+			if e.StarvationThreshold > 0 && wait >= e.StarvationThreshold {
+				e.Metrics.ObserveStarvation(run.RunClass)
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(parent, e.RunTimeout)
 	defer cancel()
@@ -138,6 +152,12 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 	defer func() { cancel(); <-hbDone }()
 
 	execErr := e.Execute(ctx, run)
+	if execErr != nil {
+		outcome = "failed"
+	}
+	if errors.Is(execErr, context.Canceled) {
+		outcome = "cancelled"
+	}
 	if errors.Is(execErr, context.Canceled) && parent.Err() != nil {
 		// Graceful shutdown: release a run that has not committed a side
 		// effect so another worker can pick it up immediately. Runs with a
@@ -165,6 +185,7 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 	// in-flight context and the harness cannot record a terminal event. Emit
 	// it from the executor after checking the durable state.
 	if current, err := e.Store.GetRun(context.WithoutCancel(parent), run.ID); err == nil && current.Status == domain.RunCancelled && current.ErrorCode == "cancelled" {
+		outcome = "cancelled"
 		if e.Stream != nil {
 			_ = e.Stream.Publish(context.WithoutCancel(parent), realtime.RunEvent{
 				RunID: current.ID, Type: realtime.RunCancelled, Topic: current.Topic,
@@ -177,15 +198,19 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 
 // ClaimBatch claims several queued candidates in one transaction. The worker
 // uses this instead of claiming each ID after it has already been queued.
-func (e *Executor) ClaimBatch(ctx context.Context, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
+func (e *Executor) ClaimBatch(ctx context.Context, class string, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
+	class = domain.NormalizeRunClass(class)
 	if len(runs) == 0 {
 		return domain.ClaimBatchResult{}, nil
 	}
 	if e.Quota != nil {
-		return e.Quota.ClaimBatch(ctx, runs, lease, maxClaims)
+		return e.Quota.ClaimBatch(ctx, class, runs, lease, maxClaims)
 	}
 	var result domain.ClaimBatchResult
 	for i := range runs {
+		if domain.NormalizeRunClass(runs[i].RunClass) != class {
+			continue
+		}
 		run, ok, err := e.Store.ClaimRun(ctx, runs[i].ID, lease)
 		if err != nil {
 			return result, err

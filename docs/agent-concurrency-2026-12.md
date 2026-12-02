@@ -546,3 +546,20 @@ measurements.
 The tooling is deliberately additive: it does not change the agent worker,
 store methods, migrations or production behavior. Record the commit and the
 index set alongside every report so a later run is comparable.
+
+## Fair scheduler baseline (2026-12 Phase 3)
+
+`agent-bench -mode fair` compares the old FIFO candidate window with the new
+per-agent round-robin scheduler. One example on the local test PostgreSQL
+(500 hot runs, 20 other agents, one run each):
+
+```text
+fair:       candidates=26 agents=23 hot_runs=4
+classic:    candidates=64 agents=3  hot_runs=62
+```
+
+The old path is dominated by the hot agent; the fair path includes every
+active agent in the first scheduling round and caps the hot agent's candidate
+share. This is a scheduler-shape check, not a production throughput SLA. The
+end-to-end replica matrix is produced by `cmd/agent-load`; see
+`docs/agent-loadtest.md`.

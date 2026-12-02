@@ -12,7 +12,7 @@ type Metrics struct {
 	Registry *prometheus.Registry
 
 	RunsTotal              *prometheus.CounterVec
-	RunDuration            prometheus.Histogram
+	RunDuration            *prometheus.HistogramVec
 	SweepsTotal            prometheus.Counter
 	SweepDuration          prometheus.Histogram
 	StaleRunsRequeuedTotal prometheus.Counter
@@ -28,15 +28,23 @@ type Metrics struct {
 	StreamEventsTotal      *prometheus.CounterVec
 	QueueQueued            prometheus.Gauge
 	QueueOldestAge         prometheus.Gauge
-	QueueWait              prometheus.Histogram
+	QueueDepthByClass      *prometheus.GaugeVec
+	QueueOldestByClass     *prometheus.GaugeVec
+	QueueWait              *prometheus.HistogramVec
+	ActiveRuns             *prometheus.GaugeVec
+	WorkerUtilization      *prometheus.GaugeVec
+	PoolWorkers            *prometheus.GaugeVec
+	AgentRunning           *prometheus.GaugeVec
+	ScheduleHeads          *prometheus.GaugeVec
+	StarvationTotal        *prometheus.CounterVec
 	RunFailuresTotal       *prometheus.CounterVec
 	MCPServerUp            *prometheus.GaugeVec
 	MCPInflight            *prometheus.GaugeVec
 	MCPCallsTotal          *prometheus.CounterVec
 	MCPCallDuration        *prometheus.HistogramVec
 	MCPCircuitOpen         *prometheus.GaugeVec
-	ClaimBatchSize         prometheus.Histogram
-	ClaimBatchDuration     prometheus.Histogram
+	ClaimBatchSize         *prometheus.HistogramVec
+	ClaimBatchDuration     *prometheus.HistogramVec
 	ProviderRequestsTotal  *prometheus.CounterVec
 	ProviderRetriesTotal   *prometheus.CounterVec
 	ProviderLatency        *prometheus.HistogramVec
@@ -70,11 +78,11 @@ func New() *Metrics {
 		RunsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "runs_total",
 			Help: "Total number of queued agent runs executed.",
-		}, []string{"result"}),
-		RunDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+		}, []string{"class", "result"}),
+		RunDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "run_duration_seconds",
 			Help: "Duration of executing a queued agent run.", Buckets: prometheus.ExponentialBuckets(0.1, 2, 12),
-		}),
+		}, []string{"class"}),
 		SweepsTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "sweeps_total",
 			Help: "Total number of sweeper passes.",
@@ -135,10 +143,42 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "queue_oldest_age_seconds",
 			Help: "Age of the oldest queued agent run.",
 		}),
-		QueueWait: prometheus.NewHistogram(prometheus.HistogramOpts{
+		QueueDepthByClass: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "queue_depth_by_class",
+			Help: "Queued agent runs waiting for a worker by run class.",
+		}, []string{"class"}),
+		QueueOldestByClass: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "queue_oldest_age_seconds_by_class",
+			Help: "Age of the oldest queued agent run by run class.",
+		}, []string{"class"}),
+		QueueWait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "queue_wait_seconds",
-			Help: "Queue wait from enqueue to claim.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14),
-		}),
+			Help: "Queue wait from enqueue to claim by run class.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 14),
+		}, []string{"class"}),
+		ActiveRuns: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "active_runs",
+			Help: "Runs currently executing in this process by class.",
+		}, []string{"class"}),
+		WorkerUtilization: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "worker_utilization",
+			Help: "Fraction of execution workers currently running a run by class.",
+		}, []string{"class"}),
+		PoolWorkers: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "workers",
+			Help: "Configured execution workers by class.",
+		}, []string{"class"}),
+		AgentRunning: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "agent_running",
+			Help: "Runs currently executing in this process by agent.",
+		}, []string{"agent_id"}),
+		ScheduleHeads: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "schedule_heads",
+			Help: "Non-empty per-agent virtual queues by run class.",
+		}, []string{"class"}),
+		StarvationTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "starvation_total",
+			Help: "Runs whose enqueue-to-claim wait exceeded the starvation threshold.",
+		}, []string{"class"}),
 		RunFailuresTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "run_failures_total",
 			Help: "Terminal agent failures by class and code.",
@@ -163,14 +203,14 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_circuit_open",
 			Help: "Per-server MCP circuit breaker state (1 open, 0 closed).",
 		}, []string{"server"}),
-		ClaimBatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+		ClaimBatchSize: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_size",
-			Help: "Number of runs claimed in one transaction.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64},
-		}),
-		ClaimBatchDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Help: "Number of runs claimed in one transaction by class.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64},
+		}, []string{"class"}),
+		ClaimBatchDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_duration_seconds",
-			Help: "Duration of one batch claim transaction.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
-		}),
+			Help: "Duration of one batch claim transaction by class.", Buckets: prometheus.ExponentialBuckets(0.001, 2, 12),
+		}, []string{"class"}),
 		ProviderRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "provider_requests_total",
 			Help: "Direct OpenAI-compatible provider requests by status.",
@@ -263,7 +303,9 @@ func New() *Metrics {
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
-		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
+		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueDepthByClass, m.QueueOldestByClass,
+		m.QueueWait, m.ActiveRuns, m.WorkerUtilization, m.PoolWorkers, m.AgentRunning,
+		m.ScheduleHeads, m.StarvationTotal, m.RunFailuresTotal,
 		m.MCPServerUp, m.MCPInflight, m.MCPCallsTotal, m.MCPCallDuration, m.MCPCircuitOpen,
 		m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
 		m.ProviderRetriesTotal, m.ProviderLatency, m.ProviderInflight, m.ProviderAcquireWait,
@@ -322,21 +364,101 @@ func (m *Metrics) SetQueueStats(queued int64, oldestSeconds float64) {
 	m.QueueOldestAge.Set(oldestSeconds)
 }
 
-// ObserveQueueWait records wait time from enqueue to claim.
-func (m *Metrics) ObserveQueueWait(seconds float64) {
+// SetQueueStatsForClass updates the per-class queue gauges.
+func (m *Metrics) SetQueueStatsForClass(class string, queued int64, oldestSeconds float64) {
 	if m == nil {
 		return
 	}
-	m.QueueWait.Observe(seconds)
+	class = normalizeClass(class)
+	m.QueueDepthByClass.WithLabelValues(class).Set(float64(queued))
+	m.QueueOldestByClass.WithLabelValues(class).Set(oldestSeconds)
 }
 
-// ObserveClaimBatch records one batch claim's size and duration.
-func (m *Metrics) ObserveClaimBatch(size int, seconds float64) {
+// ObserveQueueWait records wait time from enqueue to claim by class.
+func (m *Metrics) ObserveQueueWait(class string, seconds float64) {
 	if m == nil {
 		return
 	}
-	m.ClaimBatchSize.Observe(float64(size))
-	m.ClaimBatchDuration.Observe(seconds)
+	m.QueueWait.WithLabelValues(normalizeClass(class)).Observe(seconds)
+}
+
+// ObserveStarvation records one run that waited beyond the configured
+// starvation threshold.
+func (m *Metrics) ObserveStarvation(class string) {
+	if m == nil {
+		return
+	}
+	m.StarvationTotal.WithLabelValues(normalizeClass(class)).Inc()
+}
+
+// ObserveClaimBatch records one batch claim's size and duration by class.
+func (m *Metrics) ObserveClaimBatch(class string, size int, seconds float64) {
+	if m == nil {
+		return
+	}
+	class = normalizeClass(class)
+	m.ClaimBatchSize.WithLabelValues(class).Observe(float64(size))
+	m.ClaimBatchDuration.WithLabelValues(class).Observe(seconds)
+}
+
+// ObserveRun records one finished execution.
+func (m *Metrics) ObserveRun(class, result string, seconds float64) {
+	if m == nil {
+		return
+	}
+	class = normalizeClass(class)
+	m.RunsTotal.WithLabelValues(class, result).Inc()
+	m.RunDuration.WithLabelValues(class).Observe(seconds)
+}
+
+// SetPoolWorkers records the configured size of one execution pool.
+func (m *Metrics) SetPoolWorkers(class string, workers int) {
+	if m == nil {
+		return
+	}
+	class = normalizeClass(class)
+	m.PoolWorkers.WithLabelValues(class).Set(float64(workers))
+}
+
+// SetPoolActive records the active count and utilization of one pool.
+func (m *Metrics) SetPoolActive(class string, active, workers int) {
+	if m == nil {
+		return
+	}
+	class = normalizeClass(class)
+	m.ActiveRuns.WithLabelValues(class).Set(float64(active))
+	if workers <= 0 {
+		workers = 1
+	}
+	m.WorkerUtilization.WithLabelValues(class).Set(float64(active) / float64(workers))
+}
+
+// SetAgentRunning records the local in-flight run count for one agent.
+func (m *Metrics) SetAgentRunning(agentID int64, n int) {
+	if m == nil {
+		return
+	}
+	key := strconv.FormatInt(agentID, 10)
+	if n <= 0 {
+		m.AgentRunning.DeleteLabelValues(key)
+		return
+	}
+	m.AgentRunning.WithLabelValues(key).Set(float64(n))
+}
+
+// SetScheduleHeads records the number of non-empty virtual queues.
+func (m *Metrics) SetScheduleHeads(class string, heads int64) {
+	if m == nil {
+		return
+	}
+	m.ScheduleHeads.WithLabelValues(normalizeClass(class)).Set(float64(heads))
+}
+
+func normalizeClass(class string) string {
+	if class == "batch" {
+		return "batch"
+	}
+	return "interactive"
 }
 
 // SetMCPHealth records one MCP server's health gauge.

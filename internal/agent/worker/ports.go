@@ -10,7 +10,12 @@ import (
 // RunQueue is the replay loop's narrow persistence surface.
 type RunQueue interface {
 	QueuedRuns(ctx context.Context, limit int) ([]domain.AgentRun, error)
+	QueuedRunsClassic(ctx context.Context, class string, limit int) ([]domain.AgentRun, error)
+	QueuedRunsFair(ctx context.Context, class string, headLimit, perAgent, limit int) (domain.FairCandidates, error)
+	TouchQueueHeads(ctx context.Context, class string, agentIDs []int64) error
 	QueueStats(ctx context.Context) (queued int64, oldestAge time.Duration, err error)
+	QueueStatsForClass(ctx context.Context, class string) (queued int64, oldestAge time.Duration, err error)
+	QueueHeadCount(ctx context.Context, class string) (int64, error)
 }
 
 // DispatcherStore resolves trigger targets and records queued runs.

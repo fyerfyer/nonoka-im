@@ -50,6 +50,9 @@ func (s *Store) EnqueueRun(ctx context.Context, candidate *domain.AgentRun) (boo
 		created = res.RowsAffected == 1
 		if created {
 			candidate.ID = row.ID
+			if err := addQueueHeadTx(ctx, tx, row.RunClass, candidate.AgentID); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -103,6 +106,9 @@ func (s *Store) ClaimRun(ctx context.Context, runID uint64, lease time.Duration)
 		return nil, false, nil
 	}
 	run := rows[0].toDomain()
+	// Best-effort rotation: the claim is already committed; a failed head
+	// update must not make the caller retry and miss the running run.
+	_ = removeQueueHeadTx(ctx, s.db, run.RunClass, run.AgentID, true)
 	return &run, true, nil
 }
 
@@ -205,7 +211,13 @@ func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domai
 		values["finished_at"] = time.Now()
 	}
 	values["status"] = status
-	return transientOrDomain(s.UpdateRunFenced(ctx, run.ID, run.AttemptID, values))
+	if err := s.UpdateRunFenced(ctx, run.ID, run.AttemptID, values); err != nil {
+		return transientOrDomain(err)
+	}
+	if status == domain.RunQueued {
+		_ = addQueueHeadTx(ctx, s.db, run.RunClass, run.AgentID)
+	}
+	return nil
 }
 
 // retryBackoff is exponential with a 5 minute cap: 5s, 10s, 20s, ...
@@ -354,6 +366,14 @@ func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued, 
 		return 0, 0, transientOrDomain(res.Error)
 	}
 	requeued = res.RowsAffected
+	if requeued > 0 {
+		// Requeued rows may belong to multiple classes/agents. The repair is
+		// cheap (queued partial index) and keeps the virtual queue counts
+		// exact without a second UPDATE ... RETURNING round trip.
+		if err := s.RepairQueueHeads(ctx); err != nil {
+			return requeued, failed, err
+		}
+	}
 	return requeued, failed, nil
 }
 
@@ -460,17 +480,24 @@ func (s *Store) RecentTurns(ctx context.Context, agentID, actorID int64, topic s
 // shutdown. Runs with a committed side effect or an active checkpoint stay
 // fenced and are left to the sweeper/operator instead of being replayed.
 func (s *Store) ReleaseRun(ctx context.Context, id uint64, attemptID string) (bool, error) {
-	res := s.db.WithContext(ctx).Exec(`
+	var rows []AgentRunRow
+	res := s.db.WithContext(ctx).Raw(`
 		UPDATE agent_runs
 		SET status = ?, attempt_id = '', lease_until = NULL, started_at = NULL,
 		    next_attempt_at = now()
 		WHERE id = ? AND attempt_id = ? AND status = ?
 		  AND side_effect_at IS NULL AND (checkpoint_id IS NULL OR checkpoint_id = '')
-	`, domain.RunQueued, id, attemptID, domain.RunRunning)
+		RETURNING *`,
+		domain.RunQueued, id, attemptID, domain.RunRunning,
+	).Scan(&rows)
 	if res.Error != nil {
 		return false, transientOrDomain(res.Error)
 	}
-	return res.RowsAffected == 1, nil
+	if len(rows) == 0 {
+		return false, nil
+	}
+	_ = addQueueHeadTx(ctx, s.db, rows[0].RunClass, rows[0].AgentID)
+	return true, nil
 }
 
 // QueueStats returns the current queued depth and the age of the oldest queued

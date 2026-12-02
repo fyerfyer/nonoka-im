@@ -136,6 +136,14 @@ func main() {
 	agentMetrics.Registry.MustRegister(az.Collector())
 	store := agentdata.NewStore(dataLayer.DB())
 	registry := platformdata.NewStore(dataLayer.DB())
+	// Reconcile virtual queue counters before workers start; the migration
+	// backfills them, and this also repairs a previous process that crashed
+	// between a run transition and its head update.
+	repairCtx, repairCancel := context.WithTimeout(ctx, 10*time.Second)
+	if err := store.RepairQueueHeads(repairCtx); err != nil {
+		logger.Log(log.LevelWarn, "msg", fmt.Sprintf("repair agent queue heads: %v", err))
+	}
+	repairCancel()
 
 	runtimeCache := runtimecache.New(runtimecache.Options{
 		AgentTTL:   envDuration("AGENT_RUNTIME_CACHE_AGENT_TTL", 15*time.Second),
@@ -387,6 +395,22 @@ func main() {
 		Metrics:             agentMetrics, Log: log.NewHelper(logger),
 	}
 	quotaNotifier := &app.QuotaNotifier{Quota: quotaService, Sender: replySender}
+	fairEnabled := !aw.GetDisableFairScheduler() && !envBool("AGENT_FAIR_SCHEDULER_DISABLED", false)
+	fairHeadsPerPoll := int(aw.GetFairHeadsPerPoll())
+	if fairHeadsPerPoll <= 0 {
+		fairHeadsPerPoll = 64
+	}
+	fairHeadsPerPoll = envInt("AGENT_FAIR_HEADS_PER_POLL", fairHeadsPerPoll)
+	fairRunsPerAgent := int(aw.GetFairRunsPerAgent())
+	if fairRunsPerAgent <= 0 {
+		fairRunsPerAgent = 4
+	}
+	fairRunsPerAgent = envInt("AGENT_FAIR_RUNS_PER_AGENT", fairRunsPerAgent)
+	fairStarvation := 60 * time.Second
+	if d := aw.GetFairStarvationThreshold(); d != nil && d.AsDuration() > 0 {
+		fairStarvation = d.AsDuration()
+	}
+	fairStarvation = envDuration("AGENT_FAIR_STARVATION_THRESHOLD", fairStarvation)
 	exec := &executor.Executor{
 		Store: runtimecache.WrapStore(store, runtimeCache), Registry: runtimecache.WrapRegistry(registry, runtimeCache),
 		Models: runtimecache.WrapModels(modelSvc, runtimeCache), Authorizer: az, Harness: harness,
@@ -394,7 +418,8 @@ func main() {
 		Quota:  quotaService, Notifier: quotaNotifier,
 		MaxAttempts: int(aw.MaxAttempts), RunTimeout: aw.RunTimeout.AsDuration(),
 		Lease: aw.Lease.AsDuration(), Heartbeat: aw.Heartbeat.AsDuration(),
-		Stream: broadcaster, Metrics: agentMetrics,
+		StarvationThreshold: fairStarvation,
+		Stream:              broadcaster, Metrics: agentMetrics,
 		SearchEnabled: searchIndex != nil, Log: log.NewHelper(logger),
 	}
 	auditSvc := audit.NewService(registry)
@@ -470,6 +495,10 @@ func main() {
 					}
 					return err
 				},
+			},
+			{
+				Name: "agent-queue-repair", Interval: envDuration("AGENT_QUEUE_REPAIR_INTERVAL", 30*time.Second), Timeout: 10 * time.Second,
+				Run: func(ctx context.Context) error { return store.RepairQueueHeads(ctx) },
 			},
 		},
 	}
@@ -559,13 +588,26 @@ func main() {
 		queueMetricsInterval = 10 * time.Second
 	}
 	queueMetricsInterval = envDuration("AGENT_QUEUE_METRICS_INTERVAL", queueMetricsInterval)
+	runWorkers := int(aw.RunWorkers)
+	if runWorkers <= 0 {
+		runWorkers = 8
+	}
+	runWorkers = envInt("AGENT_RUN_WORKERS", runWorkers)
+	batchWorkers := int(aw.GetBatchRunWorkers())
+	if batchWorkers <= 0 {
+		batchWorkers = 0
+	}
+	batchWorkers = envInt("AGENT_BATCH_RUN_WORKERS", batchWorkers)
 	runner := &worker.Worker{
 		Store: store, Dispatcher: dispatcher, Executor: exec, Sweeper: sweeperRunner, Consumer: consumer,
 		Metrics: agentMetrics, Log: log.NewHelper(logger),
-		RunWorkers: int(aw.RunWorkers), QueuedPoll: aw.QueuedPoll.AsDuration(),
+		RunWorkers: runWorkers, BatchRunWorkers: batchWorkers,
+		QueuedPoll:     aw.QueuedPoll.AsDuration(),
 		ClaimBatchSize: claimBatchSize,
-		MetricsEvery:   queueMetricsInterval,
-		StopGrace:      envDuration("AGENT_SHUTDOWN_GRACE", 30*time.Second),
+		FairScheduler:  fairEnabled, FairHeadsPerPoll: fairHeadsPerPoll,
+		FairRunsPerAgent: fairRunsPerAgent, FairStarvationThreshold: fairStarvation,
+		MetricsEvery: queueMetricsInterval,
+		StopGrace:    envDuration("AGENT_SHUTDOWN_GRACE", 30*time.Second),
 		Background: []func(context.Context){
 			func(ctx context.Context) { groupMembers.StartInvalidationSubscriber(ctx) },
 			func(ctx context.Context) { mcpProvider.StartJanitor(ctx, 5*time.Minute) },

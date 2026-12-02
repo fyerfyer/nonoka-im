@@ -390,6 +390,7 @@ type AgentRun struct {
 	Topic            string           `json:"topic"`
 	MsgID            int64            `json:"msgId"`
 	TopicSeq         uint64           `json:"topicSeq"`
+	RunClass         string           `json:"runClass,omitempty"`
 	Status           string           `json:"status"`
 	ErrorCode        string           `json:"errorCode,omitempty"`
 	ErrorClass       string           `json:"errorClass,omitempty"`

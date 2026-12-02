@@ -65,6 +65,16 @@ agent-bench:
 agent-replica-bench:
 	@REPLICAS=$${REPLICAS:-4} ./scripts/agent-replica-bench.sh
 
+.PHONY: agent-load
+# run the end-to-end Agent load generator against an already running stack
+agent-load:
+	@go run ./cmd/agent-load $(ARGS)
+
+.PHONY: agent-replica-matrix
+# run the 2/4/8/16 x 64/128 replica matrix (fake runtime; local lab numbers)
+agent-replica-matrix:
+	@./scripts/agent-replica-matrix.sh
+
 .PHONY: db-budget
 # check PostgreSQL pool budget across app replicas and print PgBouncer sizing
 db-budget:

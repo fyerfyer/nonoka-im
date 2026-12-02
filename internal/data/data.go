@@ -133,7 +133,7 @@ func (d *Data) CleanTestData() error {
 			return err
 		}
 		return tx.Exec(`TRUNCATE TABLE users, group_members, conversations, groups,
-		agent_runs, agent_turns, agent_sessions, agent_context_snapshots,
+		agent_runs, agent_queue_heads, agent_turns, agent_sessions, agent_context_snapshots,
 		agent_versions, agents, mcp_servers, mcp_tools, mcp_connections, skills, skill_versions, agent_checkpoints,
 		agent_approvals, agent_tool_invocations, idempotency_keys,
 		model_catalog,

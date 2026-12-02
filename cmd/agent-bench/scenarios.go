@@ -402,3 +402,101 @@ func loadClaimCandidates(ctx context.Context, db *gorm.DB, bench benchIdentity) 
 	}
 	return claims, nil
 }
+
+// runFair compares the legacy global FIFO candidate window with the fair
+// per-agent scheduler. It seeds one deep hot backlog and a small number of
+// other agents, then measures candidate breadth and query latency.
+func runFair(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Store, bench benchIdentity, rep *report) error {
+	seedStart := time.Now()
+	if _, err := seedQueuedRuns(ctx, db, bench, cfg.runs, true); err != nil {
+		return fmt.Errorf("seed hot queue: %w", err)
+	}
+	for i := 0; i < cfg.fairOtherAgents; i++ {
+		agentID := bench.baseID + 100_000 + int64(i)
+		actorID := bench.baseID + 200_000 + int64(i)
+		run := &domain.AgentRun{
+			EventID: bench.eventID("fair-other", i), AgentID: agentID, AgentVersion: 1,
+			ActorUserID: actorID, Topic: bench.topic("fair-other", i), MsgID: bench.baseID + int64(i),
+			TopicSeq: 1, RunClass: domain.RunClassInteractive, Status: domain.RunQueued,
+			CreatedAt: time.Now(),
+		}
+		if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
+			return fmt.Errorf("enqueue fair other %d: created=%v err=%v", i, created, err)
+		}
+	}
+	if err := store.RepairQueueHeads(ctx); err != nil {
+		return fmt.Errorf("repair queue heads: %w", err)
+	}
+	rep.SeedMS = durationMS(time.Since(seedStart))
+
+	heads := cfg.fairHeads
+	if heads <= 0 {
+		heads = 64
+	}
+	perAgent := cfg.fairPerAgent
+	if perAgent <= 0 {
+		perAgent = 4
+	}
+	polls := cfg.polls
+	if polls <= 0 {
+		polls = 20
+	}
+	classicLatency := make([]time.Duration, 0, polls)
+	fairLatency := make([]time.Duration, 0, polls)
+	var classicCandidates, fairCandidates int
+	for i := 0; i < polls; i++ {
+		start := time.Now()
+		runs, err := store.QueuedRunsClassic(ctx, domain.RunClassInteractive, 64)
+		if err != nil {
+			return fmt.Errorf("classic candidates: %w", err)
+		}
+		classicLatency = append(classicLatency, time.Since(start))
+		if i == 0 {
+			classicCandidates = len(runs)
+			rep.ClassicAgents, rep.ClassicHotRuns = candidateShape(runs, bench.agentID(0, true))
+		}
+
+		start = time.Now()
+		candidates, err := store.QueuedRunsFair(ctx, domain.RunClassInteractive, heads, perAgent, 64)
+		if err != nil {
+			return fmt.Errorf("fair candidates: %w", err)
+		}
+		fairLatency = append(fairLatency, time.Since(start))
+		if i == 0 {
+			fairCandidates = len(candidates.Runs)
+			rep.FairAgents, rep.FairHotRuns = candidateShape(candidates.Runs, bench.agentID(0, true))
+		}
+	}
+	rep.ClassicCandidates = classicCandidates
+	rep.FairCandidates = fairCandidates
+	rep.Polls = polls
+	rep.DurationMS = durationMS(meanDuration(append(classicLatency, fairLatency...)))
+	rep.Latency = buildLatencyReport(append(classicLatency, fairLatency...))
+	if rep.DurationMS > 0 {
+		rep.ThroughputPerSec = float64(polls*2) / (rep.DurationMS / 1000)
+	}
+	rep.Interrupted = ctx.Err() != nil
+	return nil
+}
+
+func candidateShape(runs []domain.AgentRun, hotAgentID int64) (agents, hot int) {
+	seen := make(map[int64]struct{}, len(runs))
+	for _, run := range runs {
+		seen[run.AgentID] = struct{}{}
+		if run.AgentID == hotAgentID {
+			hot++
+		}
+	}
+	return len(seen), hot
+}
+
+func meanDuration(values []time.Duration) time.Duration {
+	if len(values) == 0 {
+		return 0
+	}
+	var total time.Duration
+	for _, value := range values {
+		total += value
+	}
+	return total / time.Duration(len(values))
+}

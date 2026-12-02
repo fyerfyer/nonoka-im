@@ -23,43 +23,52 @@ type latencyReport struct {
 }
 
 type report struct {
-	Scenario         string           `json:"scenario"`
-	Mode             string           `json:"mode"`
-	HotAgent         bool             `json:"hot_agent"`
-	QuotaClaim       bool             `json:"quota_claim,omitempty"`
-	BatchClaim       bool             `json:"batch_claim,omitempty"`
-	BatchSize        int              `json:"batch_size,omitempty"`
-	BufferedUsage    bool             `json:"buffered_usage,omitempty"`
-	BenchID          string           `json:"bench_id"`
-	Runs             int              `json:"runs"`
-	Polls            int              `json:"polls,omitempty"`
-	Steps            int              `json:"steps,omitempty"`
-	Concurrency      int              `json:"concurrency"`
-	SeedMS           float64          `json:"seed_ms,omitempty"`
-	DurationMS       float64          `json:"duration_ms"`
-	ThroughputPerSec float64          `json:"throughput_per_sec"`
-	Latency          latencyReport    `json:"latency_ms"`
-	Created          int64            `json:"created"`
-	Claimed          int64            `json:"claimed"`
-	NotClaimed       int64            `json:"not_claimed"`
-	RowsRunning      int64            `json:"rows_running"`
-	RowsQueued       int64            `json:"rows_queued"`
-	QueueDepth       int64            `json:"queue_depth"`
-	EmptyPolls       int64            `json:"empty_polls"`
-	DuplicateClaims  int64            `json:"duplicate_claims"`
-	UsageEvents      int64            `json:"usage_events,omitempty"`
-	UsageDuplicates  int64            `json:"usage_duplicates,omitempty"`
-	RowsUpdated      int64            `json:"rows_updated,omitempty"`
-	Errors           int64            `json:"errors"`
-	ErrorSamples     []string         `json:"error_samples,omitempty"`
-	Cleanup          bool             `json:"cleanup"`
-	CleanupRows      map[string]int64 `json:"cleanup_rows,omitempty"`
-	CleanupMS        float64          `json:"cleanup_ms,omitempty"`
-	CleanupError     string           `json:"cleanup_error,omitempty"`
-	Interrupted      bool             `json:"interrupted"`
-	OK               bool             `json:"ok"`
-	StartedAt        time.Time        `json:"started_at"`
-	FinishedAt       time.Time        `json:"finished_at"`
+	Scenario          string           `json:"scenario"`
+	Mode              string           `json:"mode"`
+	HotAgent          bool             `json:"hot_agent"`
+	QuotaClaim        bool             `json:"quota_claim,omitempty"`
+	BatchClaim        bool             `json:"batch_claim,omitempty"`
+	BatchSize         int              `json:"batch_size,omitempty"`
+	BufferedUsage     bool             `json:"buffered_usage,omitempty"`
+	BenchID           string           `json:"bench_id"`
+	Runs              int              `json:"runs"`
+	Polls             int              `json:"polls,omitempty"`
+	Steps             int              `json:"steps,omitempty"`
+	Concurrency       int              `json:"concurrency"`
+	SeedMS            float64          `json:"seed_ms,omitempty"`
+	DurationMS        float64          `json:"duration_ms"`
+	ThroughputPerSec  float64          `json:"throughput_per_sec"`
+	Latency           latencyReport    `json:"latency_ms"`
+	Created           int64            `json:"created"`
+	Claimed           int64            `json:"claimed"`
+	NotClaimed        int64            `json:"not_claimed"`
+	RowsRunning       int64            `json:"rows_running"`
+	RowsQueued        int64            `json:"rows_queued"`
+	QueueDepth        int64            `json:"queue_depth"`
+	EmptyPolls        int64            `json:"empty_polls"`
+	DuplicateClaims   int64            `json:"duplicate_claims"`
+	UsageEvents       int64            `json:"usage_events,omitempty"`
+	UsageDuplicates   int64            `json:"usage_duplicates,omitempty"`
+	RowsUpdated       int64            `json:"rows_updated,omitempty"`
+	FairCandidates    int              `json:"fair_candidates,omitempty"`
+	FairAgents        int              `json:"fair_agents,omitempty"`
+	FairHotRuns       int              `json:"fair_hot_runs,omitempty"`
+	ClassicCandidates int              `json:"classic_candidates,omitempty"`
+	ClassicAgents     int              `json:"classic_agents,omitempty"`
+	ClassicHotRuns    int              `json:"classic_hot_runs,omitempty"`
+	FairOtherAgents   int              `json:"fair_other_agents,omitempty"`
+	FairHeads         int              `json:"fair_heads,omitempty"`
+	FairPerAgent      int              `json:"fair_per_agent,omitempty"`
+	Errors            int64            `json:"errors"`
+	ErrorSamples      []string         `json:"error_samples,omitempty"`
+	Cleanup           bool             `json:"cleanup"`
+	CleanupRows       map[string]int64 `json:"cleanup_rows,omitempty"`
+	CleanupMS         float64          `json:"cleanup_ms,omitempty"`
+	CleanupError      string           `json:"cleanup_error,omitempty"`
+	Interrupted       bool             `json:"interrupted"`
+	OK                bool             `json:"ok"`
+	StartedAt         time.Time        `json:"started_at"`
+	FinishedAt        time.Time        `json:"finished_at"`
 }
 
 func newReport(cfg config) *report {
@@ -80,6 +89,11 @@ func newReport(cfg config) *report {
 	}
 	if cfg.mode == "usage" {
 		rep.Steps = cfg.steps
+	}
+	if cfg.mode == "fair" {
+		rep.FairOtherAgents = cfg.fairOtherAgents
+		rep.FairHeads = cfg.fairHeads
+		rep.FairPerAgent = cfg.fairPerAgent
 	}
 	return rep
 }
@@ -221,6 +235,9 @@ func printHumanReport(w io.Writer, rep *report) {
 	case "usage":
 		fmt.Fprintf(w, "usage:      events=%d steps=%d duplicates=%d rows_updated=%d\n",
 			rep.UsageEvents, rep.Steps, rep.UsageDuplicates, rep.RowsUpdated)
+	case "fair":
+		fmt.Fprintf(w, "fair:       candidates=%d agents=%d hot_runs=%d\n", rep.FairCandidates, rep.FairAgents, rep.FairHotRuns)
+		fmt.Fprintf(w, "classic:    candidates=%d agents=%d hot_runs=%d\n", rep.ClassicCandidates, rep.ClassicAgents, rep.ClassicHotRuns)
 	}
 	fmt.Fprintf(w, "errors:     %d\n", rep.Errors)
 	for _, sample := range rep.ErrorSamples {

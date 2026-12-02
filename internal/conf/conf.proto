@@ -267,4 +267,17 @@ message AgentWorker {
   // queue_metrics_interval controls how often queue depth/oldest-age gauges are
   // refreshed. It is deliberately slower than queued_poll.
   google.protobuf.Duration queue_metrics_interval = 18;
+  // batch_run_workers is the size of the independent background-work pool.
+  // Zero disables the batch pool; interactive IM runs are never scheduled there.
+  int32 batch_run_workers = 19;
+  // disable_fair_scheduler falls back to the legacy global FIFO. Fair scheduling
+  // is enabled by default; this exists for controlled rollback/diagnostics.
+  bool disable_fair_scheduler = 20;
+  // fair_heads_per_poll bounds how many agents participate in one scheduling
+  // round. fair_runs_per_agent bounds the candidates read from each head.
+  int32 fair_heads_per_poll = 21;
+  int32 fair_runs_per_agent = 22;
+  // fair_starvation_threshold is the enqueue-to-claim wait that counts as a
+  // starvation event in metrics.
+  google.protobuf.Duration fair_starvation_threshold = 23;
 }

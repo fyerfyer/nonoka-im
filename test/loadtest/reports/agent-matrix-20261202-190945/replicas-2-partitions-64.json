@@ -1,0 +1,56 @@
+{
+  "users": 32,
+  "configured_users": 32,
+  "agents": 32,
+  "agent_count": 32,
+  "hot_agents": 0,
+  "rate": 1,
+  "duration": 15.529045465,
+  "sent": 384,
+  "send_errors": 0,
+  "runs_completed": 384,
+  "runs_failed": 0,
+  "runs_cancelled": 0,
+  "timed_out": 0,
+  "throughput_per_sec": 24.72785599510768,
+  "latency_ms": {
+    "count": 384,
+    "mean": 23463.89741904686,
+    "min": 1689.644753,
+    "p50": 24364.218144,
+    "p95": 34019.148058,
+    "p99": 34350.188717,
+    "max": 34653.044544
+  },
+  "send_latency_ms": {
+    "count": 384,
+    "mean": 818.5031191510419,
+    "min": 187.693967,
+    "p50": 679.080683,
+    "p95": 1828.982025,
+    "p99": 2855.496637,
+    "max": 3723.837237
+  },
+  "pending_at_end": 347,
+  "pending_peak": 348,
+  "skipped_ticks": 102,
+  "connect_errors": 0,
+  "run_tokens": {
+    "input": 12288,
+    "output": 3072,
+    "total": 15360
+  },
+  "base_url": "http://127.0.0.1:18000",
+  "gateways": [
+    "ws://127.0.0.1:8001/ws",
+    "ws://127.0.0.1:8002/ws"
+  ],
+  "timestamps": {
+    "started_at": "2026-12-02T19:15:00.774711998+08:00",
+    "warmup_started_at": "2026-12-02T19:15:00.917020652+08:00",
+    "measured_started_at": "2026-12-02T19:15:07.606669711+08:00",
+    "measured_ended_at": "2026-12-02T19:15:23.135715188+08:00",
+    "cooldown_ended_at": "2026-12-02T19:16:03.137527574+08:00",
+    "finished_at": "2026-12-02T19:16:03.140461023+08:00"
+  }
+}

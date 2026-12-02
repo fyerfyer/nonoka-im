@@ -58,6 +58,7 @@ type AgentRun struct {
 	CreatedAt        *timestamppb.Timestamp `protobuf:"bytes,31,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	StartedAt        *timestamppb.Timestamp `protobuf:"bytes,32,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	FinishedAt       *timestamppb.Timestamp `protobuf:"bytes,33,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	RunClass         string                 `protobuf:"bytes,34,opt,name=run_class,json=runClass,proto3" json:"run_class,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -321,6 +322,13 @@ func (x *AgentRun) GetFinishedAt() *timestamppb.Timestamp {
 		return x.FinishedAt
 	}
 	return nil
+}
+
+func (x *AgentRun) GetRunClass() string {
+	if x != nil {
+		return x.RunClass
+	}
+	return ""
 }
 
 type AgentRunStep struct {
@@ -1587,7 +1595,7 @@ var File_agent_v1_runtime_proto protoreflect.FileDescriptor
 
 const file_agent_v1_runtime_proto_rawDesc = "" +
 	"\n" +
-	"\x16agent/v1/runtime.proto\x12\fapi.agent.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\n" +
+	"\x16agent/v1/runtime.proto\x12\fapi.agent.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe2\n" +
 	"\n" +
 	"\bAgentRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x19\n" +
@@ -1632,7 +1640,8 @@ const file_agent_v1_runtime_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18  \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12;\n" +
 	"\vfinished_at\x18! \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"finishedAt\"\xe7\x01\n" +
+	"finishedAt\x12\x1b\n" +
+	"\trun_class\x18\" \x01(\tR\brunClass\"\xe7\x01\n" +
 	"\fAgentRunStep\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x12\n" +

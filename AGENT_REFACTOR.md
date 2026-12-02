@@ -37,7 +37,7 @@ Agent 子域现在已经具备“多副本运行”的基础：
 ### 1.1 队列与 claim
 
 - [x] `QueuedRuns` 改为按 `created_at, id` FIFO，而不是全局 `topic_seq`；
-- [x] 增加 partial index `idx_agent_runs_queued_due`；
+- [x] 增加 partial index `idx_agent_runs_queued_due`（Phase 3 已由 `idx_agent_runs_queued_class_due` 取代）；
 - [x] 迁移后 `ANALYZE agent_runs`，避免新索引无统计信息导致 seq scan；
 - [x] `ClaimRunsWithQuota` 批量 claim：
   - `FOR UPDATE SKIP LOCKED`
@@ -514,47 +514,48 @@ Bifrost 移除后：
 
 ---
 
-## 6. P2：多租户 / 多集群
+## 6. P2：调度隔离与公平性（已收敛）
 
-### 6.1 单 hot Agent 隔离
+Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，引入 tenant 层级、加权 DRR、cell router 会把复杂度扩散到 IM、Gateway、Kafka 和部署层，收益不足。
 
-当前所有 Agent 共享 run worker pool：
+### 6.1 交互式 vs 批量 worker pool
 
-- 一个热门 Agent 即使 per-agent cap 4，也会占 4 个 worker；
-- 多个热门 Agent 可能挤占普通 Agent。
+- `agent_runs.run_class = interactive | batch`；
+- 当前 IM 触发默认 `interactive`；
+- `batch` 由未来的内部 workflow/submitter 显式写入，本阶段不新增公开异步 prompt API；
+- 两个 class 共用 `agent-events`、数据库和 executor/harness；
+- `run_workers` 与 `batch_run_workers` 独立，batch 池不占用 interactive worker；
+- `AGENT_MAX_CONCURRENT_RUNS` 仍是 per-agent 总硬上限。
 
-建议：
+### 6.2 hot agent 公平队列
 
-- 按 Agent / 租户 weighted fair queue；
-- 交互式 run 与批量 run 分 worker pool / Kafka topic；
-- 高优 Agent 独立 worker pool；
-- 队列按 `(agent_id)` 分片，避免一个 Agent 占据全局 FIFO 头部。
+- 新增 `agent_queue_heads` 每 `(agent_id, run_class)` 一条虚拟队列；
+- 按 `last_claimed_at NULLS FIRST` 轮转 active agent；
+- 每轮每 agent 取有限候选，按 rank 交错，hot backlog 不能填满候选窗口；
+- claim 后递减 head 计数并推进 LRU；即使因 per-agent cap 未 claim 到也推进，避免饱和 agent 挡路；
+- 维护任务周期修复 head 计数；
+- 旧 FIFO 保留为 `disable_fair_scheduler: true` 的回滚路径；
+- 设计细节见 `docs/agent-scheduling.md`。
 
-### 6.2 多集群 / cell 架构
+### 6.3 Cell-based 多集群：暂缓
 
-当前适合单 region、多 AZ、多副本。
+当前明确不做：
 
-多 region / 多 K8s 集群：
+- 不引入 cell router、cell-local ID、跨 cell session/run 路由；
+- 不引入 tenant 级加权公平队列；
+- 不新增 per-tenant quota 表；
+- 不把 Agent 调度器改造成通用多租户任务平台。
 
-- 不要所有 region 共享一个 PG primary；
-- 按租户 / cell 分片：
-  - cell 内独立 Kafka / PG / Redis / agent-worker；
-  - 全局控制面只做路由和配置；
-- 跨 region Agent run 走异步事件，不做同步 claim；
-- 重新设计 `agent_runs` 全局 ID 和 session 归属。
+未来只有在出现以下条件时才单独做 RFC：
 
-### 6.3 异步任务 / 工作流
+1. 单 PostgreSQL / Kafka / Redis 已成为真实容量或故障隔离瓶颈；
+2. 有明确的数据驻留/租户隔离要求；
+3. 能接受每 cell 独立数据面、全局只保留路由/配置控制面；
+4. 有真实用户到 cell 的映射和迁移/回滚方案。
 
-如果未来需要：
+### 6.4 异步工作流
 
-- 小时级长任务；
-- 人工审批等待数天；
-- 多步骤工具链；
-- 重试 / 补偿 / 定时唤醒；
-
-当前 `agent_runs + sweeper` 仍可撑，但更适合 Temporal / Hatchet 等 durable execution。短期不建议替换。
-
----
+当前 `agent_runs + sweeper + lease` 可支撑短到中等时长任务。小时级/多步骤 durable workflow 暂不替换为 Temporal/Hatchet；如果未来需要，再单独评估。
 
 ## 7. 实施计划
 
@@ -633,12 +634,36 @@ Bifrost 移除后：
 - Bench：hot-agent c32 usage 从约 360/s、p99 502ms 提升到约 737/s、p99 264ms（本机 PostgreSQL，包含一次 flush，非生产 SLA）。
 - 验收：`make demo` + Playwright 完成注册、Agent 创建/发布、真实 DeepSeek 回复；DB 中 run 与 user/agent daily usage 一致。`make agent-replica-bench REPLICAS=2` 验证 64 分区 + 2 个 healthy agent-worker 副本及 consumer group 分配。
 
-### Phase 3：P2 多租户 / 多集群
+### Phase 3：调度隔离与公平性（已收敛）
 
-- [ ] 交互式 vs 批量 worker pool；
-- [ ] hot agent 公平队列；
-- [ ] cell-based 多集群；
-- [ ] 2/4/8/16 replica 压测矩阵。
+- [x] `run_class = interactive | batch` + 独立 worker pool；
+- [x] hot agent 公平队列（`agent_queue_heads` + per-agent round-robin）；
+- [x] worker 完成后 wake/refill，去掉 500ms 空转；
+- [x] class 级队列 / active / utilization / queue wait / starvation 指标；
+- [x] `cmd/agent-load` 端到端 load generator + 2/4/8/16 replica 矩阵脚本；
+- [x] `pkg/sdk` / API run class 字段；
+- [x] cell-based 多集群从 Phase 3 移出，仅保留暂缓说明；
+- [x] 不引入 tenant 模型、加权 DRR、公开 batch prompt API、admin queue API。
+
+实现说明：
+
+- interactive 与 batch 共享 `agent-events` 和 executor，只拆 worker pool / claim class；
+- fair queue 只认 `agent_id`，不认 tenant；未来如有多租户，映射到 agent 组即可；
+- `disable_fair_scheduler: true` 保留旧 FIFO 回滚路径；
+- `batch_run_workers: 0` 可关闭 batch pool。
+- `pkg/sdk.AgentRun` 暴露 `runClass`；`pkg/botsdk` 的 External Bot Protocol / Webhook / Stream 语义不变，本轮只做回归验证，避免为了调度器改动外部 bot 协议。
+
+本地压测记录（2026-12-02，32 users @ 1 msg/s/user，64 partitions，fake runtime 150ms）：
+
+| replicas | completed/s | send p50 | e2e p50 | 说明 |
+| ---: | ---: | ---: | ---: | --- |
+| 2 | 24.7 | 679ms | 24.4s | 全部 run 最终完成 |
+| 4 | 27.2 | 611ms | 29.2s | 全部 run 最终完成 |
+| 8 | 26.5 | 646ms | 29.3s | 19 个 terminal event 未在 cooldown 内收到 |
+
+原始报告：`test/loadtest/reports/agent-matrix-20261202-190945/`。
+
+这轮矩阵暴露的是 **IM 消息/outbox/agent-events 上游链路** 的延迟，不是 agent worker claim：DB 中 run 的 queue wait p50 只有约 0.1–0.9s，但 run 创建时间被拉长到远超发送窗口。继续加 agent-worker replica 不会解决该瓶颈；后续若要提升端到端吞吐，应先优化 msgworker/outbox/agent-events 链路，再做 16 replica + 128 partition 的容量认证。16 replica 未在本机运行（内存不足），不把本机数字当作生产结论。
 
 ---
 
@@ -684,14 +709,19 @@ Bifrost 移除后：
 
 ### Queue / claim
 
-- `nonoka_agent_queue_queued`
-- `nonoka_agent_queue_oldest_age_seconds`
-- `nonoka_agent_worker_claim_batch_size`
-- `nonoka_agent_worker_claim_batch_duration_seconds`
-- `nonoka_agent_worker_runs_total`
-- `nonoka_agent_worker_run_duration_seconds`
-- `nonoka_agent_worker_active_runs`（待加）
-- `nonoka_agent_worker_worker_utilization`（待加）
+- `nonoka_agent_queue_queued{class}`
+- `nonoka_agent_queue_oldest_age_seconds{class}`
+- `nonoka_agent_worker_claim_batch_size{class}`
+- `nonoka_agent_worker_claim_batch_duration_seconds{class}`
+- `nonoka_agent_worker_runs_total{class,result}`
+- `nonoka_agent_worker_run_duration_seconds{class}`
+- `nonoka_agent_worker_active_runs{class}`
+- `nonoka_agent_worker_worker_utilization{class}`
+- `nonoka_agent_worker_workers{class}`
+- `nonoka_agent_worker_queue_wait_seconds{class}`
+- `nonoka_agent_worker_starvation_total{class}`
+- `nonoka_agent_worker_agent_running{agent_id}`
+- `nonoka_agent_schedule_heads{class}`
 
 ### Kafka
 
@@ -813,6 +843,7 @@ Bifrost 移除后：
 - `internal/agent/maintenance/`
 - `internal/agent/fakeruntime/`
 - `internal/data/agent/agent.go`
+- `internal/data/agent/queue_heads.go`
 - `internal/data/agent/quota.go`
 - `internal/data/agent/retention.go`
 - `internal/data/agent/lock.go`
@@ -821,6 +852,7 @@ Bifrost 移除后：
 - `internal/data/migrations/027_agent_reply_reconcile.sql`
 - `internal/data/migrations/028_agent_runs_analyze.sql`
 - `internal/data/migrations/030_agent_retention.sql`
+- `internal/data/migrations/031_agent_run_class_fair_queue.sql`
 
 ### Streaming / gateway
 
@@ -859,11 +891,15 @@ Bifrost 移除后：
 ### Benchmark / docs
 
 - `cmd/agent-bench/`
+- `cmd/agent-load/`
 - `scripts/agent-perf.sh`
+- `scripts/agent-replica-matrix.sh`
 - `scripts/agent-replica-bench.sh`
 - `scripts/db-budget.sh`
 - `docs/agent-concurrency-2026-12.md`
 - `docs/agent-retention.md`
+- `docs/agent-scheduling.md`
+- `docs/agent-loadtest.md`
 - `docs/pgbouncer-sizing.md`
 - `AGENT_REFACTOR.md`
 

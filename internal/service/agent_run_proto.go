@@ -46,6 +46,7 @@ func agentRunProto(run *domain.AgentRun) *agentv1.AgentRun {
 		Id: run.ID, EventId: run.EventID, AgentId: run.AgentID, AgentVersion: run.AgentVersion,
 		SessionId: run.SessionID, ActorUserId: run.ActorUserID, Topic: run.Topic,
 		MsgId: run.MsgID, TopicSeq: run.TopicSeq, Status: run.Status,
+		RunClass:  run.RunClass,
 		ErrorCode: run.ErrorCode, ErrorClass: run.ErrorClass, Attempts: int32(run.Attempts),
 		ReplyMsgId: run.ReplyMsgID, ReplyClientMsgId: run.ReplyClientMsgID,
 		CheckpointId: run.CheckpointID, InputTokens: int32(run.InputTokens),

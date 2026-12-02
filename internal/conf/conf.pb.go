@@ -1090,8 +1090,21 @@ type AgentWorker struct {
 	// queue_metrics_interval controls how often queue depth/oldest-age gauges are
 	// refreshed. It is deliberately slower than queued_poll.
 	QueueMetricsInterval *durationpb.Duration `protobuf:"bytes,18,opt,name=queue_metrics_interval,json=queueMetricsInterval,proto3" json:"queue_metrics_interval,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// batch_run_workers is the size of the independent background-work pool.
+	// Zero disables the batch pool; interactive IM runs are never scheduled there.
+	BatchRunWorkers int32 `protobuf:"varint,19,opt,name=batch_run_workers,json=batchRunWorkers,proto3" json:"batch_run_workers,omitempty"`
+	// disable_fair_scheduler falls back to the legacy global FIFO. Fair scheduling
+	// is enabled by default; this exists for controlled rollback/diagnostics.
+	DisableFairScheduler bool `protobuf:"varint,20,opt,name=disable_fair_scheduler,json=disableFairScheduler,proto3" json:"disable_fair_scheduler,omitempty"`
+	// fair_heads_per_poll bounds how many agents participate in one scheduling
+	// round. fair_runs_per_agent bounds the candidates read from each head.
+	FairHeadsPerPoll int32 `protobuf:"varint,21,opt,name=fair_heads_per_poll,json=fairHeadsPerPoll,proto3" json:"fair_heads_per_poll,omitempty"`
+	FairRunsPerAgent int32 `protobuf:"varint,22,opt,name=fair_runs_per_agent,json=fairRunsPerAgent,proto3" json:"fair_runs_per_agent,omitempty"`
+	// fair_starvation_threshold is the enqueue-to-claim wait that counts as a
+	// starvation event in metrics.
+	FairStarvationThreshold *durationpb.Duration `protobuf:"bytes,23,opt,name=fair_starvation_threshold,json=fairStarvationThreshold,proto3" json:"fair_starvation_threshold,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *AgentWorker) Reset() {
@@ -1239,6 +1252,41 @@ func (x *AgentWorker) GetClaimBatchSize() int32 {
 func (x *AgentWorker) GetQueueMetricsInterval() *durationpb.Duration {
 	if x != nil {
 		return x.QueueMetricsInterval
+	}
+	return nil
+}
+
+func (x *AgentWorker) GetBatchRunWorkers() int32 {
+	if x != nil {
+		return x.BatchRunWorkers
+	}
+	return 0
+}
+
+func (x *AgentWorker) GetDisableFairScheduler() bool {
+	if x != nil {
+		return x.DisableFairScheduler
+	}
+	return false
+}
+
+func (x *AgentWorker) GetFairHeadsPerPoll() int32 {
+	if x != nil {
+		return x.FairHeadsPerPoll
+	}
+	return 0
+}
+
+func (x *AgentWorker) GetFairRunsPerAgent() int32 {
+	if x != nil {
+		return x.FairRunsPerAgent
+	}
+	return 0
+}
+
+func (x *AgentWorker) GetFairStarvationThreshold() *durationpb.Duration {
+	if x != nil {
+		return x.FairStarvationThreshold
 	}
 	return nil
 }
@@ -2045,7 +2093,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x11max_content_bytes\x18\x05 \x01(\x05R\x0fmaxContentBytes\x12@\n" +
 	"\x0erelay_interval\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\rrelayInterval\x12(\n" +
 	"\x10relay_batch_size\x18\a \x01(\x05R\x0erelayBatchSize\x12\x18\n" +
-	"\abackend\x18\b \x01(\tR\abackend\"\xe1\x06\n" +
+	"\abackend\x18\b \x01(\tR\abackend\"\xf8\b\n" +
 	"\vAgentWorker\x12\x1f\n" +
 	"\vrun_workers\x18\x01 \x01(\x05R\n" +
 	"runWorkers\x12:\n" +
@@ -2067,7 +2115,12 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x0fbootstrap_model\x18\x0f \x01(\tR\x0ebootstrapModel\x12D\n" +
 	"\x10dispatch_timeout\x18\x10 \x01(\v2\x19.google.protobuf.DurationR\x0fdispatchTimeout\x12(\n" +
 	"\x10claim_batch_size\x18\x11 \x01(\x05R\x0eclaimBatchSize\x12O\n" +
-	"\x16queue_metrics_interval\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x14queueMetricsIntervalB\x1eZ\x1cnonoka-im/internal/conf;confb\x06proto3"
+	"\x16queue_metrics_interval\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x14queueMetricsInterval\x12*\n" +
+	"\x11batch_run_workers\x18\x13 \x01(\x05R\x0fbatchRunWorkers\x124\n" +
+	"\x16disable_fair_scheduler\x18\x14 \x01(\bR\x14disableFairScheduler\x12-\n" +
+	"\x13fair_heads_per_poll\x18\x15 \x01(\x05R\x10fairHeadsPerPoll\x12-\n" +
+	"\x13fair_runs_per_agent\x18\x16 \x01(\x05R\x10fairRunsPerAgent\x12U\n" +
+	"\x19fair_starvation_threshold\x18\x17 \x01(\v2\x19.google.protobuf.DurationR\x17fairStarvationThresholdB\x1eZ\x1cnonoka-im/internal/conf;confb\x06proto3"
 
 var (
 	file_conf_conf_proto_rawDescOnce sync.Once
@@ -2146,24 +2199,25 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 37: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
 	20, // 38: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
 	20, // 39: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
-	20, // 40: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
-	20, // 41: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
-	20, // 42: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
-	20, // 43: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
-	20, // 44: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
-	20, // 45: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
-	20, // 46: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
-	20, // 47: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
-	20, // 48: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
-	20, // 49: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
-	20, // 50: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	20, // 51: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
-	20, // 52: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
-	53, // [53:53] is the sub-list for method output_type
-	53, // [53:53] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	20, // 40: kratos.api.AgentWorker.fair_starvation_threshold:type_name -> google.protobuf.Duration
+	20, // 41: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
+	20, // 42: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
+	20, // 43: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
+	20, // 44: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
+	20, // 45: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
+	20, // 46: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
+	20, // 47: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
+	20, // 48: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
+	20, // 49: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
+	20, // 50: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
+	20, // 51: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
+	20, // 52: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
+	20, // 53: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
+	54, // [54:54] is the sub-list for method output_type
+	54, // [54:54] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }

@@ -87,6 +87,7 @@ type RunClaim struct {
 	AgentID     int64
 	SessionID   uint64
 	TopicSeq    uint64
+	RunClass    string
 	UserLimits  QuotaLimits
 	AgentLimits QuotaLimits
 }

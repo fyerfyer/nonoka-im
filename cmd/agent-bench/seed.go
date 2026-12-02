@@ -330,6 +330,7 @@ func cleanupBench(ctx context.Context, db *gorm.DB, bench benchIdentity) (map[st
 			    OR (scope = 'agent' AND scope_key IN (SELECT id::text FROM agents WHERE name LIKE ?))`,
 			[]any{bench.namePrefix + "%", bench.namePrefix + "%"},
 		},
+		{"agent_queue_heads", "DELETE FROM agent_queue_heads WHERE agent_id IN (SELECT DISTINCT agent_id FROM agent_runs WHERE event_id LIKE ?)", []any{bench.runPrefix + "%"}},
 		{"agent_runs", "DELETE FROM agent_runs WHERE event_id LIKE ?", []any{bench.runPrefix + "%"}},
 		{"agent_sessions", "DELETE FROM agent_sessions WHERE topic LIKE ?", []any{bench.topicPrefix + "%"}},
 		{"agents", "DELETE FROM agents WHERE name LIKE ?", []any{bench.namePrefix + "%"}},

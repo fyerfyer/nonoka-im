@@ -249,19 +249,23 @@ func (s *QuotaService) AdmitBatch(ctx context.Context, runs []*domain.AgentRun) 
 
 // ClaimBatch resolves limits for a batch of queued candidates and claims them
 // in one data-layer transaction.
-func (s *QuotaService) ClaimBatch(ctx context.Context, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
+func (s *QuotaService) ClaimBatch(ctx context.Context, class string, runs []domain.AgentRun, lease time.Duration, maxClaims int) (domain.ClaimBatchResult, error) {
 	if len(runs) == 0 {
 		return domain.ClaimBatchResult{}, nil
 	}
+	class = domain.NormalizeRunClass(class)
 	claims := make([]domain.RunClaim, 0, len(runs))
 	for _, run := range runs {
+		if domain.NormalizeRunClass(run.RunClass) != class {
+			continue
+		}
 		userLimits, agentLimits, err := s.Effective(ctx, run.ActorUserID, run.AgentID)
 		if err != nil {
 			return domain.ClaimBatchResult{}, err
 		}
 		claims = append(claims, domain.RunClaim{
 			RunID: run.ID, ActorUserID: run.ActorUserID, AgentID: run.AgentID,
-			SessionID: run.SessionID, TopicSeq: run.TopicSeq,
+			SessionID: run.SessionID, TopicSeq: run.TopicSeq, RunClass: class,
 			UserLimits: userLimits, AgentLimits: agentLimits,
 		})
 	}

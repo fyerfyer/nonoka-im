@@ -2,7 +2,6 @@ package agentdata
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -347,6 +346,9 @@ func (s *Store) DeleteAgent(ctx context.Context, id int64) ([]string, error) {
 		if err := tx.Where("agent_id = ?", id).Delete(&AgentRunRow{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec("DELETE FROM agent_queue_heads WHERE agent_id = ?", id).Error; err != nil {
+			return err
+		}
 		var versions []AgentVersionRow
 		if err := tx.Where("agent_id = ?", id).Find(&versions).Error; err != nil {
 			return err
@@ -460,13 +462,16 @@ func (s *Store) SetRunAction(ctx context.Context, id uint64, action string, ackn
 	}
 	var from, to string
 	updates := map[string]interface{}{}
+	var agentID int64
+	var runClass string
 	switch action {
 	case "retry":
-		var sideEffectAt sql.NullTime
-		if err := s.db.WithContext(ctx).Model(&AgentRunRow{}).Where("id = ?", id).Pluck("side_effect_at", &sideEffectAt).Error; err != nil {
-			return fmt.Errorf("%w: %w", domain.ErrTransient, err)
+		var row AgentRunRow
+		if err := s.db.WithContext(ctx).Select("agent_id", "run_class", "side_effect_at").First(&row, id).Error; err != nil {
+			return transientOrDomain(err)
 		}
-		if sideEffectAt.Valid && !acknowledgeSideEffect {
+		agentID, runClass = row.AgentID, row.RunClass
+		if row.SideEffectAt != nil && !acknowledgeSideEffect {
 			return domain.ErrSideEffectCommitted
 		}
 		from, to = domain.RunFailed, domain.RunQueued
@@ -497,6 +502,11 @@ func (s *Store) SetRunAction(ctx context.Context, id uint64, action string, ackn
 	if result.RowsAffected != 1 {
 		return ErrRunState
 	}
+	if to == domain.RunQueued {
+		if err := addQueueHeadTx(ctx, s.db, runClass, agentID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -506,6 +516,13 @@ func (s *Store) SetRunAction(ctx context.Context, id uint64, action string, ackn
 // transaction so they cannot be approved after cancellation.
 func (s *Store) cancelRun(ctx context.Context, id uint64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var runRow AgentRunRow
+		if err := tx.Select("agent_id", "run_class", "status").First(&runRow, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrRunState
+			}
+			return transientOrDomain(err)
+		}
 		res := tx.Model(&AgentRunRow{}).
 			Where("id = ? AND status IN ?", id, []string{domain.RunQueued, domain.RunRunning, domain.RunWaitingApproval}).
 			Updates(map[string]interface{}{
@@ -518,6 +535,11 @@ func (s *Store) cancelRun(ctx context.Context, id uint64) error {
 		}
 		if res.RowsAffected != 1 {
 			return ErrRunState
+		}
+		if runRow.Status == domain.RunQueued {
+			if err := removeQueueHeadTx(ctx, tx, runRow.RunClass, runRow.AgentID, false); err != nil {
+				return err
+			}
 		}
 		return tx.Model(&AgentApprovalRow{}).
 			Where("run_id = ? AND status = ?", id, domain.ApprovalPending).

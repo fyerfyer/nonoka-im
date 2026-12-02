@@ -70,7 +70,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, ev messaging.MessageEvent) er
 		candidates = append(candidates, &domain.AgentRun{
 			EventID: ev.EventID, AgentID: agent.ID, AgentVersion: agent.CurrentVersion,
 			ActorUserID: ev.SenderID, Topic: ev.Topic, MsgID: ev.MsgID, TopicSeq: ev.TopicSeq,
-			Status: domain.RunQueued, CreatedAt: time.Now(),
+			RunClass: domain.RunClassInteractive,
+			Status:   domain.RunQueued, CreatedAt: time.Now(),
 		})
 	}
 	if len(candidates) == 0 {

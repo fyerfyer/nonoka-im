@@ -1,0 +1,424 @@
+# HELP nonoka_agent_approval_wait_seconds Time from approval creation to decision or expiry.
+# TYPE nonoka_agent_approval_wait_seconds histogram
+nonoka_agent_approval_wait_seconds_bucket{le="1"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="2"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="4"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="8"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="16"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="32"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="64"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="128"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="256"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="512"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="1024"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="2048"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="+Inf"} 0
+nonoka_agent_approval_wait_seconds_sum 0
+nonoka_agent_approval_wait_seconds_count 0
+# HELP nonoka_agent_estimated_cost_usd_total Estimated model cost by agent and model.
+# TYPE nonoka_agent_estimated_cost_usd_total counter
+nonoka_agent_estimated_cost_usd_total{agent_id="1",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="10",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="16",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="17",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="18",model="deepseek-flash"} 5.76e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="19",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="20",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="22",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="23",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="25",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="26",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="27",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="29",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="30",model="deepseek-flash"} 3.84e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="31",model="deepseek-flash"} 5.76e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="4",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="5",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="6",model="deepseek-flash"} 1.92e-05
+nonoka_agent_estimated_cost_usd_total{agent_id="9",model="deepseek-flash"} 3.84e-05
+# HELP nonoka_agent_maintenance_duration_seconds Duration of one maintenance task pass.
+# TYPE nonoka_agent_maintenance_duration_seconds histogram
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.016"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.032"} 2
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.064"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.128"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.256"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="0.512"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="1.024"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="2.048"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="4.096"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="8.192"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-queue-repair",le="+Inf"} 3
+nonoka_agent_maintenance_duration_seconds_sum{task="agent-queue-repair"} 0.085071861
+nonoka_agent_maintenance_duration_seconds_count{task="agent-queue-repair"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.016"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.032"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.064"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.128"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.256"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="0.512"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="1.024"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="2.048"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="4.096"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="8.192"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-retention",le="+Inf"} 1
+nonoka_agent_maintenance_duration_seconds_sum{task="agent-retention"} 0.085905724
+nonoka_agent_maintenance_duration_seconds_count{task="agent-retention"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.016"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.032"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.064"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.128"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.256"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="0.512"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="1.024"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="2.048"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="4.096"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="8.192"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="agent-usage-reconcile",le="+Inf"} 1
+nonoka_agent_maintenance_duration_seconds_sum{task="agent-usage-reconcile"} 0.089774233
+nonoka_agent_maintenance_duration_seconds_count{task="agent-usage-reconcile"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.016"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.032"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.064"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.128"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.256"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="0.512"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="1.024"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="2.048"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="4.096"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="8.192"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="audit-retention",le="+Inf"} 1
+nonoka_agent_maintenance_duration_seconds_sum{task="audit-retention"} 0.022195055
+nonoka_agent_maintenance_duration_seconds_count{task="audit-retention"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.016"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.032"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.064"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.128"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.256"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="0.512"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="1.024"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="2.048"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="4.096"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="8.192"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="mcp-health",le="+Inf"} 1
+nonoka_agent_maintenance_duration_seconds_sum{task="mcp-health"} 0.018732413
+nonoka_agent_maintenance_duration_seconds_count{task="mcp-health"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.001"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.002"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.004"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.008"} 0
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.016"} 1
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.032"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.064"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.128"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.256"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="0.512"} 3
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="1.024"} 6
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="2.048"} 7
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="4.096"} 7
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="8.192"} 7
+nonoka_agent_maintenance_duration_seconds_bucket{task="reply-reconcile",le="+Inf"} 7
+nonoka_agent_maintenance_duration_seconds_sum{task="reply-reconcile"} 3.232673749
+nonoka_agent_maintenance_duration_seconds_count{task="reply-reconcile"} 7
+# HELP nonoka_agent_maintenance_last_success_timestamp Unix timestamp of the last successful maintenance pass.
+# TYPE nonoka_agent_maintenance_last_success_timestamp gauge
+nonoka_agent_maintenance_last_success_timestamp{task="agent-queue-repair"} 1.796210335276389e+09
+nonoka_agent_maintenance_last_success_timestamp{task="agent-retention"} 1.7962102727018943e+09
+nonoka_agent_maintenance_last_success_timestamp{task="agent-usage-reconcile"} 1.7962102728894198e+09
+nonoka_agent_maintenance_last_success_timestamp{task="audit-retention"} 1.796210272895201e+09
+nonoka_agent_maintenance_last_success_timestamp{task="mcp-health"} 1.796210273718267e+09
+nonoka_agent_maintenance_last_success_timestamp{task="reply-reconcile"} 1.7962103354823077e+09
+# HELP nonoka_agent_maintenance_leader Whether this process ran a maintenance task in the last interval.
+# TYPE nonoka_agent_maintenance_leader gauge
+nonoka_agent_maintenance_leader{task="agent-queue-repair"} 1
+nonoka_agent_maintenance_leader{task="agent-retention"} 1
+nonoka_agent_maintenance_leader{task="agent-usage-reconcile"} 1
+nonoka_agent_maintenance_leader{task="audit-retention"} 1
+nonoka_agent_maintenance_leader{task="mcp-health"} 1
+nonoka_agent_maintenance_leader{task="reply-reconcile"} 0
+# HELP nonoka_agent_queue_depth_by_class Queued agent runs waiting for a worker by run class.
+# TYPE nonoka_agent_queue_depth_by_class gauge
+nonoka_agent_queue_depth_by_class{class="batch"} 0
+nonoka_agent_queue_depth_by_class{class="interactive"} 25
+# HELP nonoka_agent_queue_oldest_age_seconds Age of the oldest queued agent run.
+# TYPE nonoka_agent_queue_oldest_age_seconds gauge
+nonoka_agent_queue_oldest_age_seconds 3.376093762
+# HELP nonoka_agent_queue_oldest_age_seconds_by_class Age of the oldest queued agent run by run class.
+# TYPE nonoka_agent_queue_oldest_age_seconds_by_class gauge
+nonoka_agent_queue_oldest_age_seconds_by_class{class="batch"} 0
+nonoka_agent_queue_oldest_age_seconds_by_class{class="interactive"} 3.381020698
+# HELP nonoka_agent_queue_queued Queued agent runs waiting for a worker.
+# TYPE nonoka_agent_queue_queued gauge
+nonoka_agent_queue_queued 25
+# HELP nonoka_agent_queue_wait_seconds Queue wait from enqueue to claim by run class.
+# TYPE nonoka_agent_queue_wait_seconds histogram
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.01"} 0
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.02"} 0
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.04"} 0
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.08"} 0
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.16"} 11
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.32"} 18
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="0.64"} 23
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="1.28"} 27
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="2.56"} 29
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="5.12"} 31
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="10.24"} 31
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="20.48"} 31
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="40.96"} 31
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="81.92"} 31
+nonoka_agent_queue_wait_seconds_bucket{class="interactive",le="+Inf"} 31
+nonoka_agent_queue_wait_seconds_sum{class="interactive"} 20.036872452
+nonoka_agent_queue_wait_seconds_count{class="interactive"} 31
+# HELP nonoka_agent_runtime_cache_entries Entries held by the agent runtime cache.
+# TYPE nonoka_agent_runtime_cache_entries gauge
+nonoka_agent_runtime_cache_entries 57
+# HELP nonoka_agent_runtime_cache_evictions_total Agent runtime cache entries evicted by size.
+# TYPE nonoka_agent_runtime_cache_evictions_total counter
+nonoka_agent_runtime_cache_evictions_total 0
+# HELP nonoka_agent_runtime_cache_hits_total Agent runtime cache hits by kind.
+# TYPE nonoka_agent_runtime_cache_hits_total counter
+nonoka_agent_runtime_cache_hits_total{kind="agent"} 8
+nonoka_agent_runtime_cache_hits_total{kind="model"} 8
+nonoka_agent_runtime_cache_hits_total{kind="version"} 8
+# HELP nonoka_agent_runtime_cache_misses_total Agent runtime cache misses by kind.
+# TYPE nonoka_agent_runtime_cache_misses_total counter
+nonoka_agent_runtime_cache_misses_total{kind="agent"} 23
+nonoka_agent_runtime_cache_misses_total{kind="model"} 23
+nonoka_agent_runtime_cache_misses_total{kind="version"} 23
+# HELP nonoka_agent_schedule_heads Non-empty per-agent virtual queues by run class.
+# TYPE nonoka_agent_schedule_heads gauge
+nonoka_agent_schedule_heads{class="batch"} 0
+nonoka_agent_schedule_heads{class="interactive"} 23
+# HELP nonoka_agent_stream_events_total Transient agent run stream events.
+# TYPE nonoka_agent_stream_events_total counter
+nonoka_agent_stream_events_total{type="completed"} 31
+nonoka_agent_stream_events_total{type="delta"} 31
+nonoka_agent_stream_events_total{type="started"} 31
+# HELP nonoka_agent_tokens_total Model tokens consumed by agent and model.
+# TYPE nonoka_agent_tokens_total counter
+nonoka_agent_tokens_total{agent_id="1",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="1",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="10",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="10",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="16",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="16",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="17",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="17",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="18",direction="input",model="deepseek-flash"} 96
+nonoka_agent_tokens_total{agent_id="18",direction="output",model="deepseek-flash"} 24
+nonoka_agent_tokens_total{agent_id="19",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="19",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="20",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="20",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="22",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="22",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="23",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="23",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="25",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="25",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="26",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="26",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="27",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="27",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="29",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="29",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="30",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="30",direction="output",model="deepseek-flash"} 16
+nonoka_agent_tokens_total{agent_id="31",direction="input",model="deepseek-flash"} 96
+nonoka_agent_tokens_total{agent_id="31",direction="output",model="deepseek-flash"} 24
+nonoka_agent_tokens_total{agent_id="4",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="4",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="5",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="5",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="6",direction="input",model="deepseek-flash"} 32
+nonoka_agent_tokens_total{agent_id="6",direction="output",model="deepseek-flash"} 8
+nonoka_agent_tokens_total{agent_id="9",direction="input",model="deepseek-flash"} 64
+nonoka_agent_tokens_total{agent_id="9",direction="output",model="deepseek-flash"} 16
+# HELP nonoka_agent_usage_buffer_flush_batch_size Usage aggregate keys written by one flush.
+# TYPE nonoka_agent_usage_buffer_flush_batch_size histogram
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="1"} 0
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="2"} 18
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="4"} 22
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="8"} 22
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="16"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="32"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="64"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="128"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="256"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="512"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="1024"} 23
+nonoka_agent_usage_buffer_flush_batch_size_bucket{le="+Inf"} 23
+nonoka_agent_usage_buffer_flush_batch_size_sum 62
+nonoka_agent_usage_buffer_flush_batch_size_count 23
+# HELP nonoka_agent_usage_buffer_flush_duration_seconds Duration of one usage aggregate flush.
+# TYPE nonoka_agent_usage_buffer_flush_duration_seconds histogram
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.001"} 0
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.002"} 0
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.004"} 0
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.008"} 5
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.016"} 8
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.032"} 16
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.064"} 22
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.128"} 22
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.256"} 22
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="0.512"} 22
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="1.024"} 23
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="2.048"} 23
+nonoka_agent_usage_buffer_flush_duration_seconds_bucket{le="+Inf"} 23
+nonoka_agent_usage_buffer_flush_duration_seconds_sum 1.3372695419999998
+nonoka_agent_usage_buffer_flush_duration_seconds_count 23
+# HELP nonoka_agent_usage_buffer_flush_errors_total Failed usage aggregate flushes.
+# TYPE nonoka_agent_usage_buffer_flush_errors_total counter
+nonoka_agent_usage_buffer_flush_errors_total 0
+# HELP nonoka_agent_usage_buffer_overflow_total Usage writes rejected because the pending buffer could not be drained.
+# TYPE nonoka_agent_usage_buffer_overflow_total counter
+nonoka_agent_usage_buffer_overflow_total 0
+# HELP nonoka_agent_usage_buffer_pending Daily usage aggregate keys buffered in this process.
+# TYPE nonoka_agent_usage_buffer_pending gauge
+nonoka_agent_usage_buffer_pending 0
+# HELP nonoka_agent_worker_active_runs Runs currently executing in this process by class.
+# TYPE nonoka_agent_worker_active_runs gauge
+nonoka_agent_worker_active_runs{class="batch"} 0
+nonoka_agent_worker_active_runs{class="interactive"} 0
+# HELP nonoka_agent_worker_claim_batch_duration_seconds Duration of one batch claim transaction by class.
+# TYPE nonoka_agent_worker_claim_batch_duration_seconds histogram
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.001"} 0
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.002"} 1
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.004"} 6
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.008"} 21
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.016"} 46
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.032"} 78
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.064"} 106
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.128"} 127
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.256"} 135
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="0.512"} 137
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="1.024"} 137
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="2.048"} 137
+nonoka_agent_worker_claim_batch_duration_seconds_bucket{class="interactive",le="+Inf"} 137
+nonoka_agent_worker_claim_batch_duration_seconds_sum{class="interactive"} 6.646118546000002
+nonoka_agent_worker_claim_batch_duration_seconds_count{class="interactive"} 137
+# HELP nonoka_agent_worker_claim_batch_size Number of runs claimed in one transaction by class.
+# TYPE nonoka_agent_worker_claim_batch_size histogram
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="1"} 133
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="2"} 135
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="4"} 137
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="8"} 137
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="16"} 137
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="32"} 137
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="64"} 137
+nonoka_agent_worker_claim_batch_size_bucket{class="interactive",le="+Inf"} 137
+nonoka_agent_worker_claim_batch_size_sum{class="interactive"} 31
+nonoka_agent_worker_claim_batch_size_count{class="interactive"} 137
+# HELP nonoka_agent_worker_dispatch_total Dispatched agent-trigger events.
+# TYPE nonoka_agent_worker_dispatch_total counter
+nonoka_agent_worker_dispatch_total{result="success"} 73
+# HELP nonoka_agent_worker_queue_depth Number of queued runs returned by the last replay poll.
+# TYPE nonoka_agent_worker_queue_depth gauge
+nonoka_agent_worker_queue_depth 25
+# HELP nonoka_agent_worker_run_duration_seconds Duration of executing a queued agent run.
+# TYPE nonoka_agent_worker_run_duration_seconds histogram
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="0.1"} 0
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="0.2"} 0
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="0.4"} 7
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="0.8"} 19
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="1.6"} 26
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="3.2"} 30
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="6.4"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="12.8"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="25.6"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="51.2"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="102.4"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="204.8"} 31
+nonoka_agent_worker_run_duration_seconds_bucket{class="interactive",le="+Inf"} 31
+nonoka_agent_worker_run_duration_seconds_sum{class="interactive"} 27.402995890999996
+nonoka_agent_worker_run_duration_seconds_count{class="interactive"} 31
+# HELP nonoka_agent_worker_runs_total Total number of queued agent runs executed.
+# TYPE nonoka_agent_worker_runs_total counter
+nonoka_agent_worker_runs_total{class="interactive",result="completed"} 31
+# HELP nonoka_agent_worker_stale_runs_failed_total Total number of stale runs marked failed by the sweeper.
+# TYPE nonoka_agent_worker_stale_runs_failed_total counter
+nonoka_agent_worker_stale_runs_failed_total 0
+# HELP nonoka_agent_worker_stale_runs_requeued_total Total number of stale runs requeued by the sweeper.
+# TYPE nonoka_agent_worker_stale_runs_requeued_total counter
+nonoka_agent_worker_stale_runs_requeued_total 0
+# HELP nonoka_agent_worker_sweep_duration_seconds Duration of a sweep pass.
+# TYPE nonoka_agent_worker_sweep_duration_seconds histogram
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.001"} 0
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.002"} 0
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.004"} 0
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.008"} 0
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.016"} 0
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.032"} 1
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.064"} 1
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.128"} 1
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.256"} 2
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="0.512"} 2
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="1.024"} 2
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="2.048"} 2
+nonoka_agent_worker_sweep_duration_seconds_bucket{le="+Inf"} 2
+nonoka_agent_worker_sweep_duration_seconds_sum 0.173946383
+nonoka_agent_worker_sweep_duration_seconds_count 2
+# HELP nonoka_agent_worker_sweeps_total Total number of sweeper passes.
+# TYPE nonoka_agent_worker_sweeps_total counter
+nonoka_agent_worker_sweeps_total 2
+# HELP nonoka_agent_worker_worker_utilization Fraction of execution workers currently running a run by class.
+# TYPE nonoka_agent_worker_worker_utilization gauge
+nonoka_agent_worker_worker_utilization{class="batch"} 0
+nonoka_agent_worker_worker_utilization{class="interactive"} 0
+# HELP nonoka_agent_worker_workers Configured execution workers by class.
+# TYPE nonoka_agent_worker_workers gauge
+nonoka_agent_worker_workers{class="batch"} 2
+nonoka_agent_worker_workers{class="interactive"} 8
+# HELP nonoka_db_pool_idle_connections Number of idle connections.
+# TYPE nonoka_db_pool_idle_connections gauge
+nonoka_db_pool_idle_connections{service="agent-worker"} 5
+# HELP nonoka_db_pool_in_use_connections Number of connections currently in use.
+# TYPE nonoka_db_pool_in_use_connections gauge
+nonoka_db_pool_in_use_connections{service="agent-worker"} 0
+# HELP nonoka_db_pool_max_open_connections Maximum number of open connections allowed by the database/sql pool.
+# TYPE nonoka_db_pool_max_open_connections gauge
+nonoka_db_pool_max_open_connections{service="agent-worker"} 30
+# HELP nonoka_db_pool_open_connections Number of established connections, both in use and idle.
+# TYPE nonoka_db_pool_open_connections gauge
+nonoka_db_pool_open_connections{service="agent-worker"} 5
+# HELP nonoka_db_pool_wait_count_total Total number of times a caller waited for a connection.
+# TYPE nonoka_db_pool_wait_count_total counter
+nonoka_db_pool_wait_count_total{service="agent-worker"} 0
+# HELP nonoka_db_pool_wait_duration_seconds_total Total time callers spent waiting for a connection.
+# TYPE nonoka_db_pool_wait_duration_seconds_total counter
+nonoka_db_pool_wait_duration_seconds_total{service="agent-worker"} 0
+# HELP nonoka_openfga_cache_deny_hits_total OpenFGA cached denials served.
+# TYPE nonoka_openfga_cache_deny_hits_total counter
+nonoka_openfga_cache_deny_hits_total 0
+# HELP nonoka_openfga_cache_entries OpenFGA cache entries.
+# TYPE nonoka_openfga_cache_entries gauge
+nonoka_openfga_cache_entries 13
+# HELP nonoka_openfga_cache_evictions_total OpenFGA cache size evictions.
+# TYPE nonoka_openfga_cache_evictions_total counter
+nonoka_openfga_cache_evictions_total 0
+# HELP nonoka_openfga_cache_hits_total OpenFGA cache hits.
+# TYPE nonoka_openfga_cache_hits_total counter
+nonoka_openfga_cache_hits_total 10
+# HELP nonoka_openfga_cache_misses_total OpenFGA cache misses.
+# TYPE nonoka_openfga_cache_misses_total counter
+nonoka_openfga_cache_misses_total 21

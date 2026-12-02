@@ -1,0 +1,16 @@
+compose_file=/home/fyerfyer/fyerfyer/Projects/nonoka-im/docker-compose.scale.yml
+replicas=2 4 8
+partitions=64
+users=32
+rate=1
+duration=15s
+warmup=3s
+cooldown=40s
+hot_agents=0
+agents=0
+fake_runtime=1
+fake_runtime_delay=150ms
+base_url=http://127.0.0.1:18000
+gateways=ws://127.0.0.1:8001/ws,ws://127.0.0.1:8002/ws
+agent_events_group=nonoka-agent-worker
+started_at=2026-12-02T11:09:47Z

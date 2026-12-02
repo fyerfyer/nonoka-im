@@ -203,6 +203,10 @@ func (s *Store) DecideAndRequeue(ctx context.Context, id uint64, decision string
 			Updates(map[string]interface{}{"status": decision, "decided_at": now, "decided_by": actorID, "updated_at": now}).Error; err != nil {
 			return fmt.Errorf("%w: %w", domain.ErrTransient, err)
 		}
+		var runRow AgentRunRow
+		if err := tx.Select("agent_id", "run_class").First(&runRow, row.RunID).Error; err != nil {
+			return fmt.Errorf("%w: %w", domain.ErrTransient, err)
+		}
 		res := tx.Model(&AgentRunRow{}).Where("id = ? AND status = ?", row.RunID, domain.RunWaitingApproval).
 			Updates(map[string]interface{}{
 				"status": domain.RunQueued, "started_at": nil, "attempt_id": "", "lease_until": nil,
@@ -213,6 +217,9 @@ func (s *Store) DecideAndRequeue(ctx context.Context, id uint64, decision string
 		}
 		if res.RowsAffected != 1 {
 			return domain.ErrRunState
+		}
+		if err := addQueueHeadTx(ctx, tx, runRow.RunClass, runRow.AgentID); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -280,18 +287,27 @@ func (s *Store) ExpirePendingApprovals(ctx context.Context, now time.Time) ([]ui
 // ClaimWaitingRun atomically moves a waiting_approval run back to queued for
 // resume execution. Returns ErrRunState when the run is not waiting.
 func (s *Store) ClaimWaitingRun(ctx context.Context, id uint64) error {
-	result := s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("id = ? AND status = ?", id, domain.RunWaitingApproval).
-		Updates(map[string]interface{}{
-			"status": domain.RunQueued, "started_at": nil, "attempt_id": "", "lease_until": nil, "next_attempt_at": time.Now(),
-		})
-	if result.Error != nil {
-		return transientOrDomain(result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return domain.ErrRunState
-	}
-	return nil
+	return transientOrDomain(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var runRow AgentRunRow
+		if err := tx.Select("agent_id", "run_class").First(&runRow, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrRunState
+			}
+			return err
+		}
+		result := tx.Model(&AgentRunRow{}).
+			Where("id = ? AND status = ?", id, domain.RunWaitingApproval).
+			Updates(map[string]interface{}{
+				"status": domain.RunQueued, "started_at": nil, "attempt_id": "", "lease_until": nil, "next_attempt_at": time.Now(),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return domain.ErrRunState
+		}
+		return addQueueHeadTx(ctx, tx, runRow.RunClass, runRow.AgentID)
+	}))
 }
 
 // SaveCheckpoint upserts the checkpoint bytes for a checkpoint ID.

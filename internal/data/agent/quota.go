@@ -458,6 +458,9 @@ func (s *Store) ClaimRunWithQuota(ctx context.Context, runID uint64, lease time.
 		if len(rows) == 1 {
 			run := rows[0].toDomain()
 			claimed = &run
+			if err := removeQueueHeadTx(ctx, tx, run.RunClass, run.AgentID, true); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -564,6 +567,9 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 			if !ok || row.Status != domain.RunQueued {
 				continue
 			}
+			if claim.RunClass != "" && row.RunClass != domain.NormalizeRunClass(claim.RunClass) {
+				continue
+			}
 			if row.NextAttemptAt != nil && row.NextAttemptAt.After(now) {
 				continue
 			}
@@ -578,7 +584,7 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 			agent := agentUsage[intKey(row.AgentID)]
 			if over, metric, limit, used := budgetExceeded(claim.UserLimits, user); over {
 				denial := claimDenial(row, domain.QuotaScopeUser, metric, limit, used, retryAt)
-				if err := failQueuedTx(ctx, tx, row.ID, denial.Err, retryAt); err != nil {
+				if err := failQueuedTx(ctx, tx, row, denial.Err, retryAt); err != nil {
 					return err
 				}
 				result.Denied = append(result.Denied, denial)
@@ -586,7 +592,7 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 			}
 			if over, metric, limit, used := budgetExceeded(claim.AgentLimits, agent); over {
 				denial := claimDenial(row, domain.QuotaScopeAgent, metric, limit, used, retryAt)
-				if err := failQueuedTx(ctx, tx, row.ID, denial.Err, retryAt); err != nil {
+				if err := failQueuedTx(ctx, tx, row, denial.Err, retryAt); err != nil {
 					return err
 				}
 				result.Denied = append(result.Denied, denial)
@@ -621,6 +627,9 @@ func (s *Store) ClaimRunsWithQuota(ctx context.Context, claims []domain.RunClaim
 				continue
 			}
 			result.Claimed = append(result.Claimed, row.toDomain())
+		}
+		if err := removeClaimedQueueHeadsTx(ctx, tx, result.Claimed); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -692,14 +701,18 @@ func claimDenial(row AgentRunRow, scope, metric string, limit, used float64, ret
 	}
 }
 
-func failQueuedTx(ctx context.Context, tx *gorm.DB, runID uint64, budgetErr *domain.BudgetError, retryAt time.Time) error {
-	return tx.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("id = ? AND status = ?", runID, domain.RunQueued).
+func failQueuedTx(ctx context.Context, tx *gorm.DB, row AgentRunRow, budgetErr *domain.BudgetError, retryAt time.Time) error {
+	if err := tx.WithContext(ctx).Model(&AgentRunRow{}).
+		Where("id = ? AND status = ?", row.ID, domain.RunQueued).
 		Updates(map[string]interface{}{
 			"status": domain.RunFailed, "error_code": "budget_exceeded", "error_class": "budget",
 			"last_error": truncateError(budgetErr.Error()), "finished_at": time.Now(),
 			"retry_after_at": retryAt, "next_attempt_at": nil, "attempt_id": "", "lease_until": nil,
-		}).Error
+		}).Error; err != nil {
+		return err
+	}
+	// The run left queued; rotate the head without changing its position.
+	return removeQueueHeadTx(ctx, tx, row.RunClass, row.AgentID, false)
 }
 
 func int64Set(set map[int64]struct{}) []int64 {
@@ -911,12 +924,23 @@ func (s *Store) EnqueueRunsWithQuota(ctx context.Context, candidates []domain.En
 
 		userRuns := make(map[int64]int64)
 		agentRuns := make(map[int64]int64)
+		queueHeads := make(map[string]map[int64]int)
 		for _, result := range results {
 			if !result.Created || result.Run == nil {
 				continue
 			}
 			userRuns[result.Run.ActorUserID]++
 			agentRuns[result.Run.AgentID]++
+			class := domain.NormalizeRunClass(result.Run.RunClass)
+			if queueHeads[class] == nil {
+				queueHeads[class] = make(map[int64]int)
+			}
+			queueHeads[class][result.Run.AgentID]++
+		}
+		for class, counts := range queueHeads {
+			if err := addQueueHeadsTx(ctx, tx, class, counts); err != nil {
+				return err
+			}
 		}
 		if err := incrementDailyRunsBatchTx(ctx, tx, day, userRuns, agentRuns); err != nil {
 			return err
@@ -1120,6 +1144,9 @@ func (s *Store) EnqueueRunWithQuota(ctx context.Context, candidate *domain.Agent
 		created = res.RowsAffected == 1
 		if created {
 			candidate.ID = row.ID
+			if err := addQueueHeadTx(ctx, tx, row.RunClass, candidate.AgentID); err != nil {
+				return err
+			}
 			if err := locked.incrementDailyRuns(ctx, tx, day, candidate.ActorUserID, candidate.AgentID); err != nil {
 				return err
 			}
@@ -1183,6 +1210,9 @@ func (s *Store) EnqueueDeferredRun(ctx context.Context, candidate *domain.AgentR
 			return nil
 		}
 		candidate.ID = row.ID
+		if err := addQueueHeadTx(ctx, tx, row.RunClass, candidate.AgentID); err != nil {
+			return err
+		}
 		return locked.incrementDailyRuns(ctx, tx, day, candidate.ActorUserID, candidate.AgentID)
 	}))
 }
@@ -1270,16 +1300,20 @@ func ptrTimeValue(t time.Time) *time.Time { return &t }
 // FailQueuedRun terminal-fails a run that has not been claimed (for example a
 // daily budget denial). It never touches a running attempt.
 func (s *Store) FailQueuedRun(ctx context.Context, runID uint64, code, class, message string, retryAt *time.Time) error {
-	values := map[string]interface{}{
-		"status": domain.RunFailed, "error_code": code, "error_class": class,
-		"last_error": truncateError(message), "finished_at": time.Now(),
-		"next_attempt_at": nil, "attempt_id": "", "lease_until": nil,
-		"retry_after_at": retryAt,
-	}
-	res := s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("id = ? AND status = ?", runID, domain.RunQueued).Updates(values)
+	var rows []AgentRunRow
+	res := s.db.WithContext(ctx).Raw(`
+		UPDATE agent_runs
+		SET status = ?, error_code = ?, error_class = ?, last_error = ?, finished_at = now(),
+		    next_attempt_at = NULL, attempt_id = '', lease_until = NULL, retry_after_at = ?
+		WHERE id = ? AND status = ?
+		RETURNING *`,
+		domain.RunFailed, code, class, truncateError(message), retryAt, runID, domain.RunQueued,
+	).Scan(&rows)
 	if res.Error != nil {
 		return transientOrDomain(res.Error)
+	}
+	if len(rows) > 0 {
+		_ = removeQueueHeadTx(ctx, s.db, rows[0].RunClass, rows[0].AgentID, false)
 	}
 	return nil
 }

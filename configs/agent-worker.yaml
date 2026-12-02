@@ -52,13 +52,24 @@ dispatch:
 
 agent_worker:
   run_workers: 8
+  # Background work gets its own pool. Set to 0 to disable batch execution
+  # entirely; interactive IM runs never enter this pool.
+  batch_run_workers: 2
   run_timeout: 120s
   lease: 180s
   heartbeat: 45s
-  queued_poll: 0.5s
+  # New work is normally woken by a completing worker; this tick is the
+  # fallback for externally enqueued runs (batch/workflow) and Kafka bursts.
+  queued_poll: 0.2s
   # One claim transaction handles up to this many runs, but never more than the
   # number of idle execution workers.
   claim_batch_size: 16
+  # Fair scheduling rotates active agents instead of draining a global FIFO.
+  # Set disable_fair_scheduler: true only for a controlled rollback.
+  disable_fair_scheduler: false
+  fair_heads_per_poll: 64
+  fair_runs_per_agent: 4
+  fair_starvation_threshold: 60s
   # Queue depth/oldest-age gauges are intentionally refreshed less often than
   # the claim poll; counting every second per replica is unnecessary load.
   queue_metrics_interval: 10s

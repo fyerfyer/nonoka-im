@@ -290,6 +290,7 @@ export interface AgentRun {
   topic: string;
   msgId?: number;
   topicSeq?: number;
+  runClass?: string;
   status: string;
   errorCode?: string;
   errorClass?: string;

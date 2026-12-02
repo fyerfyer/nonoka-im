@@ -13,6 +13,23 @@ const (
 	RunCancelled       = "cancelled"
 )
 
+// Run classes isolate interactive IM replies from background work. They share
+// the same persistence and execution code but have independent worker pools.
+const (
+	RunClassInteractive = "interactive"
+	RunClassBatch       = "batch"
+)
+
+// NormalizeRunClass maps legacy/empty values to the interactive class. Only
+// known classes are accepted by storage; an unknown value is treated as
+// interactive so a bad caller cannot create an unschedulable run.
+func NormalizeRunClass(class string) string {
+	if class == RunClassBatch {
+		return RunClassBatch
+	}
+	return RunClassInteractive
+}
+
 // Durable run-step types. Delta events are intentionally absent: they are
 // transient and only kept in the Redis run-event buffer.
 const (
@@ -45,6 +62,7 @@ type AgentRun struct {
 	Topic            string
 	MsgID            int64
 	TopicSeq         uint64
+	RunClass         string
 	Status           string
 	ErrorCode        string
 	ErrorClass       string
@@ -70,6 +88,25 @@ type AgentRun struct {
 	CreatedAt        time.Time
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
+}
+
+// QueueHead is one active virtual queue used by the fair scheduler. The
+// scheduler rotates heads by LastClaimedAt and returns up to per-agent
+// candidates from each selected agent.
+type QueueHead struct {
+	AgentID       int64
+	RunClass      string
+	QueuedCount   int
+	LastClaimedAt *time.Time
+}
+
+// FairCandidates is the fair scheduler's candidate set. Heads contains every
+// head selected for this round, including heads that produced no runnable
+// candidate (for example because all runs are session-blocked). The worker
+// touches those heads so the next round reaches other agents.
+type FairCandidates struct {
+	Runs  []AgentRun
+	Heads []QueueHead
 }
 
 // AgentRunStep is one durable point in a run timeline. Summary is redacted and

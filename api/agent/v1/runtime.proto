@@ -105,6 +105,7 @@ message AgentRun {
   google.protobuf.Timestamp created_at = 31;
   google.protobuf.Timestamp started_at = 32;
   google.protobuf.Timestamp finished_at = 33;
+  string run_class = 34;
 }
 
 message AgentRunStep {

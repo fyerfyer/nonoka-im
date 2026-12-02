@@ -2310,6 +2310,8 @@ components:
                 finishedAt:
                     type: string
                     format: date-time
+                runClass:
+                    type: string
         api.agent.v1.AgentRunStep:
             type: object
             properties:

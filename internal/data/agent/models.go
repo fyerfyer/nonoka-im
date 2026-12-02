@@ -96,6 +96,7 @@ type AgentRunRow struct {
 	Topic            string     `gorm:"column:topic;size:128;not null"`
 	MsgID            int64      `gorm:"column:msg_id;not null"`
 	TopicSeq         uint64     `gorm:"column:topic_seq;not null;default:0"`
+	RunClass         string     `gorm:"column:run_class;size:16;not null;default:interactive"`
 	Status           string     `gorm:"column:status;size:24;not null"`
 	ErrorCode        string     `gorm:"column:error_code;size:64"`
 	ErrorClass       string     `gorm:"column:error_class;size:32"`
@@ -126,7 +127,7 @@ func agentRunRowFromDomain(run domain.AgentRun) AgentRunRow {
 	return AgentRunRow{
 		ID: run.ID, EventID: run.EventID, AgentID: run.AgentID, AgentVersion: run.AgentVersion,
 		SessionID: run.SessionID, ActorUserID: run.ActorUserID, Topic: run.Topic, MsgID: run.MsgID,
-		TopicSeq: run.TopicSeq, Status: run.Status, ErrorCode: run.ErrorCode, ErrorClass: run.ErrorClass,
+		TopicSeq: run.TopicSeq, RunClass: domain.NormalizeRunClass(run.RunClass), Status: run.Status, ErrorCode: run.ErrorCode, ErrorClass: run.ErrorClass,
 		LastError: run.LastError, Attempts: run.Attempts, AttemptID: run.AttemptID,
 		LeaseUntil: run.LeaseUntil, NextAttemptAt: run.NextAttemptAt, ReplyMsgID: run.ReplyMsgID,
 		ReplyClientMsgID: run.ReplyClientMsgID, CheckpointID: run.CheckpointID,
@@ -142,7 +143,7 @@ func (r AgentRunRow) toDomain() domain.AgentRun {
 	return domain.AgentRun{
 		ID: r.ID, EventID: r.EventID, AgentID: r.AgentID, AgentVersion: r.AgentVersion,
 		SessionID: r.SessionID, ActorUserID: r.ActorUserID, Topic: r.Topic, MsgID: r.MsgID,
-		TopicSeq: r.TopicSeq, Status: r.Status, ErrorCode: r.ErrorCode, ErrorClass: r.ErrorClass,
+		TopicSeq: r.TopicSeq, RunClass: domain.NormalizeRunClass(r.RunClass), Status: r.Status, ErrorCode: r.ErrorCode, ErrorClass: r.ErrorClass,
 		LastError: r.LastError, Attempts: r.Attempts, AttemptID: r.AttemptID,
 		LeaseUntil: r.LeaseUntil, NextAttemptAt: r.NextAttemptAt, ReplyMsgID: r.ReplyMsgID,
 		ReplyClientMsgID: r.ReplyClientMsgID, CheckpointID: r.CheckpointID,
