@@ -162,11 +162,11 @@ subnet, the six `ipv4_address` values, the six `REDIS_ANNOUNCE_IP` values and
 ## Kafka topic bootstrap
 
 The cluster stack uses the shared `deploy/compose/kafka/init-topics.sh` with
-`KAFKA_TOPICS`, `KAFKA_NUM_PARTITIONS` and `KAFKA_MIN_INSYNC_REPLICAS` set by
-the `kafka-init` service. The script creates or grows partitions with
-`kafka-topics` and applies topic configs with `kafka-configs`; Kafka 3.x
-rejects `kafka-topics --alter --config`. It is idempotent and runs before the
-gateways start.
+`KAFKA_TOPICS`, `KAFKA_IM_PARTITIONS`, `KAFKA_AGENT_EVENT_PARTITIONS` and
+`KAFKA_MIN_INSYNC_REPLICAS` set by the `kafka-init` service. The script creates
+or grows partitions with `kafka-topics` and applies topic configs with
+`kafka-configs`; Kafka 3.x rejects `kafka-topics --alter --config`. It is
+idempotent and runs before the gateways start.
 
 ## OpenFGA readiness
 
