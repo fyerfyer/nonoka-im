@@ -64,6 +64,9 @@ type Engine struct {
 	baseTransport http.RoundTripper
 	httpTimeout   time.Duration
 	retry         ProviderRetryConfig
+	// guard is shared by every provider model in this Engine. Nil when
+	// ProviderCapacity is zero.
+	guard *providerGuard
 
 	mu     sync.Mutex
 	models map[modelCacheKey]model.ToolCallingChatModel
@@ -111,6 +114,10 @@ type Deps struct {
 	// uses http.DefaultTransport; callers should pass a tuned transport.
 	HTTPClient    *http.Client
 	ProviderRetry ProviderRetryConfig
+	// ProviderCapacity optionally bounds concurrent calls to one provider
+	// endpoint and trips a circuit after repeated final 429/5xx failures. The
+	// zero value disables both and leaves ProviderRetry behavior unchanged.
+	ProviderCapacity ProviderCapacityConfig
 }
 
 // New constructs the Eino implementation of port.Runtime.
@@ -129,6 +136,7 @@ func New(_ context.Context, deps Deps) (*Engine, error) {
 		ledger: deps.Ledger, markSideEffect: deps.MarkSideEffect, toolCatalog: deps.ToolCatalog,
 		metrics: deps.Metrics, baseTransport: base, httpTimeout: timeout,
 		retry: deps.ProviderRetry.normalize(),
+		guard: newProviderGuard(deps.ProviderCapacity.normalize(), deps.Metrics),
 	}, nil
 }
 

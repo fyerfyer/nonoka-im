@@ -75,8 +75,8 @@ func (r *Engine) chatModel(ctx context.Context, in port.Input) (model.ToolCallin
 			APIKey: endpoint.APIKey, BaseURL: endpoint.BaseURL, Model: endpoint.Model,
 			HTTPClient: &http.Client{
 				Transport: &providerTransport{
-					base: r.baseTransport, retry: r.retry, metrics: r.metrics,
-					provider: endpoint.Provider, model: endpoint.Model,
+					base: r.baseTransport, retry: r.retry, metrics: r.metrics, guard: r.guard,
+					provider: endpoint.Provider, baseURL: endpoint.BaseURL, model: endpoint.Model,
 				},
 				Timeout: r.httpTimeout,
 			},
