@@ -118,6 +118,8 @@ GET  /v1/models
 
 ### 2.2 移除 Bifrost
 
+状态：已完成。下面保留决策记录。
+
 决定：
 
 - 删除 Bifrost 作为 LLM gateway / 控制面；
@@ -188,6 +190,8 @@ agent-worker → OpenAI-compatible gateway (LiteLLM/Higress) → providers
 
 ### P0-1 Agent Worker 接 GatewayRouter
 
+状态：已完成。`cmd/agent-worker` 启动 `realtime.NewGatewayRouter` 并 `SetRouter`，只向用户所在 Gateway push。
+
 现状：
 
 - `cmd/msgworker/main.go` 已创建 `GatewayRouter`，并调用 `rawPusher.SetRouter(router)`；
@@ -215,6 +219,8 @@ agent-worker → OpenAI-compatible gateway (LiteLLM/Higress) → providers
 - `nonoka_gateway_stream_dropped_total` 保持可控。
 
 ### P0-2 Redis Cluster 兼容性
+
+状态：已完成。key 改为 `agent:run:{<runID>}:seq` / `agent:run:{<runID>}:events`，单测覆盖 hash tag 与 replay。
 
 当前：
 
@@ -313,6 +319,8 @@ Kafka consumer group 的并行度上限是 partition 数：
 - 分区后关键查询计划不回退。
 
 ### P0-5 HTTP Transport 连接池
+
+状态：已完成 `internal/httpx`，并用于 model provider、agent IM reply、MCP 与 OpenFGA。
 
 当前问题：
 
@@ -540,16 +548,30 @@ Bifrost 移除后：
 
 任务：
 
-- [ ] `internal/llm` 增加 direct provider 模式；
-- [ ] `model_catalog` 增加 provider / base_url / model_key / key_ref / pricing / context；
-- [ ] `ResolveForRun` 返回 provider endpoint；
-- [ ] 删除 `bifrostTransport`；
-- [ ] 删除 Bifrost Admin API 调用；
-- [ ] 删除 `agent_gateway_keys` / `platform_gateway_keys` / `gateway_key_cleanup`；
-- [ ] 删除 `BIFROST_*` 配置和 compose `bifrost` 服务；
-- [ ] 简单 monthly budget + optional Redis rate limit；
-- [ ] fake OpenAI-compatible server 测试；
-- [ ] `make demo` + Playwright 验收。
+- [x] `internal/llm` 增加 direct provider 模式；
+- [x] `model_catalog` 增加 provider / base_url / model_key / key_ref / pricing / context；
+- [x] `ResolveForRun` 返回 provider endpoint；
+- [x] 删除 `bifrostTransport`；
+- [x] 删除 Bifrost Admin API 调用；
+- [x] 删除 `agent_gateway_keys` / `platform_gateway_keys` / `gateway_key_cleanup`；
+- [x] 删除 `BIFROST_*` 配置和 compose `bifrost` 服务；
+- [x] 简单 monthly budget + optional Redis rate limit；
+- [x] fake OpenAI-compatible server 测试；
+- [x] `make demo` + Playwright 验收。
+
+实现补充（2026-12-01）：
+
+- `model_catalog` 额外增加 `max_tokens_field` 与 `reasoning_effort`。直连 DeepSeek 实测 `max_completion_tokens` 被接受但被忽略，必须默认 `max_tokens`。
+- `providerTransport` 负责 429/5xx/网络重试、`Retry-After`、typed error；Eino 内建重试关闭，避免嵌套重试放大。
+- 月度预算按 user/agent 聚合 `agent_usage_daily`，不新增月度表；Redis 限流默认 fail-open。
+- `agent-worker` 已接 GatewayRouter；run event Redis key 已加 hash tag；model/IM/MCP/OpenFGA HTTP client 使用 tuned transport。
+
+验收记录（2026-12-01）：
+
+- `make test`、`make test-release-gate`、`make compose-config` 通过。
+- DeepSeek 实连 `NONOKA_LLM_LIVE=1 go test ./test/agentlive -run TestDeepSeekDirect` 通过。
+- `make demo` 实测：注册/登录 → `/admin` Models（seed `deepseek-flash`、key ready、probe、新建 `deepseek-v4-pro`）→ 新建/发布 Agent → 聊天流式回复 → run 记录 `model_key=deepseek-flash`、tokens/cost、user/agent usage 均正确。
+- `agent-bench -mode=usage` 实测 hot-agent 行锁竞争明显：c8 下 distinct 约 895/s（p50 3.8ms），hot-agent 约 325/s（p50 10.7ms，p99 120ms），为后续 usage buffer 提供依据。
 
 验收：
 

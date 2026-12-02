@@ -9,6 +9,7 @@ import (
 	_ "time/tzdata"
 
 	"nonoka-im/internal/agent/domain"
+	agentmetrics "nonoka-im/internal/agent/metrics"
 	"nonoka-im/internal/audit"
 )
 
@@ -24,6 +25,7 @@ type QuotaStore interface {
 	DeleteQuota(ctx context.Context, scope, key string) error
 
 	GetUsage(ctx context.Context, day time.Time, scope, key string) (domain.Usage, error)
+	GetMonthlyUsage(ctx context.Context, monthStart time.Time, scope, key string) (domain.Usage, error)
 	UsageSeries(ctx context.Context, scope, key string, from, to time.Time) ([]domain.Usage, error)
 	TopUsage(ctx context.Context, day time.Time, scope, metric string, limit int) ([]domain.Usage, error)
 	RecordUsageEvent(ctx context.Context, day time.Time, event domain.UsageEvent) (bool, error)
@@ -47,8 +49,15 @@ type QuotaConfig struct {
 	MaxSessionQueued int
 	MaxGlobalQueued  int
 	// UsageCacheTTL avoids re-reading daily usage on every model/tool step.
-	// Zero uses 2s. The Bifrost hard budget remains the cross-worker backstop.
-	UsageCacheTTL time.Duration
+	// Zero uses 2s. Monthly usage is refreshed less often because it changes
+	// slowly and the range query is more expensive.
+	UsageCacheTTL        time.Duration
+	MonthlyUsageCacheTTL time.Duration
+	// RateLimiter is the optional cross-worker per-agent limiter. Nil disables
+	// local rate limiting; provider 429 handling remains the backstop.
+	RateLimiter         RateLimiter
+	RateLimitFailClosed bool
+	Metrics             *agentmetrics.Metrics
 }
 
 type QuotaAuthorizer interface {
@@ -62,8 +71,9 @@ type QuotaService struct {
 	Cfg   QuotaConfig
 	Loc   *time.Location
 
-	mu    sync.Mutex
-	cache map[string]quotaCacheEntry
+	mu      sync.Mutex
+	cache   map[string]quotaCacheEntry
+	monthly map[string]monthlyUsageCacheEntry
 }
 
 type quotaCacheEntry struct {
@@ -71,7 +81,15 @@ type quotaCacheEntry struct {
 	expires time.Time
 }
 
-const quotaCacheTTL = 5 * time.Second
+type monthlyUsageCacheEntry struct {
+	usage   domain.Usage
+	expires time.Time
+}
+
+const (
+	quotaCacheTTL       = 5 * time.Second
+	defaultMonthlyCache = 10 * time.Second
+)
 
 func NewQuotaService(store QuotaStore, cfg QuotaConfig) *QuotaService {
 	loc := time.UTC
@@ -89,6 +107,9 @@ func NewQuotaService(store QuotaStore, cfg QuotaConfig) *QuotaService {
 	if cfg.Agent.MaxToolTurns <= 0 {
 		cfg.Agent.MaxToolTurns = 8
 	}
+	if cfg.MonthlyUsageCacheTTL <= 0 {
+		cfg.MonthlyUsageCacheTTL = defaultMonthlyCache
+	}
 	return &QuotaService{Store: store, Cfg: cfg, Loc: loc}
 }
 
@@ -101,6 +122,42 @@ func (s *QuotaService) Day(t time.Time) time.Time {
 // NextReset returns the next local midnight.
 func (s *QuotaService) NextReset(t time.Time) time.Time {
 	return s.Day(t).AddDate(0, 0, 1)
+}
+
+// Month returns the first instant of the current month in the quota timezone.
+func (s *QuotaService) Month(t time.Time) time.Time {
+	local := t.In(s.Loc)
+	return time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, s.Loc)
+}
+
+// NextMonthReset returns the first instant of the next month.
+func (s *QuotaService) NextMonthReset(t time.Time) time.Time {
+	return s.Month(t).AddDate(0, 1, 0)
+}
+
+// monthlyUsageCached returns the current month's aggregate usage for one
+// scope. The cache is intentionally short: a hot agent changes this row every
+// model turn, while a slightly stale read only affects the budget overshoot.
+func (s *QuotaService) monthlyUsageCached(ctx context.Context, monthStart time.Time, scope, scopeKey string) (domain.Usage, error) {
+	cacheKey := "month:" + monthStart.Format("2006-01") + ":" + scope + ":" + scopeKey
+	now := time.Now()
+	s.mu.Lock()
+	if entry, ok := s.monthly[cacheKey]; ok && entry.expires.After(now) {
+		s.mu.Unlock()
+		return entry.usage, nil
+	}
+	s.mu.Unlock()
+	usage, err := s.Store.GetMonthlyUsage(ctx, monthStart, scope, scopeKey)
+	if err != nil {
+		return domain.Usage{}, err
+	}
+	s.mu.Lock()
+	if s.monthly == nil {
+		s.monthly = make(map[string]monthlyUsageCacheEntry)
+	}
+	s.monthly[cacheKey] = monthlyUsageCacheEntry{usage: usage, expires: now.Add(s.Cfg.MonthlyUsageCacheTTL)}
+	s.mu.Unlock()
+	return usage, nil
 }
 
 // Effective merges configured defaults with explicit user/agent rows. Rows are
@@ -298,7 +355,8 @@ func (s *QuotaService) Update(ctx context.Context, scope, scopeKey string, limit
 	if err := validateScope(scope, scopeKey); err != nil {
 		return nil, err
 	}
-	if limits.MaxConcurrentRuns < 0 || limits.DailyRuns < 0 || limits.DailyTokens < 0 || limits.DailyCostUSD < 0 || limits.MaxToolTurns < 0 {
+	if limits.MaxConcurrentRuns < 0 || limits.DailyRuns < 0 || limits.DailyTokens < 0 || limits.DailyCostUSD < 0 ||
+		limits.MonthlyTokens < 0 || limits.MonthlyCostUSD < 0 || limits.MaxToolTurns < 0 {
 		return nil, fmt.Errorf("%w: quota limits must be non-negative", ErrInvalidInput)
 	}
 	q := domain.Quota{
@@ -307,6 +365,8 @@ func (s *QuotaService) Update(ctx context.Context, scope, scopeKey string, limit
 		DailyRuns:         intPtr(limits.DailyRuns),
 		DailyTokens:       int64Ptr(limits.DailyTokens),
 		DailyCostUSD:      floatPtr(limits.DailyCostUSD),
+		MonthlyTokens:     int64Ptr(limits.MonthlyTokens),
+		MonthlyCostUSD:    floatPtr(limits.MonthlyCostUSD),
 		MaxToolTurns:      intPtr(limits.MaxToolTurns),
 	}
 	row, err := s.Store.UpsertQuota(ctx, q)
@@ -428,6 +488,12 @@ func applyQuota(limits *domain.QuotaLimits, q *domain.Quota) {
 	if q.DailyCostUSD != nil {
 		limits.DailyCostUSD = *q.DailyCostUSD
 	}
+	if q.MonthlyTokens != nil {
+		limits.MonthlyTokens = *q.MonthlyTokens
+	}
+	if q.MonthlyCostUSD != nil {
+		limits.MonthlyCostUSD = *q.MonthlyCostUSD
+	}
 	if q.MaxToolTurns != nil {
 		limits.MaxToolTurns = *q.MaxToolTurns
 	}
@@ -441,6 +507,7 @@ func quotaAuditFields(q *domain.Quota) map[string]any {
 	return map[string]any{
 		"scope": q.Scope, "scopeKey": q.ScopeKey, "maxConcurrentRuns": q.MaxConcurrentRuns,
 		"dailyRuns": q.DailyRuns, "dailyTokens": q.DailyTokens, "dailyCostUsd": q.DailyCostUSD,
+		"monthlyTokens": q.MonthlyTokens, "monthlyCostUsd": q.MonthlyCostUSD,
 		"maxToolTurns": q.MaxToolTurns,
 	}
 }

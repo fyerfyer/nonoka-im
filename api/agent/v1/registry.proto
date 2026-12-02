@@ -139,9 +139,9 @@ service AgentRegistryService {
     option (google.api.http) = { get: "/v1/models" };
   }
 
-  rpc SyncModels (SyncModelsRequest) returns (SyncModelsReply) {
+  rpc CreateModel (CreateModelRequest) returns (Model) {
     option (google.api.http) = {
-      post: "/v1/models/sync"
+      post: "/v1/models"
       body: "*"
     };
   }
@@ -149,6 +149,17 @@ service AgentRegistryService {
   rpc UpdateModel (UpdateModelRequest) returns (Model) {
     option (google.api.http) = {
       patch: "/v1/models/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteModel (DeleteModelRequest) returns (StatusReply) {
+    option (google.api.http) = { delete: "/v1/models/{id}" };
+  }
+
+  rpc ProbeModels (ProbeModelsRequest) returns (ProbeModelsReply) {
+    option (google.api.http) = {
+      post: "/v1/models/probe"
       body: "*"
     };
   }
@@ -392,7 +403,8 @@ message Model {
   uint64 id = 1;
   string model_key = 2;
   string provider = 3;
-  string gateway_model_key = 4;
+  // Direct OpenAI-compatible endpoint. Only platform admins receive the value.
+  string base_url = 4;
   string display_name = 5;
   string icon = 6;
   int32 context_window = 7;
@@ -407,6 +419,11 @@ message Model {
   bool curated = 16;
   bool recommended = 17;
   int32 sort_order = 18;
+  // key_ref names the env var holding the provider credential. Only admins see it.
+  string key_ref = 19;
+  bool key_configured = 20;
+  string max_tokens_field = 21;
+  string reasoning_effort = 22;
 }
 
 message ListModelsRequest {}
@@ -416,11 +433,27 @@ message ListModelsReply {
   bool can_manage = 2;
 }
 
-message SyncModelsRequest {}
-
-message SyncModelsReply {
-  int32 synced = 1;
-  repeated Model models = 2;
+message CreateModelRequest {
+  string model_key = 1;
+  string provider = 2;
+  string base_url = 3;
+  string key_ref = 4;
+  string display_name = 5;
+  string icon = 6;
+  int32 context_window = 7;
+  int32 max_output_tokens = 8;
+  bool supports_tools = 9;
+  bool supports_vision = 10;
+  bool supports_reasoning = 11;
+  double input_price_per_mtok = 12;
+  double output_price_per_mtok = 13;
+  double input_cache_read_price_per_mtok = 14;
+  optional bool enabled = 15;
+  optional bool curated = 16;
+  bool recommended = 17;
+  int32 sort_order = 18;
+  string max_tokens_field = 19;
+  string reasoning_effort = 20;
 }
 
 message UpdateModelRequest {
@@ -433,6 +466,41 @@ message UpdateModelRequest {
   optional bool enabled = 7;
   optional bool recommended = 8;
   optional int32 sort_order = 9;
+  optional string model_key = 10;
+  optional string provider = 11;
+  optional string base_url = 12;
+  optional string key_ref = 13;
+  optional string max_tokens_field = 14;
+  optional string reasoning_effort = 15;
+  optional int32 context_window = 16;
+  optional int32 max_output_tokens = 17;
+  optional double input_price_per_mtok = 18;
+  optional double output_price_per_mtok = 19;
+  optional double input_cache_read_price_per_mtok = 20;
+  optional bool curated = 21;
+}
+
+message DeleteModelRequest {
+  uint64 id = 1;
+}
+
+message ProbeModelsRequest {
+  string provider = 1;
+  string base_url = 2;
+  string key_ref = 3;
+}
+
+message ProbeModel {
+  string model_key = 1;
+  string owned_by = 2;
+  int32 context_window = 3;
+  int32 max_output_tokens = 4;
+  bool supports_vision = 5;
+}
+
+message ProbeModelsReply {
+  repeated ProbeModel models = 1;
+  bool key_configured = 2;
 }
 
 message StatusReply {

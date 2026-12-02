@@ -122,7 +122,7 @@ export function AgentBuilder({
           <Section
             icon={Cpu}
             title="Model"
-            description="Models are provided by the platform through Bifrost. Provider credentials never leave the gateway."
+            description="Models are provided by the platform. Provider credentials are managed by the platform admin and are never exposed to agents."
           >
             <ModelCombobox
               models={catalog.models}

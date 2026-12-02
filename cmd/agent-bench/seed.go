@@ -104,16 +104,22 @@ type benchSession struct {
 func (benchSession) TableName() string { return "agent_sessions" }
 
 type benchRun struct {
-	ID           uint64    `gorm:"column:id;primaryKey;autoIncrement"`
-	EventID      string    `gorm:"column:event_id;size:128;not null"`
-	AgentID      int64     `gorm:"column:agent_id;not null"`
-	AgentVersion int64     `gorm:"column:agent_version;not null;default:0"`
-	SessionID    uint64    `gorm:"column:session_id"`
-	ActorUserID  int64     `gorm:"column:actor_user_id;not null"`
-	Topic        string    `gorm:"column:topic;size:128;not null"`
-	MsgID        int64     `gorm:"column:msg_id;not null"`
-	TopicSeq     uint64    `gorm:"column:topic_seq;not null;default:0"`
-	Status       string    `gorm:"column:status;size:24;not null"`
+	ID           uint64 `gorm:"column:id;primaryKey;autoIncrement"`
+	EventID      string `gorm:"column:event_id;size:128;not null"`
+	AgentID      int64  `gorm:"column:agent_id;not null"`
+	AgentVersion int64  `gorm:"column:agent_version;not null;default:0"`
+	SessionID    uint64 `gorm:"column:session_id"`
+	ActorUserID  int64  `gorm:"column:actor_user_id;not null"`
+	Topic        string `gorm:"column:topic;size:128;not null"`
+	MsgID        int64  `gorm:"column:msg_id;not null"`
+	TopicSeq     uint64 `gorm:"column:topic_seq;not null;default:0"`
+	Status       string `gorm:"column:status;size:24;not null"`
+	// The usage columns are nullable in the initial schema without a default.
+	// Production inserts explicit zeroes through AgentRunRow; do the same so a
+	// seeded run can be accumulated into by RecordUsageEvent.
+	InputTokens  int64     `gorm:"column:input_tokens"`
+	OutputTokens int64     `gorm:"column:output_tokens"`
+	TotalTokens  int64     `gorm:"column:total_tokens"`
 	CreatedAt    time.Time `gorm:"column:created_at"`
 }
 
@@ -306,23 +312,33 @@ func verifyRuns(ctx context.Context, db *gorm.DB, ids []uint64) (running, queued
 // never drops tables and never deletes rows by id range alone.
 func cleanupBench(ctx context.Context, db *gorm.DB, bench benchIdentity) (map[string]int64, error) {
 	specs := []struct {
-		name    string
-		table   string
-		column  string
-		pattern string
+		name  string
+		query string
+		args  []any
 	}{
-		{"agent_runs", "agent_runs", "event_id", bench.runPrefix + "%"},
-		{"agent_sessions", "agent_sessions", "topic", bench.topicPrefix + "%"},
-		{"agents", "agents", "name", bench.namePrefix + "%"},
-		{"users", "users", "username", bench.namePrefix + "%"},
+		// Usage rows have no text marker of their own. Resolve them through the
+		// seeded runs and identities before those rows are deleted.
+		{
+			"agent_usage_events",
+			"DELETE FROM agent_usage_events WHERE run_id IN (SELECT id FROM agent_runs WHERE event_id LIKE ?)",
+			[]any{bench.runPrefix + "%"},
+		},
+		{
+			"agent_usage_daily",
+			`DELETE FROM agent_usage_daily
+			 WHERE (scope = 'user' AND scope_key IN (SELECT id::text FROM users WHERE username LIKE ?))
+			    OR (scope = 'agent' AND scope_key IN (SELECT id::text FROM agents WHERE name LIKE ?))`,
+			[]any{bench.namePrefix + "%", bench.namePrefix + "%"},
+		},
+		{"agent_runs", "DELETE FROM agent_runs WHERE event_id LIKE ?", []any{bench.runPrefix + "%"}},
+		{"agent_sessions", "DELETE FROM agent_sessions WHERE topic LIKE ?", []any{bench.topicPrefix + "%"}},
+		{"agents", "DELETE FROM agents WHERE name LIKE ?", []any{bench.namePrefix + "%"}},
+		{"users", "DELETE FROM users WHERE username LIKE ?", []any{bench.namePrefix + "%"}},
 	}
 	counts := make(map[string]int64, len(specs))
 	var errs []error
 	for _, spec := range specs {
-		res := db.WithContext(ctx).Exec(
-			"DELETE FROM "+spec.table+" WHERE "+spec.column+" LIKE ?",
-			spec.pattern,
-		)
+		res := db.WithContext(ctx).Exec(spec.query, spec.args...)
 		if res.Error != nil {
 			errs = append(errs, fmt.Errorf("delete %s: %w", spec.name, res.Error))
 			continue

@@ -15,7 +15,6 @@ import (
 type Secrets struct {
 	JWTSecret []byte
 	SecretKey string
-	ModelKey  string
 }
 
 // ApplyEnv overlays container/deployment environment variables on the YAML
@@ -60,7 +59,7 @@ func ApplyEnv(bc *conf.Bootstrap) Secrets {
 	setInt64(&aw.BootstrapOwnerId, "AGENT_BOOTSTRAP_OWNER_ID")
 	setString(&aw.BootstrapName, "AGENT_BOOTSTRAP_NAME")
 	setString(&aw.BootstrapInstruction, "AGENT_BOOTSTRAP_INSTRUCTION")
-	setString(&aw.BootstrapModel, "BIFROST_DEFAULT_MODEL")
+	setString(&aw.BootstrapModel, "LLM_BOOTSTRAP_MODEL")
 
 	setString(&bc.Observability.HealthAddr, "AGENT_HEALTH_ADDR")
 	setString(&bc.Observability.MetricsAddr, "AGENT_METRICS_ADDR")
@@ -69,7 +68,6 @@ func ApplyEnv(bc *conf.Bootstrap) Secrets {
 	return Secrets{
 		JWTSecret: []byte(os.Getenv("AGENT_WORKER_JWT_SECRET")),
 		SecretKey: os.Getenv("AGENT_SECRET_KEY"),
-		ModelKey:  firstEnv("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DEEPSEEK_KEY"),
 	}
 }
 
@@ -180,15 +178,6 @@ func setDuration(dst **durationpb.Duration, key string) {
 			*dst = durationpb.New(v)
 		}
 	}
-}
-
-func firstEnv(keys ...string) string {
-	for _, key := range keys {
-		if v := os.Getenv(key); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func splitList(raw string) []string {

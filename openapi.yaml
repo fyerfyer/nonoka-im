@@ -1803,16 +1803,15 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/api.agent.v1.ListModelsReply'
-    /v1/models/sync:
         post:
             tags:
                 - AgentRegistryService
-            operationId: AgentRegistryService_SyncModels
+            operationId: AgentRegistryService_CreateModel
             requestBody:
                 content:
                     application/json:
                         schema:
-                            $ref: '#/components/schemas/api.agent.v1.SyncModelsRequest'
+                            $ref: '#/components/schemas/api.agent.v1.CreateModelRequest'
                 required: true
             responses:
                 "200":
@@ -1820,8 +1819,43 @@ paths:
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/api.agent.v1.SyncModelsReply'
+                                $ref: '#/components/schemas/api.agent.v1.Model'
+    /v1/models/probe:
+        post:
+            tags:
+                - AgentRegistryService
+            operationId: AgentRegistryService_ProbeModels
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/api.agent.v1.ProbeModelsRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/api.agent.v1.ProbeModelsReply'
     /v1/models/{id}:
+        delete:
+            tags:
+                - AgentRegistryService
+            operationId: AgentRegistryService_DeleteModel
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/api.agent.v1.StatusReply'
         patch:
             tags:
                 - AgentRegistryService
@@ -2459,6 +2493,55 @@ components:
                     type: string
                 credential:
                     type: string
+        api.agent.v1.CreateModelRequest:
+            type: object
+            properties:
+                modelKey:
+                    type: string
+                provider:
+                    type: string
+                baseUrl:
+                    type: string
+                keyRef:
+                    type: string
+                displayName:
+                    type: string
+                icon:
+                    type: string
+                contextWindow:
+                    type: integer
+                    format: int32
+                maxOutputTokens:
+                    type: integer
+                    format: int32
+                supportsTools:
+                    type: boolean
+                supportsVision:
+                    type: boolean
+                supportsReasoning:
+                    type: boolean
+                inputPricePerMtok:
+                    type: number
+                    format: double
+                outputPricePerMtok:
+                    type: number
+                    format: double
+                inputCacheReadPricePerMtok:
+                    type: number
+                    format: double
+                enabled:
+                    type: boolean
+                curated:
+                    type: boolean
+                recommended:
+                    type: boolean
+                sortOrder:
+                    type: integer
+                    format: int32
+                maxTokensField:
+                    type: string
+                reasoningEffort:
+                    type: string
         api.agent.v1.CreateSkillRequest:
             type: object
             properties:
@@ -2769,8 +2852,9 @@ components:
                     type: string
                 provider:
                     type: string
-                gatewayModelKey:
+                baseUrl:
                     type: string
+                    description: Direct OpenAI-compatible endpoint. Only platform admins receive the value.
                 displayName:
                     type: string
                 icon:
@@ -2805,6 +2889,48 @@ components:
                 sortOrder:
                     type: integer
                     format: int32
+                keyRef:
+                    type: string
+                    description: key_ref names the env var holding the provider credential. Only admins see it.
+                keyConfigured:
+                    type: boolean
+                maxTokensField:
+                    type: string
+                reasoningEffort:
+                    type: string
+        api.agent.v1.ProbeModel:
+            type: object
+            properties:
+                modelKey:
+                    type: string
+                ownedBy:
+                    type: string
+                contextWindow:
+                    type: integer
+                    format: int32
+                maxOutputTokens:
+                    type: integer
+                    format: int32
+                supportsVision:
+                    type: boolean
+        api.agent.v1.ProbeModelsReply:
+            type: object
+            properties:
+                models:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/api.agent.v1.ProbeModel'
+                keyConfigured:
+                    type: boolean
+        api.agent.v1.ProbeModelsRequest:
+            type: object
+            properties:
+                provider:
+                    type: string
+                baseUrl:
+                    type: string
+                keyRef:
+                    type: string
         api.agent.v1.PublishAgentRequest:
             type: object
             properties:
@@ -2864,6 +2990,11 @@ components:
                 updatedAt:
                     type: string
                     format: date-time
+                monthlyTokens:
+                    type: string
+                monthlyCostUsd:
+                    type: number
+                    format: double
         api.agent.v1.QuotaLimits:
             type: object
             properties:
@@ -2881,6 +3012,11 @@ components:
                 maxToolTurns:
                     type: integer
                     format: int32
+                monthlyTokens:
+                    type: string
+                monthlyCostUsd:
+                    type: number
+                    format: double
         api.agent.v1.RegisterMCPServerRequest:
             type: object
             properties:
@@ -3153,19 +3289,6 @@ components:
             properties:
                 status:
                     type: string
-        api.agent.v1.SyncModelsReply:
-            type: object
-            properties:
-                synced:
-                    type: integer
-                    format: int32
-                models:
-                    type: array
-                    items:
-                        $ref: '#/components/schemas/api.agent.v1.Model'
-        api.agent.v1.SyncModelsRequest:
-            type: object
-            properties: {}
         api.agent.v1.ToolDefinition:
             type: object
             properties:
@@ -3310,6 +3433,35 @@ components:
                 sortOrder:
                     type: integer
                     format: int32
+                modelKey:
+                    type: string
+                provider:
+                    type: string
+                baseUrl:
+                    type: string
+                keyRef:
+                    type: string
+                maxTokensField:
+                    type: string
+                reasoningEffort:
+                    type: string
+                contextWindow:
+                    type: integer
+                    format: int32
+                maxOutputTokens:
+                    type: integer
+                    format: int32
+                inputPricePerMtok:
+                    type: number
+                    format: double
+                outputPricePerMtok:
+                    type: number
+                    format: double
+                inputCacheReadPricePerMtok:
+                    type: number
+                    format: double
+                curated:
+                    type: boolean
         api.agent.v1.UpdateQuotaRequest:
             type: object
             properties:
@@ -3331,6 +3483,11 @@ components:
                 maxToolTurns:
                     type: integer
                     format: int32
+                monthlyTokens:
+                    type: string
+                monthlyCostUsd:
+                    type: number
+                    format: double
         api.agent.v1.UpdateSkillRequest:
             type: object
             properties:

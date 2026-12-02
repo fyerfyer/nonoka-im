@@ -26,32 +26,38 @@ import (
 
 const modelCacheLimit = 64
 
-// modelRetryMax is the number of in-process ChatModel retries. It covers
-// provider 429/5xx and network errors without replaying the whole run (and its
-// already-executed tools). Run-level retry remains for infra/crash recovery.
-const modelRetryMax = 2
+// modelRetryMax is the number of Eino-level ChatModel retries. Provider
+// 429/5xx/network retries are handled once by providerTransport; nested retry
+// loops multiply provider load, so Eino itself does not retry.
+const modelRetryMax = 0
 
 type modelCacheKey struct {
-	baseURL    string
-	virtualKey [32]byte
-	modelName  string
-	maxTokens  int
+	baseURL         string
+	apiKeyHash      [32]byte
+	modelName       string
+	maxTokens       int
+	maxTokensField  string
+	reasoningEffort string
 }
 
 func (r *Engine) chatModel(ctx context.Context, in port.Input) (model.ToolCallingChatModel, error) {
 	endpoint := in.Model
-	baseURL := strings.TrimSpace(endpoint.BaseURL)
-	modelName := strings.TrimSpace(endpoint.Model)
-	if r.newModel == nil && (baseURL == "" || modelName == "") {
+	endpoint.BaseURL = strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/")
+	endpoint.Model = strings.TrimSpace(endpoint.Model)
+	if r.newModel == nil && (endpoint.BaseURL == "" || endpoint.Model == "") {
 		return nil, fmt.Errorf("model endpoint is not configured")
 	}
-	apiKey := endpoint.APIKey
-	maxTokens := endpoint.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 4096
+	if endpoint.MaxTokens <= 0 {
+		endpoint.MaxTokens = 4096
 	}
-	virtualKey := strings.TrimSpace(endpoint.VirtualKey)
-	key := modelCacheKey{baseURL: baseURL, virtualKey: sha256.Sum256([]byte(virtualKey)), modelName: modelName, maxTokens: maxTokens}
+	key := modelCacheKey{
+		baseURL:         endpoint.BaseURL,
+		apiKeyHash:      sha256.Sum256([]byte(endpoint.APIKey)),
+		modelName:       endpoint.Model,
+		maxTokens:       endpoint.MaxTokens,
+		maxTokensField:  endpoint.MaxTokensField,
+		reasoningEffort: endpoint.ReasoningEffort,
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.models == nil {
@@ -63,17 +69,30 @@ func (r *Engine) chatModel(ctx context.Context, in port.Input) (model.ToolCallin
 	var m model.ToolCallingChatModel
 	var err error
 	if r.newModel != nil {
-		m, err = r.newModel(ctx, port.ModelEndpoint{BaseURL: baseURL, APIKey: apiKey, VirtualKey: virtualKey, Model: modelName, MaxTokens: maxTokens}, maxTokens)
+		m, err = r.newModel(ctx, endpoint, endpoint.MaxTokens)
 	} else {
-		cfg := &openai.ChatModelConfig{APIKey: apiKey, BaseURL: baseURL, Model: modelName, MaxCompletionTokens: &maxTokens}
-		if virtualKey != "" {
-			cfg.APIKey = "bifrost-virtual-key"
-			cfg.HTTPClient = &http.Client{Transport: &bifrostTransport{base: http.DefaultTransport, vk: virtualKey}}
+		cfg := &openai.ChatModelConfig{
+			APIKey: endpoint.APIKey, BaseURL: endpoint.BaseURL, Model: endpoint.Model,
+			HTTPClient: &http.Client{
+				Transport: &providerTransport{
+					base: r.baseTransport, retry: r.retry, metrics: r.metrics,
+					provider: endpoint.Provider, model: endpoint.Model,
+				},
+				Timeout: r.httpTimeout,
+			},
+		}
+		if endpoint.MaxTokensField == domain.MaxTokensFieldCompletion {
+			cfg.MaxCompletionTokens = &endpoint.MaxTokens
+		} else {
+			cfg.MaxTokens = &endpoint.MaxTokens
+		}
+		if endpoint.ReasoningEffort != "" {
+			cfg.ReasoningEffort = openai.ReasoningEffortLevel(endpoint.ReasoningEffort)
 		}
 		m, err = openai.NewChatModel(ctx, cfg)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("create model %q: %w", modelName, err)
+		return nil, fmt.Errorf("create model %q: %w", endpoint.Model, err)
 	}
 	r.models[key] = m
 	r.order = append(r.order, key)

@@ -136,7 +136,7 @@ func (d *Data) CleanTestData() error {
 		agent_runs, agent_turns, agent_sessions, agent_context_snapshots,
 		agent_versions, agents, mcp_servers, mcp_tools, mcp_connections, skills, skill_versions, agent_checkpoints,
 		agent_approvals, agent_tool_invocations, idempotency_keys,
-		model_catalog, agent_gateway_keys, platform_gateway_keys, gateway_key_cleanup,
+		model_catalog,
 		agent_quotas, agent_usage_daily, agent_usage_events, agent_quota_notices,
 		audit_events, audit_outbox, bots, bot_tokens, bot_webhooks, bot_deliveries RESTART IDENTITY CASCADE`).Error
 	})

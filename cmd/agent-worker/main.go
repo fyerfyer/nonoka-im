@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 	agentmcp "nonoka-im/internal/agent/mcp"
 	agentmetrics "nonoka-im/internal/agent/metrics"
 	agentport "nonoka-im/internal/agent/port"
+	"nonoka-im/internal/agent/ratelimit"
 	agentskills "nonoka-im/internal/agent/skills"
 	agentstore "nonoka-im/internal/agent/store"
 	"nonoka-im/internal/agent/sweeper"
@@ -33,6 +33,7 @@ import (
 	agentdata "nonoka-im/internal/data/agent"
 	imdata "nonoka-im/internal/data/im"
 	platformdata "nonoka-im/internal/data/platform"
+	"nonoka-im/internal/httpx"
 	imapp "nonoka-im/internal/im/app"
 	imgroup "nonoka-im/internal/im/group"
 	"nonoka-im/internal/im/search"
@@ -129,33 +130,28 @@ func main() {
 	if len(sealKey) < 32 {
 		panic("AGENT_SECRET_KEY must contain at least 32 bytes")
 	}
-	bifrostURL := strings.TrimRight(strings.TrimSpace(os.Getenv("BIFROST_URL")), "/")
-	var gateway llm.Gateway
-	if bifrostURL != "" {
-		gateway = llm.NewClient(bifrostURL, llm.Auth{
-			AdminToken: os.Getenv("BIFROST_ADMIN_TOKEN"),
-			SetupToken: os.Getenv("BIFROST_SETUP_TOKEN"),
-			Username:   os.Getenv("BIFROST_ADMIN_USERNAME"),
-			Password:   os.Getenv("BIFROST_ADMIN_PASSWORD"),
-		})
+	llmCfg := llm.ConfigFromEnv()
+	if preferred := strings.TrimSpace(aw.BootstrapModel); preferred != "" && preferred != llmCfg.Seed.ModelKey {
+		llmCfg.Seed.ModelKey = preferred
+		if strings.TrimSpace(os.Getenv("LLM_BOOTSTRAP_DISPLAY_NAME")) == "" {
+			llmCfg.Seed.DisplayName = preferred
+		}
 	}
-	modelSvc := llm.NewService(registry, llm.EnvSealer{Key: sealKey}, az, gateway, llm.Config{
-		BaseURL:             bifrostURL,
-		AgentMonthlyBudget:  envFloat("BIFROST_AGENT_MONTHLY_BUDGET_USD", 20),
-		GlobalMonthlyBudget: envFloat("BIFROST_GLOBAL_MONTHLY_BUDGET_USD", 200),
-		AgentRequestPerMin:  envInt("BIFROST_AGENT_REQUEST_PER_MINUTE", 60),
-		AgentTokensPerMin:   envInt("BIFROST_AGENT_TOKENS_PER_MINUTE", 200000),
-	})
+	modelSvc := llm.NewService(registry, az, llm.EnvKeyResolver{}, llmCfg)
 	var seedModelID int64
 	var seedModelKey string
-	if bifrostURL != "" && !strings.EqualFold(os.Getenv("BIFROST_AUTO_PROVISION"), "false") {
-		preferred := strings.TrimSpace(aw.BootstrapModel)
-		model, serr := modelSvc.Bootstrap(ctx, preferred)
-		if serr != nil {
-			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("bootstrap model catalog: %v", serr))
-		} else {
-			seedModelID, seedModelKey = int64(model.ID), model.ModelKey
-		}
+	if model, serr := modelSvc.Bootstrap(ctx); serr != nil {
+		logger.Log(log.LevelWarn, "msg", fmt.Sprintf("bootstrap model catalog: %v", serr))
+	} else if model != nil {
+		seedModelID, seedModelKey = int64(model.ID), model.ModelKey
+	}
+	var rateLimiter app.RateLimiter
+	if envBool("AGENT_RATE_LIMIT_ENABLED", false) {
+		rateLimiter = ratelimit.NewRedisLimiter(dataLayer.Redis, ratelimit.Config{
+			RequestPerMinute: envInt("AGENT_RATE_LIMIT_RPM", 60),
+			TokenPerMinute:   envInt("AGENT_RATE_LIMIT_TPM", 200000),
+			Window:           time.Minute,
+		})
 	}
 	quotaService := app.NewQuotaService(store, app.QuotaConfig{
 		Timezone: envString("AGENT_QUOTA_TIMEZONE", "Asia/Shanghai"),
@@ -164,6 +160,8 @@ func main() {
 			DailyRuns:         envInt("AGENT_USER_DAILY_RUNS", 200),
 			DailyTokens:       int64(envInt("AGENT_USER_DAILY_TOKENS", 2_000_000)),
 			DailyCostUSD:      envFloat("AGENT_USER_DAILY_COST_USD", 5),
+			MonthlyTokens:     int64(envInt("AGENT_USER_MONTHLY_TOKENS", 20_000_000)),
+			MonthlyCostUSD:    envFloat("AGENT_USER_MONTHLY_COST_USD", 50),
 			MaxToolTurns:      envInt("AGENT_USER_MAX_TOOL_TURNS", 8),
 		},
 		Agent: domain.QuotaLimits{
@@ -171,18 +169,24 @@ func main() {
 			DailyRuns:         envInt("AGENT_DAILY_RUNS", 500),
 			DailyTokens:       int64(envInt("AGENT_DAILY_TOKENS", 5_000_000)),
 			DailyCostUSD:      envFloat("AGENT_DAILY_COST_USD", 10),
+			MonthlyTokens:     int64(envInt("AGENT_MONTHLY_TOKENS", 50_000_000)),
+			MonthlyCostUSD:    envFloat("AGENT_MONTHLY_COST_USD", 100),
 			MaxToolTurns:      envInt("AGENT_MAX_TOOL_TURNS", 8),
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
 		// The global cap is a soft admission guard now; it no longer serializes
 		// every dispatcher on one advisory lock. Keep it high enough for a
 		// multi-replica worker pool to drain a burst without deferring runs.
-		MaxGlobalQueued: envInt("AGENT_MAX_GLOBAL_QUEUED", 10000),
-		UsageCacheTTL:   time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
+		MaxGlobalQueued:      envInt("AGENT_MAX_GLOBAL_QUEUED", 10000),
+		UsageCacheTTL:        time.Duration(envInt("AGENT_QUOTA_USAGE_CACHE_MS", 2000)) * time.Millisecond,
+		MonthlyUsageCacheTTL: time.Duration(envInt("AGENT_QUOTA_MONTHLY_CACHE_MS", 10000)) * time.Millisecond,
+		RateLimiter:          rateLimiter,
+		RateLimitFailClosed:  envBool("AGENT_RATE_LIMIT_FAIL_CLOSED", false),
+		Metrics:              agentMetrics,
 	})
 
 	replySender := &adapters.Sender{
-		Client: &httpclient.Client{BaseURL: aw.ImHttpUrl, HTTP: &http.Client{Timeout: 30 * time.Second}},
+		Client: &httpclient.Client{BaseURL: aw.ImHttpUrl, HTTP: httpx.NewClient(httpx.DefaultPoolConfig(), 30*time.Second)},
 		TokenIssuer: func(agentID, botID int64, topic string) (string, error) {
 			return credential.Sign(secrets.JWTSecret, agentID, botID, topic)
 		},
@@ -216,12 +220,17 @@ func main() {
 		Citations:  adapters.Citations{Store: store},
 	}
 	mcpProvider := &agentmcp.Provider{
-		Store: registry, Sealer: llm.EnvSealer{Key: sealKey}, Guard: agentmcp.NewGuardFromEnv(),
+		Store: registry, Sealer: credential.EnvSealer{Key: sealKey}, Guard: agentmcp.NewGuardFromEnv(),
 		ToolGuard: az, IdleTTL: 10 * time.Minute, MaxClients: 64,
 	}
 	defer mcpProvider.Close()
 
 	builtinRegistry := builtin.NewRegistry(toolsBackend, az, 8192)
+	modelPool := httpx.DefaultPoolConfig()
+	// Non-streaming provider calls can spend a long time generating before
+	// response headers; the run context still enforces the overall deadline.
+	modelPool.ResponseHeaderTimeout = 120 * time.Second
+	modelHTTP := httpx.NewClient(modelPool, 0)
 	deps := eino.Deps{
 		MCPToolProvider: mcpProvider.Tools,
 		ToolCatalog:     builtinRegistry,
@@ -231,6 +240,12 @@ func main() {
 		},
 		Checkpoints: &agentstore.CheckPoints{Store: store},
 		Ledger:      store,
+		HTTPClient:  modelHTTP,
+		ProviderRetry: eino.ProviderRetryConfig{
+			MaxRetries: envInt("LLM_RETRY_MAX", 2),
+			BaseDelay:  envDuration("LLM_RETRY_BASE_DELAY", 500*time.Millisecond),
+			MaxDelay:   envDuration("LLM_RETRY_MAX_DELAY", 8*time.Second),
+		},
 		MarkSideEffect: func(ctx context.Context, rc tools.RunContext) error {
 			ok, err := store.MarkRunSideEffect(ctx, rc.RunID, rc.AttemptID)
 			if err != nil {
@@ -271,6 +286,16 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
+		nodeTTL := 30 * time.Second
+		if bc.Dispatch != nil && bc.Dispatch.NodeTtl != nil {
+			nodeTTL = bc.Dispatch.NodeTtl.AsDuration()
+		}
+		router := realtime.NewGatewayRouter(dataLayer.Redis, nodeTTL, logger)
+		if err := router.Start(ctx); err != nil {
+			panic(fmt.Errorf("start gateway router: %w", err))
+		}
+		defer func() { _ = router.Stop() }()
+		pusher.SetRouter(router)
 		eventBatcher = realtime.NewRunEventBatcher(pusher, realtime.RunEventBatcherConfig{
 			FlushInterval: envDuration("AGENT_STREAM_BATCH_FLUSH", 10*time.Millisecond),
 			MaxEvents:     envInt("AGENT_STREAM_BATCH_EVENTS", 64),
@@ -335,7 +360,7 @@ func main() {
 		BatchSize: envInt("AGENT_REPLY_RECONCILE_BATCH", 100),
 		Log:       log.NewHelper(logger),
 	}
-	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, llm.EnvSealer{Key: sealKey}, auditSvc, logger)
+	mcpAdmin := admin.NewMCPService(registry, az, mcpProvider, credential.EnvSealer{Key: sealKey}, auditSvc, logger)
 	mcpAdmin.Metrics = agentMetrics
 	dispatcher := &worker.Dispatcher{
 		Store: store, Authorizer: az, Reader: toolsBackend.Reader,
@@ -394,7 +419,6 @@ func main() {
 					_ = dlqReplayer.Start(ctx)
 				}
 			},
-			func(ctx context.Context) { ensureAgentGatewayKeys(ctx, store, modelSvc, logger) },
 			func(ctx context.Context) {
 				ticker := time.NewTicker(24 * time.Hour)
 				defer ticker.Stop()
@@ -445,23 +469,6 @@ func main() {
 	if metrics != nil {
 		servers = append(servers, metrics)
 	}
-	runner.Background = append(runner.Background, func(ctx context.Context) {
-		ticker := time.NewTicker(2 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if n, err := modelSvc.CleanupKeys(ctx); err != nil {
-					logger.Log(log.LevelWarn, "msg", fmt.Sprintf("gateway key cleanup: %v", err))
-				} else if n > 0 {
-					logger.Log(log.LevelInfo, "msg", fmt.Sprintf("gateway key cleanup removed %d keys", n))
-				}
-			}
-		}
-	})
-
 	application := kratos.New(
 		kratos.Name("agent-worker"),
 		kratos.Logger(logger),
@@ -469,7 +476,7 @@ func main() {
 		kratos.Server(servers...),
 		kratos.BeforeStart(func(ctx context.Context) error {
 			if aw.BootstrapOwnerId > 0 && seedModelID <= 0 {
-				logger.Log(log.LevelWarn, "msg", "bootstrap agent skipped: no curated model available (configure BIFROST_URL and BIFROST_DEFAULT_MODEL)")
+				logger.Log(log.LevelWarn, "msg", "bootstrap agent skipped: no curated model available (configure LLM_BOOTSTRAP_* or add a model in /admin)")
 				return nil
 			}
 			return bootstrap.SeedAgent(ctx, store, az, bootstrap.SeedInput{

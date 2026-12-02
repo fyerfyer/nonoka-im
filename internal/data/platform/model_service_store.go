@@ -7,8 +7,8 @@ import (
 
 	"nonoka-im/internal/agent/domain"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 func (s *Store) ListModels(ctx context.Context, includeDisabled bool) ([]domain.Model, error) {
@@ -40,9 +40,9 @@ func (s *Store) GetModel(ctx context.Context, id uint64) (*domain.Model, error) 
 	return &m, nil
 }
 
-func (s *Store) GetModelByKey(ctx context.Context, modelKey string) (*domain.Model, error) {
+func (s *Store) GetModelByProviderKey(ctx context.Context, provider, modelKey string) (*domain.Model, error) {
 	var row ModelCatalogRow
-	err := s.db.WithContext(ctx).Where("model_key = ?", modelKey).First(&row).Error
+	err := s.db.WithContext(ctx).Where("provider = ? AND model_key = ?", provider, modelKey).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrModelNotFound
 	}
@@ -53,130 +53,99 @@ func (s *Store) GetModelByKey(ctx context.Context, modelKey string) (*domain.Mod
 	return &m, nil
 }
 
-// UpsertModels refreshes the Bifrost-owned fields while preserving local
-// curation (display name, icon, capabilities, enabled, recommended, order).
-func (s *Store) UpsertModels(ctx context.Context, models []domain.Model) error {
-	if len(models) == 0 {
-		return nil
-	}
+func (s *Store) CreateModel(ctx context.Context, model domain.Model) (*domain.Model, error) {
 	now := time.Now()
-	return transient(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for i := range models {
-			m := models[i]
-			if m.MaxOutputTokens <= 0 {
-				m.MaxOutputTokens = 4096
-			}
-			if m.DisplayName == "" {
-				m.DisplayName = m.ModelKey
-			}
-			if m.GatewayModelKey == "" {
-				m.GatewayModelKey = m.ModelKey
-			}
-			err := tx.Exec(`
-				INSERT INTO model_catalog (
-					model_key, provider, gateway_model_key, display_name, icon,
-					context_window, max_output_tokens, supports_tools, supports_vision,
-					supports_reasoning, input_price_per_mtok, output_price_per_mtok,
-					input_cache_read_price_per_mtok, enabled, curated, recommended,
-					sort_order, last_synced_at, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (model_key) DO UPDATE SET
-					provider = EXCLUDED.provider,
-					gateway_model_key = EXCLUDED.gateway_model_key,
-					context_window = EXCLUDED.context_window,
-					max_output_tokens = EXCLUDED.max_output_tokens,
-					input_price_per_mtok = EXCLUDED.input_price_per_mtok,
-					output_price_per_mtok = EXCLUDED.output_price_per_mtok,
-					input_cache_read_price_per_mtok = EXCLUDED.input_cache_read_price_per_mtok,
-					-- Capabilities are gateway facts; never regress them when a
-					-- provider temporarily reports a narrower capability set.
-					supports_tools = model_catalog.supports_tools OR EXCLUDED.supports_tools,
-					supports_vision = model_catalog.supports_vision OR EXCLUDED.supports_vision,
-					supports_reasoning = model_catalog.supports_reasoning OR EXCLUDED.supports_reasoning,
-					display_name = CASE WHEN model_catalog.curated THEN model_catalog.display_name ELSE EXCLUDED.display_name END,
-					last_synced_at = EXCLUDED.last_synced_at,
-					updated_at = EXCLUDED.updated_at
-			`,
-				m.ModelKey, m.Provider, m.GatewayModelKey, m.DisplayName, m.Icon,
-				m.ContextWindow, m.MaxOutputTokens, m.SupportsTools, m.SupportsVision,
-				m.SupportsReasoning, m.InputPricePerMTok, m.OutputPricePerMTok,
-				m.InputCacheReadPricePerMTok, m.Enabled, m.Curated, m.Recommended,
-				m.SortOrder, now, now, now,
-			).Error
-			if err != nil {
-				return err
-			}
+	row := ModelCatalogRow{
+		ModelKey: model.ModelKey, Provider: model.Provider,
+		BaseURL: model.BaseURL, KeyRef: model.KeyRef,
+		MaxTokensField: model.MaxTokensField, ReasoningEffort: model.ReasoningEffort,
+		DisplayName: model.DisplayName, Icon: model.Icon,
+		ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxOutputTokens,
+		SupportsTools: model.SupportsTools, SupportsVision: model.SupportsVision,
+		SupportsReasoning: model.SupportsReasoning,
+		InputPricePerMTok: model.InputPricePerMTok, OutputPricePerMTok: model.OutputPricePerMTok,
+		InputCacheReadPricePerMTok: model.InputCacheReadPricePerMTok,
+		Enabled:                    model.Enabled, Curated: model.Curated,
+		Recommended: model.Recommended, SortOrder: model.SortOrder,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		if isUniqueViolation(err) {
+			return nil, domain.ErrModelExists
 		}
-		return nil
-	}))
+		return nil, transient(err)
+	}
+	created := row.toDomain()
+	return &created, nil
 }
 
-func (s *Store) UpdateModelRouting(ctx context.Context, id uint64, modelKey, provider, gatewayModelKey string) error {
-	res := s.db.WithContext(ctx).Model(&ModelCatalogRow{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"model_key": modelKey, "provider": provider, "gateway_model_key": gatewayModelKey,
-		"updated_at": time.Now(),
-	})
-	if res.Error != nil {
-		return transient(res.Error)
+func (s *Store) UpdateModel(ctx context.Context, id uint64, update domain.ModelUpdate) (*domain.Model, error) {
+	values := map[string]interface{}{"updated_at": time.Now()}
+	if update.ModelKey != nil {
+		values["model_key"] = *update.ModelKey
 	}
-	return nil
-}
-
-// MergeModel moves every agent/version reference from one catalog row to
-// another and preserves operator curation flags before deleting the source.
-func (s *Store) MergeModel(ctx context.Context, fromID, toID uint64) error {
-	if fromID == toID {
-		return nil
+	if update.Provider != nil {
+		values["provider"] = *update.Provider
 	}
-	return transient(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("agents").Where("draft_model_id = ?", fromID).
-			Update("draft_model_id", toID).Error; err != nil {
-			return err
-		}
-		if err := tx.Table("agent_versions").Where("model_id = ?", fromID).
-			Update("model_id", toID).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`UPDATE model_catalog t SET
-				enabled = t.enabled OR s.enabled,
-				curated = t.curated OR s.curated,
-				recommended = t.recommended OR s.recommended,
-				sort_order = CASE WHEN t.sort_order = 0 THEN s.sort_order ELSE t.sort_order END
-			FROM model_catalog s WHERE t.id = ? AND s.id = ?`, toID, fromID).Error; err != nil {
-			return err
-		}
-		return tx.Where("id = ?", fromID).Delete(&ModelCatalogRow{}).Error
-	}))
-}
-
-func (s *Store) UpdateModelCuration(ctx context.Context, id uint64, curation domain.ModelCuration) (*domain.Model, error) {
-	values := map[string]interface{}{"curated": true, "updated_at": time.Now()}
-	if curation.DisplayName != "" {
-		values["display_name"] = curation.DisplayName
+	if update.BaseURL != nil {
+		values["base_url"] = *update.BaseURL
 	}
-	if curation.Icon != "" {
-		values["icon"] = curation.Icon
+	if update.KeyRef != nil {
+		values["key_ref"] = *update.KeyRef
 	}
-	if curation.SupportsTools != nil {
-		values["supports_tools"] = *curation.SupportsTools
+	if update.MaxTokensField != nil {
+		values["max_tokens_field"] = *update.MaxTokensField
 	}
-	if curation.SupportsVision != nil {
-		values["supports_vision"] = *curation.SupportsVision
+	if update.ReasoningEffort != nil {
+		values["reasoning_effort"] = *update.ReasoningEffort
 	}
-	if curation.SupportsReasoning != nil {
-		values["supports_reasoning"] = *curation.SupportsReasoning
+	if update.DisplayName != nil {
+		values["display_name"] = *update.DisplayName
 	}
-	if curation.Enabled != nil {
-		values["enabled"] = *curation.Enabled
+	if update.Icon != nil {
+		values["icon"] = *update.Icon
 	}
-	if curation.Recommended != nil {
-		values["recommended"] = *curation.Recommended
+	if update.ContextWindow != nil {
+		values["context_window"] = *update.ContextWindow
 	}
-	if curation.SortOrder != nil {
-		values["sort_order"] = *curation.SortOrder
+	if update.MaxOutputTokens != nil {
+		values["max_output_tokens"] = *update.MaxOutputTokens
+	}
+	if update.SupportsTools != nil {
+		values["supports_tools"] = *update.SupportsTools
+	}
+	if update.SupportsVision != nil {
+		values["supports_vision"] = *update.SupportsVision
+	}
+	if update.SupportsReasoning != nil {
+		values["supports_reasoning"] = *update.SupportsReasoning
+	}
+	if update.InputPricePerMTok != nil {
+		values["input_price_per_mtok"] = *update.InputPricePerMTok
+	}
+	if update.OutputPricePerMTok != nil {
+		values["output_price_per_mtok"] = *update.OutputPricePerMTok
+	}
+	if update.InputCacheReadPricePerMTok != nil {
+		values["input_cache_read_price_per_mtok"] = *update.InputCacheReadPricePerMTok
+	}
+	if update.Enabled != nil {
+		values["enabled"] = *update.Enabled
+	}
+	if update.Curated != nil {
+		values["curated"] = *update.Curated
+	}
+	if update.Recommended != nil {
+		values["recommended"] = *update.Recommended
+	}
+	if update.SortOrder != nil {
+		values["sort_order"] = *update.SortOrder
 	}
 	res := s.db.WithContext(ctx).Model(&ModelCatalogRow{}).Where("id = ?", id).Updates(values)
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return nil, domain.ErrModelExists
+		}
 		return nil, transient(res.Error)
 	}
 	if res.RowsAffected == 0 {
@@ -185,135 +154,31 @@ func (s *Store) UpdateModelCuration(ctx context.Context, id uint64, curation dom
 	return s.GetModel(ctx, id)
 }
 
-func (s *Store) GetAgentGatewayKey(ctx context.Context, agentID int64) (*domain.AgentGatewayKey, error) {
-	var row AgentGatewayKeyRow
-	err := s.db.WithContext(ctx).Where("agent_id = ?", agentID).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrGatewayKeyNotFound
-	}
-	if err != nil {
-		return nil, transient(err)
-	}
-	k := row.toDomain()
-	return &k, nil
-}
-
-func (s *Store) UpsertAgentGatewayKey(ctx context.Context, key domain.AgentGatewayKey) error {
-	row := AgentGatewayKeyRow{
-		AgentID: key.AgentID, VirtualKeyID: key.VirtualKeyID, ValueEnc: key.ValueEnc,
-		Status: key.Status, LastError: key.LastError, SpecHash: key.SpecHash,
-		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
-	return transient(s.db.WithContext(ctx).Clauses(
-		clause.OnConflict{
-			Columns:   []clause.Column{{Name: "agent_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"virtual_key_id", "value_enc", "status", "last_error", "spec_hash", "updated_at"}),
-		},
-	).Create(&row).Error)
-}
-
-func (s *Store) SetAgentGatewayKeyStatus(ctx context.Context, agentID int64, status, lastErr string) error {
-	return s.setAgentGatewayKeyStatus(ctx, agentID, status, lastErr, "")
-}
-
-func (s *Store) SetAgentGatewayKeySynced(ctx context.Context, agentID int64, specHash string) error {
-	return s.setAgentGatewayKeyStatus(ctx, agentID, domain.GatewayKeyActive, "", specHash)
-}
-
-func (s *Store) setAgentGatewayKeyStatus(ctx context.Context, agentID int64, status, lastErr, specHash string) error {
-	values := map[string]interface{}{"status": status, "last_error": lastErr, "updated_at": time.Now()}
-	if specHash != "" {
-		values["spec_hash"] = specHash
-	}
-	res := s.db.WithContext(ctx).Model(&AgentGatewayKeyRow{}).Where("agent_id = ?", agentID).
-		Updates(values)
+func (s *Store) DeleteModel(ctx context.Context, id uint64) error {
+	res := s.db.WithContext(ctx).Where("id = ?", id).Delete(&ModelCatalogRow{})
 	if res.Error != nil {
 		return transient(res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return domain.ErrGatewayKeyNotFound
+		return domain.ErrModelNotFound
 	}
 	return nil
 }
 
-func (s *Store) DeleteAgentGatewayKey(ctx context.Context, agentID int64) error {
-	err := s.db.WithContext(ctx).Where("agent_id = ?", agentID).Delete(&AgentGatewayKeyRow{}).Error
-	return transient(err)
-}
-
-func (s *Store) GetPlatformGatewayKey(ctx context.Context, kind string) (*domain.PlatformGatewayKey, error) {
-	var row PlatformGatewayKeyRow
-	err := s.db.WithContext(ctx).Where("kind = ?", kind).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrGatewayKeyNotFound
-	}
+func (s *Store) ModelReferenceCount(ctx context.Context, id uint64) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT (
+			(SELECT count(*) FROM agents WHERE draft_model_id = ?) +
+			(SELECT count(*) FROM agent_versions WHERE model_id = ?)
+		)`, id, id).Scan(&count).Error
 	if err != nil {
-		return nil, transient(err)
+		return 0, transient(err)
 	}
-	k := row.toDomain()
-	return &k, nil
+	return count, nil
 }
 
-func (s *Store) UpsertPlatformGatewayKey(ctx context.Context, key domain.PlatformGatewayKey) error {
-	row := PlatformGatewayKeyRow{
-		Kind: key.Kind, VirtualKeyID: key.VirtualKeyID, ValueEnc: key.ValueEnc,
-		Status: key.Status, LastError: key.LastError, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
-	return transient(s.db.WithContext(ctx).Clauses(
-		clause.OnConflict{
-			Columns:   []clause.Column{{Name: "kind"}},
-			DoUpdates: clause.AssignmentColumns([]string{"virtual_key_id", "value_enc", "status", "last_error", "updated_at"}),
-		},
-	).Create(&row).Error)
-}
-
-func (s *Store) EnqueueGatewayKeyCleanup(ctx context.Context, cleanup domain.GatewayKeyCleanup) error {
-	row := GatewayKeyCleanupRow{
-		VirtualKeyID: cleanup.VirtualKeyID, AgentID: cleanup.AgentID, Reason: cleanup.Reason,
-		Attempts: cleanup.Attempts, NextAttemptAt: cleanup.NextAttemptAt,
-		LastError: cleanup.LastError, CreatedAt: time.Now(),
-	}
-	if row.NextAttemptAt.IsZero() {
-		row.NextAttemptAt = time.Now()
-	}
-	return transient(s.db.WithContext(ctx).Clauses(
-		clause.OnConflict{
-			Columns:   []clause.Column{{Name: "virtual_key_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"attempts", "next_attempt_at", "last_error"}),
-		},
-	).Create(&row).Error)
-}
-
-func (s *Store) DueGatewayKeyCleanups(ctx context.Context, limit int) ([]domain.GatewayKeyCleanup, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	var rows []GatewayKeyCleanupRow
-	err := s.db.WithContext(ctx).
-		Where("next_attempt_at <= now()").
-		Order("next_attempt_at asc").Limit(limit).Find(&rows).Error
-	if err != nil {
-		return nil, transient(err)
-	}
-	out := make([]domain.GatewayKeyCleanup, 0, len(rows))
-	for i := range rows {
-		out = append(out, rows[i].toDomain())
-	}
-	return out, nil
-}
-
-func (s *Store) CompleteGatewayKeyCleanup(ctx context.Context, virtualKeyID string) error {
-	return transient(s.db.WithContext(ctx).Where("virtual_key_id = ?", virtualKeyID).
-		Delete(&GatewayKeyCleanupRow{}).Error)
-}
-
-func (s *Store) FailGatewayKeyCleanup(ctx context.Context, virtualKeyID string, attempts int, next time.Time, lastErr string) error {
-	res := s.db.WithContext(ctx).Model(&GatewayKeyCleanupRow{}).Where("virtual_key_id = ?", virtualKeyID).
-		Updates(map[string]interface{}{
-			"attempts": attempts, "next_attempt_at": next, "last_error": lastErr,
-		})
-	if res.Error != nil {
-		return transient(res.Error)
-	}
-	return nil
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

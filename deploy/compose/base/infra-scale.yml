@@ -319,31 +319,10 @@ services:
     environment: {COLLECTOR_OTLP_ENABLED: "true"}
     ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
     networks: [nonoka]
-  bifrost:
-    image: maximhq/bifrost:v2.4.0
-    hostname: bifrost
-    restart: unless-stopped
-    environment:
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      BIFROST_ENCRYPTION_KEY: ${BIFROST_ENCRYPTION_KEY:-nonoka-bifrost-encryption-key-32b}
-      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
-    ports: ["127.0.0.1:8088:8080"]
-    volumes:
-      - ../../../configs/bifrost/config.json:/app/data/config.json:ro
-      - bifrost_data:/app/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health > /dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    networks: [nonoka]
-
 volumes:
   postgres_data:
   mongo1_data:
   mongo2_data:
   mongo3_data:
   openfga_data:
-  bifrost_data:
   meilisearch_data:

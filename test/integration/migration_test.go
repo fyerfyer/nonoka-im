@@ -21,52 +21,16 @@ import (
 
 const migrationAdminDSN = "host=127.0.0.1 user=postgres password=root dbname=postgres port=5433 sslmode=disable TimeZone=Asia/Shanghai"
 
-type migrationGateway struct {
-	created []llm.VirtualKeySpec
-}
-
-func (g *migrationGateway) CreateVirtualKey(_ context.Context, spec llm.VirtualKeySpec) (*llm.VirtualKey, error) {
-	g.created = append(g.created, spec)
-	return &llm.VirtualKey{ID: fmt.Sprintf("vk-%d", len(g.created)), Value: "test-virtual-key"}, nil
-}
-
-func (g *migrationGateway) UpdateVirtualKey(context.Context, string, llm.VirtualKeySpec, bool) error {
-	return nil
-}
-
-func (g *migrationGateway) DeleteVirtualKey(context.Context, string) error { return nil }
-
-func (g *migrationGateway) EnsureCustomer(context.Context, llm.CustomerSpec) (string, error) {
-	return "customer-1", nil
-}
-
-func (g *migrationGateway) ListGatewayModels(context.Context, string) ([]llm.GatewayModel, error) {
-	return []llm.GatewayModel{{
-		ID: "deepseek/deepseek-chat", NormalizedName: "DeepSeek Chat", OwnedBy: "deepseek",
-		ContextLength: 65536, MaxOutputTokens: 8192,
-		SupportedParameters: []string{"tools"},
-		Architecture: struct {
-			InputModalities  []string `json:"input_modalities"`
-			OutputModalities []string `json:"output_modalities"`
-		}{InputModalities: []string{"text", "image"}},
-	}}, nil
-}
-
-type migrationSealer struct{}
-
-func (migrationSealer) Seal(plain string) (string, error)  { return "enc:" + plain, nil }
-func (migrationSealer) Open(sealed string) (string, error) { return sealed, nil }
-
 type migrationAuthorizer struct{}
 
 func (migrationAuthorizer) CanManagePlatform(context.Context, int64) error      { return nil }
 func (migrationAuthorizer) SetPlatformAdmin(context.Context, int64, bool) error { return nil }
 
-// TestAgentMigration_LegacyCatalogUpgrade verifies the 011 -> latest upgrade path:
-// legacy rows without a provider prefix are repaired from the synced Bifrost
-// catalog, nested gateway keys are preserved, and agent references follow the
-// merged row.
-func TestAgentMigration_LegacyCatalogUpgrade(t *testing.T) {
+// TestAgentMigration_DirectProviderUpgrade verifies the 011 -> latest path:
+// legacy "<provider>/<model>" keys are collapsed to the upstream model id,
+// agent references stay valid, a legacy row without a direct endpoint is
+// disabled, and an operator can repair it with the new admin API.
+func TestAgentMigration_DirectProviderUpgrade(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
@@ -101,15 +65,13 @@ func TestAgentMigration_LegacyCatalogUpgrade(t *testing.T) {
 		t.Fatalf("migrate to 011: %v", err)
 	}
 
-	// Legacy state: one model service/model without a provider prefix, and an
-	// agent whose draft and published version reference it.
 	seed := []string{
 		`INSERT INTO model_services (name, base_url) VALUES ('legacy', 'http://legacy')`,
-		`INSERT INTO model_models (service_id, model_key, display_name, enabled) VALUES (1, 'deepseek-chat', 'Legacy Chat', true)`,
+		`INSERT INTO model_models (service_id, model_key, display_name, enabled) VALUES (1, 'deepseek/deepseek-chat', 'Legacy Chat', true)`,
 		`INSERT INTO agents (bot_user_id, owner_user_id, name, status, current_version, draft_instruction, draft_model_id, draft_tools, draft_revision)
 		 VALUES (1001, 1001, 'Legacy Agent', 'published', 1, 'be helpful', 1, '[]', 1)`,
 		`INSERT INTO agent_versions (agent_id, version, instruction, tools, model_id, model_service_id, model_key)
-		 VALUES (1, 1, 'be helpful', '[]', 1, 1, 'deepseek-chat')`,
+		 VALUES (1, 1, 'be helpful', '[]', 1, 1, 'deepseek/deepseek-chat')`,
 	}
 	for _, stmt := range seed {
 		if _, err := raw.ExecContext(ctx, stmt); err != nil {
@@ -125,28 +87,48 @@ func TestAgentMigration_LegacyCatalogUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open gorm: %v", err)
 	}
+	defer func() {
+		if sqlDB, err := gormDB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}()
 	store := platformdata.NewStore(gormDB)
-	gateway := &migrationGateway{}
-	svc := llm.NewService(store, migrationSealer{}, migrationAuthorizer{}, gateway, llm.Config{})
-
-	if _, err := svc.SyncCatalog(ctx, 1); err != nil {
-		t.Fatalf("sync catalog: %v", err)
-	}
+	svc := llm.NewService(store, migrationAuthorizer{}, llm.StaticKeyResolver{
+		"DEEPSEEK_API_KEY": "sk-test",
+	}, llm.Config{})
 
 	var got struct {
-		ID              int64
-		ModelKey        string
-		Provider        string
-		GatewayModelKey string
-		SupportsVision  bool
+		ID        int64
+		ModelKey  string
+		Provider  string
+		BaseURL   string
+		KeyRef    string
+		Enabled   bool
+		Curated   bool
+		GatewayDB bool
 	}
-	if err := gormDB.Raw(`SELECT id, model_key, provider, gateway_model_key, supports_vision
-		FROM model_catalog WHERE model_key = 'deepseek/deepseek-chat'`).Scan(&got).Error; err != nil {
+	if err := gormDB.Raw(`SELECT id, model_key, provider, base_url, key_ref, enabled, curated
+		FROM model_catalog WHERE id = 1`).Scan(&got).Error; err != nil {
 		t.Fatalf("read repaired catalog row: %v", err)
 	}
-	if got.ID == 0 || got.Provider != "deepseek" || got.GatewayModelKey != "deepseek-chat" || !got.SupportsVision {
-		t.Fatalf("repaired catalog row = %+v", got)
+	if got.ModelKey != "deepseek-chat" || got.Provider != "deepseek" {
+		t.Fatalf("catalog row = %+v", got)
 	}
+	if got.BaseURL != "" || got.Enabled || got.Curated {
+		t.Fatalf("legacy row without endpoint should be disabled: %+v", got)
+	}
+
+	var gatewayColumn bool
+	if err := gormDB.Raw(`SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_name = 'model_catalog' AND column_name = 'gateway_model_key'
+	)`).Scan(&gatewayColumn).Error; err != nil {
+		t.Fatalf("check old column: %v", err)
+	}
+	if gatewayColumn {
+		t.Fatal("gateway_model_key column still exists")
+	}
+
 	var draftID, versionModelID int64
 	if err := gormDB.Raw(`SELECT draft_model_id FROM agents WHERE id = 1`).Scan(&draftID).Error; err != nil {
 		t.Fatalf("read agent: %v", err)
@@ -155,21 +137,34 @@ func TestAgentMigration_LegacyCatalogUpgrade(t *testing.T) {
 		t.Fatalf("read version: %v", err)
 	}
 	if draftID != got.ID || versionModelID != got.ID {
-		t.Fatalf("agent references not merged: draft=%d version=%d want=%d", draftID, versionModelID, got.ID)
+		t.Fatalf("agent references moved: draft=%d version=%d want=%d", draftID, versionModelID, got.ID)
 	}
 
-	model, err := svc.Lookup(ctx, got.ID)
+	// Operator repairs the legacy row through the new admin surface.
+	baseURL := "https://api.deepseek.com/v1"
+	keyRef := "DEEPSEEK_API_KEY"
+	maxTokensField := domain.MaxTokensFieldMaxTokens
+	enabled, curated := true, true
+	if _, err := svc.UpdateModel(ctx, 1, uint64(got.ID), domain.ModelUpdate{
+		BaseURL: &baseURL, KeyRef: &keyRef, MaxTokensField: &maxTokensField,
+		Enabled: &enabled, Curated: &curated,
+	}); err != nil {
+		t.Fatalf("repair model: %v", err)
+	}
+	endpoint, err := svc.ResolveForRun(ctx, 1, got.ID)
 	if err != nil {
-		t.Fatalf("lookup repaired model: %v", err)
+		t.Fatalf("resolve repaired model: %v", err)
 	}
-	if err := svc.EnsureAgentKey(ctx, 1, []domain.Model{*model}); err != nil {
-		t.Fatalf("ensure agent key with repaired model: %v", err)
-	}
-	if len(gateway.created) == 0 || gateway.created[len(gateway.created)-1].ProviderModels["deepseek"] == nil {
-		t.Fatalf("agent key did not receive the repaired provider/model: %+v", gateway.created)
+	if endpoint.BaseURL != baseURL || endpoint.Model != "deepseek-chat" || endpoint.APIKey != "sk-test" {
+		t.Fatalf("endpoint = %+v", endpoint)
 	}
 
-	if sqlDB, err := gormDB.DB(); err == nil {
-		_ = sqlDB.Close()
+	var dropped int
+	if err := gormDB.Raw(`SELECT count(*) FROM information_schema.tables
+		WHERE table_name IN ('agent_gateway_keys','platform_gateway_keys','gateway_key_cleanup')`).Scan(&dropped).Error; err != nil {
+		t.Fatalf("check dropped key tables: %v", err)
+	}
+	if dropped != 0 {
+		t.Fatalf("%d legacy key tables still exist", dropped)
 	}
 }

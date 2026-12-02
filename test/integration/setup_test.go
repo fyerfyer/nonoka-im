@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	v1 "nonoka-im/api/im/v1"
 	"nonoka-im/internal/agent/app"
 	"nonoka-im/internal/agent/app/admin"
+	"nonoka-im/internal/agent/credential"
 	"nonoka-im/internal/agent/domain"
 	agentmcp "nonoka-im/internal/agent/mcp"
 	"nonoka-im/internal/audit"
@@ -232,13 +234,17 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	agentStore := agentdata.NewStore(d.DB())
 	platformStore := platformdata.NewStore(d.DB())
 	t.Setenv("AGENT_SECRET_KEY", strings.Repeat("s", 32))
-	sealer := llm.EnvSealer{Key: []byte(strings.Repeat("s", 32))}
-	modelSvc := llm.NewService(platformStore, sealer, fgaAuthorizer, testGateway{}, llm.Config{BaseURL: "http://fixture.invalid"})
-	if err := platformStore.UpsertModels(ctx, []domain.Model{{
-		ModelKey: "fixture/model", Provider: "fixture", GatewayModelKey: "model",
-		DisplayName: "Fixture", MaxOutputTokens: 8192, SupportsTools: true,
+	sealer := credential.EnvSealer{Key: []byte(strings.Repeat("s", 32))}
+	modelSvc := llm.NewService(platformStore, fgaAuthorizer, llm.StaticKeyResolver{
+		"TEST_LLM_API_KEY": "sk-test",
+	}, llm.Config{})
+	if _, err := platformStore.CreateModel(ctx, domain.Model{
+		ModelKey: "fixture-model", Provider: "fixture",
+		BaseURL: "http://fixture.invalid/v1", KeyRef: "TEST_LLM_API_KEY",
+		MaxTokensField: domain.MaxTokensFieldMaxTokens,
+		DisplayName:    "Fixture", MaxOutputTokens: 8192, SupportsTools: true,
 		Enabled: true, Curated: true,
-	}}); err != nil {
+	}); err != nil && !errors.Is(err, domain.ErrModelExists) {
 		t.Fatalf("seed model: %v", err)
 	}
 	models, err := platformStore.ListModels(ctx, true)
@@ -270,7 +276,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	botHTTP := service.NewBotHTTP(botSvc, botAuth, botDeliverySvc, botStreamSvc, botReader, botSender, nil, testLogger)
 
 	agentSvc := service.NewAgentHTTP(
-		admin.NewAgentService(agentStore, platformStore, modelSvc, modelSvc, fgaAuthorizer, groupRepo, testUserDirectory{repo: authRepo}, auditSvc, testLogger),
+		admin.NewAgentService(agentStore, platformStore, modelSvc, fgaAuthorizer, groupRepo, testUserDirectory{repo: authRepo}, auditSvc, testLogger),
 		admin.NewRunService(agentStore, fgaAuthorizer, realtime.NewMemoryRunEventStore(), nil),
 		admin.NewApprovalService(agentStore, fgaAuthorizer, auditSvc),
 		admin.NewMCPService(platformStore, fgaAuthorizer, mcpDiscovery, sealer, auditSvc, testLogger),
@@ -1079,20 +1085,4 @@ func newTestIMWorker(seqGen *seq.Generator, storage *mongostore.Store, pusher re
 	worker := imconsumer.NewWorker(consumer, messages, push, nil, testLogger)
 	worker.Store = storage
 	return worker
-}
-
-type testGateway struct{}
-
-func (testGateway) CreateVirtualKey(_ context.Context, spec llm.VirtualKeySpec) (*llm.VirtualKey, error) {
-	return &llm.VirtualKey{ID: "vk-" + spec.Name, Value: "sk-bf-test"}, nil
-}
-func (testGateway) UpdateVirtualKey(context.Context, string, llm.VirtualKeySpec, bool) error {
-	return nil
-}
-func (testGateway) DeleteVirtualKey(context.Context, string) error { return nil }
-func (testGateway) EnsureCustomer(context.Context, llm.CustomerSpec) (string, error) {
-	return "customer-test", nil
-}
-func (testGateway) ListGatewayModels(context.Context, string) ([]llm.GatewayModel, error) {
-	return []llm.GatewayModel{{ID: "fixture/model", NormalizedName: "Fixture", OwnedBy: "fixture"}}, nil
 }

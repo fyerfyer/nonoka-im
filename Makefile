@@ -164,7 +164,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Platform Tests           ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestQuota|TestAudit|TestFile|TestBifrost' -count=1 -timeout 300s || { $(MAKE) test-deps-down; exit 1; }
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestQuota|TestAudit|TestFile|TestAgentModel' -count=1 -timeout 300s || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
 	@echo "=== Running External Bot Tests       ==="
 	@echo "========================================"
@@ -225,7 +225,7 @@ demo-scale:
 .PHONY: demo-perf
 # start the lean perf stack measured by scripts/perf-gates.sh: two gateways,
 # N msgworkers and nginx plus only their infrastructure. Explicit services keep
-# web/agent-worker/bot-worker/bifrost/meilisearch/jaeger out of the project.
+# web/agent-worker/bot-worker/meilisearch/jaeger out of the project.
 # Uses configs/config.perf.yaml; every resource limit stays env-overridable.
 demo-perf:
 	KAFKA_CPUS="$${KAFKA_CPUS:-4}" \

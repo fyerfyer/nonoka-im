@@ -49,7 +49,7 @@ frames", and the raw snapshots are kept so the claim can be audited.
 `migrate`, `gateway-1`, `gateway-2`, `msgworker`, `nginx` and their required
 infrastructure (`postgres`, `redis`, the 3-node `mongo` replica set, `kafka`,
 `openfga`). It deliberately does not start `web`, `agent-worker`, `bot-worker`,
-`bifrost`, `meilisearch` or `jaeger`:
+`meilisearch` or `jaeger`:
 
 ```bash
 make demo-perf            # MSG_WORKERS=3 by default
@@ -465,7 +465,7 @@ make -n demo-perf
 CPU limits. The dependency closure computed from
 `docker compose config --format json` contains those services plus PostgreSQL,
 Redis, the three Mongo nodes, Kafka, OpenFGA and their init one-shots, with no
-web/agent/bot worker, Bifrost, Meilisearch or Jaeger. No containers were started
+web/agent/bot worker, Meilisearch or Jaeger. No containers were started
 for this validation.
 
 ## 2026-11-30 follow-up: 30 s ACK gates with a 1 s conversation flush

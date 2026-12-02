@@ -141,21 +141,6 @@ func (s *Store) ListAgentsByIDs(ctx context.Context, ids []int64) ([]domain.Agen
 	return out, nil
 }
 
-// ListPublishedAgents returns agents that have at least one published version.
-// The worker uses it to backfill missing Bifrost keys after migration or a
-// gateway outage.
-func (s *Store) ListPublishedAgents(ctx context.Context) ([]domain.Agent, error) {
-	var rows []AgentRow
-	if err := s.db.WithContext(ctx).Where("current_version > 0").Order("id asc").Find(&rows).Error; err != nil {
-		return nil, transientOrDomain(err)
-	}
-	out := make([]domain.Agent, 0, len(rows))
-	for i := range rows {
-		out = append(out, rows[i].toDomain())
-	}
-	return out, nil
-}
-
 func (s *Store) ActiveAgentsByBot(ctx context.Context, ids []int64) ([]domain.Agent, error) {
 	if len(ids) == 0 {
 		return nil, nil

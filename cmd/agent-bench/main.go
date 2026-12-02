@@ -1,18 +1,23 @@
-// Command agent-bench measures the PostgreSQL queue and claim path used by
-// agent-worker. It does not start a worker, call a model or touch Kafka/Redis:
-// the numbers isolate the database work that admits, scans and claims agent
-// runs.
+// Command agent-bench measures the PostgreSQL queue, claim and usage write
+// paths used by agent-worker. It does not start a worker, call a model or
+// touch Kafka/Redis: the numbers isolate the database work that admits, scans,
+// claims and settles agent runs.
 //
-// Three modes are available:
+// Four modes are available:
 //
 //	enqueue  create synthetic users/agents/sessions and measure Store.EnqueueRun
 //	claim    bulk-seed queued runs, then claim them concurrently with ClaimRun
 //	         (or ClaimRunWithQuota with -quota) and verify each run wins once
 //	poll     bulk-seed queued runs and measure Store.QueuedRuns(ctx, 64)
+//	usage    bulk-seed users/agents/queued runs, then record one
+//	         Store.RecordUsageEvent per run step (idempotency insert, user and
+//	         agent daily upserts and the agent_runs totals update) and verify
+//	         the seeded runs received their tokens
 //
 // Every row it writes carries an event_id/topic prefix unique to the process,
-// so -cleanup can remove exactly those rows without dropping tables or
-// touching unrelated data.
+// so -cleanup can remove exactly those rows (including usage events and daily
+// aggregates via the seeded users/agents) without dropping tables or touching
+// unrelated data.
 //
 // Examples:
 //
@@ -20,6 +25,8 @@
 //	go run ./cmd/agent-bench -mode claim -runs 200 -concurrency 8 -cleanup -json
 //	go run ./cmd/agent-bench -mode claim -runs 200 -concurrency 32 -hot-agent -quota -cleanup -json
 //	go run ./cmd/agent-bench -mode poll -runs 100000 -polls 20 -concurrency 1 -cleanup -json
+//	go run ./cmd/agent-bench -mode usage -runs 200 -concurrency 8 -cleanup -json
+//	go run ./cmd/agent-bench -mode usage -runs 200 -concurrency 8 -steps 4 -hot-agent -cleanup -json
 package main
 
 import (
@@ -49,6 +56,7 @@ type config struct {
 	runs        int
 	concurrency int
 	polls       int
+	steps       int
 	hotAgent    bool
 	quota       bool
 	batchClaim  bool
@@ -95,10 +103,11 @@ func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("agent-bench", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfg.dsn, "dsn", defaultDSN, "PostgreSQL DSN (default is the docker-compose.test.yml database)")
-	fs.StringVar(&cfg.mode, "mode", "enqueue", "scenario: enqueue, claim or poll")
-	fs.IntVar(&cfg.runs, "runs", 1000, "rows to enqueue/seed; poll mode seeds this queue depth")
-	fs.IntVar(&cfg.concurrency, "concurrency", 16, "concurrent operators for enqueue/claim/poll")
+	fs.StringVar(&cfg.mode, "mode", "enqueue", "scenario: enqueue, claim, poll or usage")
+	fs.IntVar(&cfg.runs, "runs", 1000, "rows to enqueue/seed/record; poll mode seeds this queue depth")
+	fs.IntVar(&cfg.concurrency, "concurrency", 16, "concurrent operators for enqueue/claim/poll/usage")
 	fs.IntVar(&cfg.polls, "polls", 50, "poll mode: total QueuedRuns calls")
+	fs.IntVar(&cfg.steps, "steps", 1, "usage mode: model-call usage events recorded per run")
 	fs.BoolVar(&cfg.hotAgent, "hot-agent", false, "use one agent for every run (many users) instead of one agent per run")
 	fs.BoolVar(&cfg.quota, "quota", false, "claim mode: use ClaimRunWithQuota (production advisory-lock admission path)")
 	fs.BoolVar(&cfg.batchClaim, "batch", false, "claim mode: claim in batches with ClaimRunsWithQuota")
@@ -112,9 +121,9 @@ func parseFlags(args []string) (config, error) {
 		return cfg, fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 	switch cfg.mode {
-	case "enqueue", "claim", "poll":
+	case "enqueue", "claim", "poll", "usage":
 	default:
-		return cfg, fmt.Errorf("-mode must be enqueue, claim or poll (got %q)", cfg.mode)
+		return cfg, fmt.Errorf("-mode must be enqueue, claim, poll or usage (got %q)", cfg.mode)
 	}
 	if cfg.runs < 1 {
 		return cfg, fmt.Errorf("-runs must be >= 1")
@@ -124,6 +133,9 @@ func parseFlags(args []string) (config, error) {
 	}
 	if cfg.polls < 1 {
 		return cfg, fmt.Errorf("-polls must be >= 1")
+	}
+	if cfg.steps < 1 {
+		return cfg, fmt.Errorf("-steps must be >= 1")
 	}
 	if cfg.batchClaim && cfg.batchSize < 1 {
 		return cfg, fmt.Errorf("-batch-size must be >= 1")
@@ -155,6 +167,8 @@ func execute(ctx context.Context, cfg config) (*report, error) {
 		err = runClaim(ctx, cfg, db, store, bench, rep)
 	case "poll":
 		err = runPoll(ctx, cfg, db, store, bench, rep)
+	case "usage":
+		err = runUsage(ctx, cfg, db, store, bench, rep)
 	}
 
 	rep.Interrupted = ctx.Err() != nil
@@ -235,6 +249,8 @@ func scenarioName(cfg config) string {
 		return name
 	case "poll":
 		return fmt.Sprintf("poll-64-%d-%s", cfg.runs, shape)
+	case "usage":
+		return fmt.Sprintf("usage-%s-steps%d", shape, cfg.steps)
 	default:
 		return cfg.mode
 	}

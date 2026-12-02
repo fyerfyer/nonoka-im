@@ -30,7 +30,8 @@ var (
 	ErrModelNotFound         = errors.New("model not found")
 	ErrModelDisabled         = errors.New("model is disabled")
 	ErrModelNotCurated       = errors.New("model is not curated")
-	ErrGatewayKeyNotFound    = errors.New("gateway key not found")
+	ErrModelExists           = errors.New("model already exists")
+	ErrModelInUse            = errors.New("model is referenced by an agent")
 	ErrApprovalGone          = errors.New("approval is no longer pending")
 	ErrApprovalExpired       = errors.New("approval expired")
 	// ErrTransient marks an infrastructure failure that may succeed on retry.

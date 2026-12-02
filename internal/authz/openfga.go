@@ -19,6 +19,7 @@ import (
 	"github.com/openfga/go-sdk/credentials"
 	"golang.org/x/sync/singleflight"
 	"nonoka-im/internal/agent/domain"
+	"nonoka-im/internal/httpx"
 	"nonoka-im/internal/topic"
 )
 
@@ -55,7 +56,10 @@ func NewOpenFGA(apiURL, storeID, modelID string) (*OpenFGA, error) {
 	if apiURL == "" || storeID == "" || modelID == "" {
 		return nil, fmt.Errorf("OPENFGA_API_URL, OPENFGA_STORE_ID and OPENFGA_MODEL_ID are required")
 	}
-	c, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{ApiUrl: apiURL, StoreId: storeID, AuthorizationModelId: modelID, Credentials: openFGACredentials(), HTTPClient: &http.Client{Timeout: 5 * time.Second}})
+	c, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{
+		ApiUrl: apiURL, StoreId: storeID, AuthorizationModelId: modelID, Credentials: openFGACredentials(),
+		HTTPClient: httpx.NewClient(httpx.DefaultPoolConfig(), 5*time.Second),
+	})
 	if err != nil {
 		return nil, err
 	}

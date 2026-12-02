@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 )
 
-// TestAgentModelConfigLifecycle verifies the flat Bifrost model catalog
-// boundary: agents reference only model_id, provider details never appear in
-// DTOs, and admins curate the read-only catalog.
+// TestAgentModelConfigLifecycle verifies the direct-provider model catalog:
+// agents reference only model_id, admin-only routing fields never reach regular
+// users, catalog CRUD is validated, and referenced models cannot be deleted.
 func TestAgentModelConfigLifecycle(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
@@ -32,23 +33,28 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 		t.Fatalf("expected 400 for per-agent base_url/api_key, got %d", badResp.StatusCode)
 	}
 
-	// The admin catalog is flat and does not expose provider credentials.
 	listResp := httpGet(t, testBaseURL+"/v1/models", token)
 	listBody, _ := io.ReadAll(listResp.Body)
 	listResp.Body.Close()
 	if listResp.StatusCode != http.StatusOK {
 		t.Fatalf("list models: %d: %s", listResp.StatusCode, listBody)
 	}
-	if containsSecret(listBody) || containsString(listBody, "fixture.invalid") {
-		t.Fatalf("model catalog leaked gateway details: %s", listBody)
+	if containsSecret(listBody) {
+		t.Fatalf("model catalog leaked credentials: %s", listBody)
+	}
+	if !containsString(listBody, "http://fixture.invalid/v1") || !containsString(listBody, "TEST_LLM_API_KEY") {
+		t.Fatalf("admin catalog missing direct provider fields: %s", listBody)
 	}
 	var catalog struct {
 		Models []struct {
-			ID       int64  `json:"id"`
-			ModelKey string `json:"modelKey"`
-			Provider string `json:"provider"`
-			Enabled  bool   `json:"enabled"`
-			Curated  bool   `json:"curated"`
+			ID            int64  `json:"id"`
+			ModelKey      string `json:"modelKey"`
+			Provider      string `json:"provider"`
+			BaseURL       string `json:"baseUrl"`
+			KeyRef        string `json:"keyRef"`
+			KeyConfigured bool   `json:"keyConfigured"`
+			Enabled       bool   `json:"enabled"`
+			Curated       bool   `json:"curated"`
 		} `json:"models"`
 		CanManage bool `json:"canManage"`
 	}
@@ -59,15 +65,67 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 		t.Fatal("platform admin should be able to manage the catalog")
 	}
 	model := catalog.Models[0]
+	if model.BaseURL != "http://fixture.invalid/v1" || model.KeyRef != "TEST_LLM_API_KEY" || !model.KeyConfigured {
+		t.Fatalf("admin model fields = %+v", model)
+	}
 
-	// Non-admin catalog hides disabled/uncurated models but still shows no
-	// provider URL or credentials.
+	// Non-admin catalog hides disabled/uncurated models and admin-only fields.
 	tokenUser, _ := registerAndLogin(t, "agent-model-user", "123456")
 	userResp := httpGet(t, testBaseURL+"/v1/models", tokenUser)
 	userBody, _ := io.ReadAll(userResp.Body)
 	userResp.Body.Close()
-	if userResp.StatusCode != http.StatusOK || containsSecret(userBody) || containsString(userBody, "fixture.invalid") {
-		t.Fatalf("non-admin catalog leaked details: %d %s", userResp.StatusCode, userBody)
+	if userResp.StatusCode != http.StatusOK || containsSecret(userBody) ||
+		containsString(userBody, "fixture.invalid") || containsString(userBody, "TEST_LLM_API_KEY") {
+		t.Fatalf("non-admin catalog leaked admin fields: %d %s", userResp.StatusCode, userBody)
+	}
+
+	// Probe an OpenAI-compatible provider without writing the catalog.
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"fixture-probe","owned_by":"fixture","context_window":8192,"max_output_tokens":2048,"input_modalities":["text","image"]}]}`))
+	}))
+	defer probeSrv.Close()
+	probeResp := httpPostAuth(t, testBaseURL+"/v1/models/probe", token, map[string]any{
+		"provider": "fixture", "baseUrl": probeSrv.URL + "/v1", "keyRef": "TEST_LLM_API_KEY",
+	})
+	probeBody, _ := io.ReadAll(probeResp.Body)
+	probeResp.Body.Close()
+	if probeResp.StatusCode != http.StatusOK {
+		t.Fatalf("probe: %d: %s", probeResp.StatusCode, probeBody)
+	}
+	if !containsString(probeBody, "fixture-probe") || !containsString(probeBody, `"supportsVision":true`) {
+		t.Fatalf("probe response = %s", probeBody)
+	}
+
+	// Create a second model and delete it (unreferenced).
+	createModelResp := httpPostAuth(t, testBaseURL+"/v1/models", token, map[string]any{
+		"modelKey": "fixture-extra", "provider": "fixture",
+		"baseUrl": "http://fixture.invalid/v1", "keyRef": "TEST_LLM_API_KEY",
+		"displayName": "Fixture Extra", "contextWindow": 8192, "maxOutputTokens": 2048,
+	})
+	createModelBody, _ := io.ReadAll(createModelResp.Body)
+	createModelResp.Body.Close()
+	if createModelResp.StatusCode != http.StatusOK {
+		t.Fatalf("create model: %d: %s", createModelResp.StatusCode, createModelBody)
+	}
+	var extra struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createModelBody, &extra); err != nil || extra.ID == 0 {
+		t.Fatalf("decode created model: %v %s", err, createModelBody)
+	}
+	delExtra := httpDoAuth(t, http.MethodDelete, testBaseURL+"/v1/models/"+strconv.FormatInt(extra.ID, 10), token, nil)
+	delExtra.Body.Close()
+	if delExtra.StatusCode != http.StatusOK {
+		t.Fatalf("delete unreferenced model: %d", delExtra.StatusCode)
 	}
 
 	// Curation toggles a model without touching provider configuration.
@@ -92,7 +150,7 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 		t.Fatalf("create agent failed: status %d: %s", createResp.StatusCode, body)
 	}
 	if containsSecret(body) || containsString(body, "fixture.invalid") {
-		t.Fatalf("agent response leaked model gateway details: %s", body)
+		t.Fatalf("agent response leaked model provider details: %s", body)
 	}
 	var created struct {
 		ID    int64 `json:"id"`
@@ -115,8 +173,15 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 	if pubResp.StatusCode != http.StatusOK {
 		t.Fatalf("publish failed: status %d: %s", pubResp.StatusCode, pubBody)
 	}
-	if containsSecret(pubBody) || containsString(pubBody, "baseUrl") || containsString(pubBody, "sk-bf-test") {
-		t.Fatalf("publish response leaked gateway details: %s", pubBody)
+	if containsSecret(pubBody) || containsString(pubBody, "baseUrl") {
+		t.Fatalf("publish response leaked provider details: %s", pubBody)
+	}
+
+	// A model referenced by a published version must not be deleted.
+	delReferenced := httpDoAuth(t, http.MethodDelete, testBaseURL+"/v1/models/"+strconv.FormatInt(model.ID, 10), token, nil)
+	delReferenced.Body.Close()
+	if delReferenced.StatusCode != http.StatusConflict {
+		t.Fatalf("delete referenced model status = %d, want 409", delReferenced.StatusCode)
 	}
 }
 

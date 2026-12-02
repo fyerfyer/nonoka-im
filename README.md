@@ -20,7 +20,7 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服�
   - Kafka 默认 3 分区；消费者按分区并行处理，失败消息本地重试后写入 `<topic>-dlq` 死信队列。
 - **灵活分派策略**：DispatchService 支持一致性哈希（默认）与最小连接数策略，Gateway 节点通过 Redis 心跳自动发现。
 - **官方 Web 客户端**：基于 Next.js 16 + TypeScript + Tailwind CSS + shadcn/ui 构建，支持单聊、群聊、用户搜索、会话列表与实时消息推送（[web/app](web/app)）。
-- **Agent 平台**：Bifrost 单一 LLM gateway；扁平模型目录、per-Agent virtual key、月度硬预算、user/agent 每日 runs/cost/token 配额、并发/工具轮次限制、append-only 审计和可解释的 run 成本。
+- **Agent 平台**：直连 OpenAI-compatible provider（DeepSeek/OpenAI/OpenRouter/vLLM 等）；扁平模型目录保存 provider/base_url/key_ref，user/agent 每日与每月 runs/cost/token 配额、并发/工具轮次限制、可选 Redis rate limit、append-only 审计和可解释的 run 成本。
 - **消息搜索与引用**：按 topic 做 keyword search。默认使用 MongoDB `content_text` fallback（零额外依赖），可切换 Meilisearch 获得更好的分词/排序，也可实现 `SearchIndex` 接入自定义后端；消息写入通过事务 outbox 同步 Meilisearch 索引。Agent `search_messages` 复用同一服务，回答通过 `agent_run_citations` 记录来源，聊天 UI 渲染 source chips 并可跳转原消息。未启用搜索时 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。
 - **运营可观测性**：Agent run/queue/tool/MCP/approval/stream metrics、OTLP trace（demo 默认 Jaeger）、Run detail trace link、Admin DLQ 列表与幂等批量 replay，以及 Prometheus 告警规则和可选通用 JSON webhook。
 - **附件链路**：JWT 上传/下载 + 短 TTL 签名媒体 URL；Composer 支持粘贴/拖拽/多附件 tray；视觉模型走多模态 image part，非视觉模型明确降级。
@@ -156,7 +156,7 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
   docker compose -f docker-compose.yml up -d --build
 ```
 
-在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后执行 `make demo`。该栈包含 Bifrost 模型网关（<http://localhost:8088>），provider 真实 key 只存在 Bifrost；agent-worker 会同步扁平模型目录并为每个 Agent 维护独立 virtual key（月度硬预算 + 模型 allowlist），部署级预算挂在 Bifrost customer 上。Web 的 **Operator Console**（`/admin`）展示只读模型目录、配额/用量、审计、MCP 与 Skill；provider key、路由和 budget 细节统一在 Bifrost 管理。
+在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后执行 `make demo`。该栈不再包含独立 LLM gateway：agent-worker 直连 provider 的 OpenAI-compatible API。模型目录保存 provider、base URL、上游 model key 与环境变量引用（`key_ref`），provider key 的值只存在于进程环境。`agent-worker` 运行时需要该 key；`nonoka-im` 管理台也用同一个环境变量展示 key readiness，生产部署应把同一 secret 注入这两个进程。Web 的 **Operator Console**（`/admin`）可创建/编辑/probe 模型、查看配额/用量、审计、MCP 与 Skill。默认 bootstrap 模型为 `deepseek-flash`，可用 `LLM_BOOTSTRAP_*` 覆盖。
 
 平台管理员通过 `AGENT_ADMIN_USER_IDS=<user-id>` 指定，启动时写入 OpenFGA `platform:global#admin`。注册用户后可重启 `nonoka-im` 让该用户获得平台管理权限：
 

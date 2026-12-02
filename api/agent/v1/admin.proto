@@ -73,6 +73,8 @@ message QuotaLimits {
   int64 daily_tokens = 3;
   double daily_cost_usd = 4;
   int32 max_tool_turns = 5;
+  int64 monthly_tokens = 6;
+  double monthly_cost_usd = 7;
 }
 
 message Quota {
@@ -85,6 +87,8 @@ message Quota {
   optional int32 max_tool_turns = 7;
   int64 updated_by = 8;
   google.protobuf.Timestamp updated_at = 9;
+  optional int64 monthly_tokens = 10;
+  optional double monthly_cost_usd = 11;
 }
 
 message ListQuotasRequest {
@@ -106,6 +110,8 @@ message UpdateQuotaRequest {
   int64 daily_tokens = 5;
   double daily_cost_usd = 6;
   int32 max_tool_turns = 7;
+  int64 monthly_tokens = 8;
+  double monthly_cost_usd = 9;
 }
 
 message ResetQuotaRequest {

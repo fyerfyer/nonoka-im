@@ -23,6 +23,8 @@ type QuotaRow struct {
 	DailyRuns         *int      `gorm:"column:daily_runs"`
 	DailyTokens       *int64    `gorm:"column:daily_tokens"`
 	DailyCostUSD      *float64  `gorm:"column:daily_cost_usd"`
+	MonthlyTokens     *int64    `gorm:"column:monthly_tokens"`
+	MonthlyCostUSD    *float64  `gorm:"column:monthly_cost_usd"`
 	MaxToolTurns      *int      `gorm:"column:max_tool_turns"`
 	UpdatedBy         int64     `gorm:"column:updated_by"`
 	CreatedAt         time.Time `gorm:"column:created_at"`
@@ -36,6 +38,7 @@ func (r QuotaRow) toDomain() domain.Quota {
 		ID: r.ID, Scope: r.Scope, ScopeKey: r.ScopeKey,
 		MaxConcurrentRuns: r.MaxConcurrentRuns, DailyRuns: r.DailyRuns,
 		DailyTokens: r.DailyTokens, DailyCostUSD: r.DailyCostUSD,
+		MonthlyTokens: r.MonthlyTokens, MonthlyCostUSD: r.MonthlyCostUSD,
 		MaxToolTurns: r.MaxToolTurns, UpdatedBy: r.UpdatedBy,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
@@ -97,6 +100,7 @@ func (s *Store) UpsertQuota(ctx context.Context, q domain.Quota) (*domain.Quota,
 		Scope: q.Scope, ScopeKey: q.ScopeKey,
 		MaxConcurrentRuns: q.MaxConcurrentRuns, DailyRuns: q.DailyRuns,
 		DailyTokens: q.DailyTokens, DailyCostUSD: q.DailyCostUSD,
+		MonthlyTokens: q.MonthlyTokens, MonthlyCostUSD: q.MonthlyCostUSD,
 		MaxToolTurns: q.MaxToolTurns, UpdatedBy: q.UpdatedBy,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
@@ -104,7 +108,7 @@ func (s *Store) UpsertQuota(ctx context.Context, q domain.Quota) (*domain.Quota,
 		Columns: []clause.Column{{Name: "scope"}, {Name: "scope_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"max_concurrent_runs", "daily_runs", "daily_tokens", "daily_cost_usd",
-			"max_tool_turns", "updated_by", "updated_at",
+			"monthly_tokens", "monthly_cost_usd", "max_tool_turns", "updated_by", "updated_at",
 		}),
 	}).Create(&row).Error
 	if err != nil {
@@ -128,6 +132,34 @@ func (s *Store) GetUsage(ctx context.Context, day time.Time, scope, key string) 
 		return domain.Usage{}, transientOrDomain(err)
 	}
 	return row.toDomain(), nil
+}
+
+// GetMonthlyUsage aggregates the current month's daily ledger rows for one
+// scope. It uses idx_agent_usage_daily_scope_key_day and scans at most one
+// month of rows per key.
+func (s *Store) GetMonthlyUsage(ctx context.Context, monthStart time.Time, scope, key string) (domain.Usage, error) {
+	var row struct {
+		Runs         int64
+		InputTokens  int64
+		OutputTokens int64
+		CostUSD      float64
+	}
+	next := monthStart.AddDate(0, 1, 0)
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(SUM(runs), 0) AS runs,
+		       COALESCE(SUM(input_tokens), 0) AS input_tokens,
+		       COALESCE(SUM(output_tokens), 0) AS output_tokens,
+		       COALESCE(SUM(cost_usd), 0) AS cost_usd
+		FROM agent_usage_daily
+		WHERE scope = ? AND scope_key = ? AND day >= ? AND day < ?`,
+		scope, key, dayKey(monthStart), dayKey(next)).Scan(&row).Error
+	if err != nil {
+		return domain.Usage{}, transientOrDomain(err)
+	}
+	return domain.Usage{
+		Day: monthStart, Scope: scope, ScopeKey: key,
+		Runs: row.Runs, InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CostUSD: row.CostUSD,
+	}, nil
 }
 
 func (s *Store) UsageSeries(ctx context.Context, scope, key string, from, to time.Time) ([]domain.Usage, error) {

@@ -38,6 +38,14 @@ func quotaProto(q domain.Quota) *agentv1.Quota {
 		value := int32(*q.MaxToolTurns)
 		out.MaxToolTurns = &value
 	}
+	if q.MonthlyTokens != nil {
+		value := *q.MonthlyTokens
+		out.MonthlyTokens = &value
+	}
+	if q.MonthlyCostUSD != nil {
+		value := *q.MonthlyCostUSD
+		out.MonthlyCostUsd = &value
+	}
 	if !q.UpdatedAt.IsZero() {
 		out.UpdatedAt = timestamppb.New(q.UpdatedAt)
 	}
@@ -51,6 +59,8 @@ func quotaLimitsProto(limits domain.QuotaLimits) *agentv1.QuotaLimits {
 		DailyTokens:       limits.DailyTokens,
 		DailyCostUsd:      limits.DailyCostUSD,
 		MaxToolTurns:      int32(limits.MaxToolTurns),
+		MonthlyTokens:     limits.MonthlyTokens,
+		MonthlyCostUsd:    limits.MonthlyCostUSD,
 	}
 }
 
@@ -98,6 +108,8 @@ func (s *AgentHTTP) UpdateQuota(ctx context.Context, req *agentv1.UpdateQuotaReq
 		DailyRuns:         int(req.GetDailyRuns()),
 		DailyTokens:       req.GetDailyTokens(),
 		DailyCostUSD:      req.GetDailyCostUsd(),
+		MonthlyTokens:     req.GetMonthlyTokens(),
+		MonthlyCostUSD:    req.GetMonthlyCostUsd(),
 		MaxToolTurns:      int(req.GetMaxToolTurns()),
 	})
 	if err != nil {

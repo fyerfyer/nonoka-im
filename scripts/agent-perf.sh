@@ -133,6 +133,10 @@ run_case claim-hot-quota-c32      -mode=claim   -runs="$HOT_RUNS" -concurrency=3
 run_case claim-batch-distinct-c8  -mode=claim   -runs="$RUNS"     -concurrency=8  -batch=true -batch-size=16
 run_case claim-batch-distinct-c32 -mode=claim   -runs="$RUNS"     -concurrency=32 -batch=true -batch-size=16
 run_case claim-batch-hot-c32      -mode=claim   -runs="$HOT_RUNS" -concurrency=32 -hot-agent=true -batch=true -batch-size=16
+run_case usage-distinct-c8        -mode=usage   -runs="$RUNS"     -concurrency=8
+run_case usage-distinct-c32       -mode=usage   -runs="$RUNS"     -concurrency=32
+run_case usage-hot-c8             -mode=usage   -runs="$HOT_RUNS" -concurrency=8  -hot-agent=true
+run_case usage-hot-c32            -mode=usage   -runs="$HOT_RUNS" -concurrency=32 -hot-agent=true
 run_case "poll-64-$POLL_RUNS"     -mode=poll    -runs="$POLL_RUNS" -polls="$POLL_POLLS" -concurrency="$POLL_CONCURRENCY"
 
 : > "$OUT_DIR/summary.jsonl"

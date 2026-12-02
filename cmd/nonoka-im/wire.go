@@ -328,7 +328,7 @@ func provideIdempotency(d *data.Data) *httpapi.Idempotency {
 }
 
 func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, logger log.Logger) *admin.AgentService {
-	return admin.NewAgentService(store, platform, models, models, az, groups, userDirectory{repo: users}, auditor, logger)
+	return admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
 }
 
 func provideAuditService(platform *platformdata.Store) *audit.Service {
@@ -343,6 +343,8 @@ func provideQuotaService(store *agentdata.Store, az *authz.OpenFGA, auditor *aud
 			DailyRuns:         envInt("AGENT_USER_DAILY_RUNS", 200),
 			DailyTokens:       int64(envInt("AGENT_USER_DAILY_TOKENS", 2_000_000)),
 			DailyCostUSD:      envFloat("AGENT_USER_DAILY_COST_USD", 5),
+			MonthlyTokens:     int64(envInt("AGENT_USER_MONTHLY_TOKENS", 20_000_000)),
+			MonthlyCostUSD:    envFloat("AGENT_USER_MONTHLY_COST_USD", 50),
 			MaxToolTurns:      envInt("AGENT_USER_MAX_TOOL_TURNS", 8),
 		},
 		Agent: domain.QuotaLimits{
@@ -350,6 +352,8 @@ func provideQuotaService(store *agentdata.Store, az *authz.OpenFGA, auditor *aud
 			DailyRuns:         envInt("AGENT_DAILY_RUNS", 500),
 			DailyTokens:       int64(envInt("AGENT_DAILY_TOKENS", 5_000_000)),
 			DailyCostUSD:      envFloat("AGENT_DAILY_COST_USD", 10),
+			MonthlyTokens:     int64(envInt("AGENT_MONTHLY_TOKENS", 50_000_000)),
+			MonthlyCostUSD:    envFloat("AGENT_MONTHLY_COST_USD", 100),
 			MaxToolTurns:      envInt("AGENT_MAX_TOOL_TURNS", 8),
 		},
 		MaxSessionQueued: envInt("AGENT_MAX_SESSION_QUEUED", 3),
@@ -450,28 +454,11 @@ func envString(key, fallback string) string {
 	return fallback
 }
 
-// provideModelService wires the flat model catalog and per-agent virtual keys
-// to Bifrost. An empty BIFROST_URL disables gateway management; runtime
-// resolution then fails closed.
+// provideModelService wires the direct-provider model catalog. Provider
+// credentials are resolved by key_ref at runtime; the gateway never stores or
+// serves key values.
 func provideModelService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service) *llm.Service {
-	sealKey, _ := credential.SealKeyFromEnv()
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("BIFROST_URL")), "/")
-	var gateway llm.Gateway
-	if baseURL != "" {
-		gateway = llm.NewClient(baseURL, llm.Auth{
-			AdminToken: os.Getenv("BIFROST_ADMIN_TOKEN"),
-			SetupToken: os.Getenv("BIFROST_SETUP_TOKEN"),
-			Username:   os.Getenv("BIFROST_ADMIN_USERNAME"),
-			Password:   os.Getenv("BIFROST_ADMIN_PASSWORD"),
-		})
-	}
-	svc := llm.NewService(platform, llm.EnvSealer{Key: sealKey}, az, gateway, llm.Config{
-		BaseURL:             baseURL,
-		AgentMonthlyBudget:  envFloat("BIFROST_AGENT_MONTHLY_BUDGET_USD", 20),
-		GlobalMonthlyBudget: envFloat("BIFROST_GLOBAL_MONTHLY_BUDGET_USD", 200),
-		AgentRequestPerMin:  envInt("BIFROST_AGENT_REQUEST_PER_MINUTE", 60),
-		AgentTokensPerMin:   envInt("BIFROST_AGENT_TOKENS_PER_MINUTE", 200000),
-	})
+	svc := llm.NewService(platform, az, llm.EnvKeyResolver{}, llm.ConfigFromEnv())
 	svc.Audit = auditor
 	return svc
 }
@@ -556,7 +543,7 @@ func provideAgentApprovalService(store *agentdata.Store, az *authz.OpenFGA, audi
 
 func provideAgentMCPService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, logger log.Logger) *admin.MCPService {
 	sealKey, _ := credential.SealKeyFromEnv()
-	sealer := llm.EnvSealer{Key: sealKey}
+	sealer := credential.EnvSealer{Key: sealKey}
 	discovery := &agentmcp.Provider{
 		Store: platform, Sealer: sealer, Guard: agentmcp.NewGuardFromEnv(),
 	}

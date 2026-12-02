@@ -89,8 +89,11 @@ services:
       # Set DB_MIGRATE=off for every app process when routing SQL through a
       # transaction-mode PgBouncer; migrations need a direct session.
       DB_MIGRATE: "off"
-      BIFROST_URL: http://bifrost:8080
-      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_BOOTSTRAP_PROVIDER: ${LLM_BOOTSTRAP_PROVIDER:-deepseek}
+      LLM_BOOTSTRAP_BASE_URL: ${LLM_BOOTSTRAP_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_BOOTSTRAP_KEY_REF: ${LLM_BOOTSTRAP_KEY_REF:-DEEPSEEK_API_KEY}
+      LLM_BOOTSTRAP_MODEL: ${LLM_BOOTSTRAP_MODEL:-deepseek-flash}
       AGENT_ADMIN_USER_IDS: ${AGENT_ADMIN_USER_IDS:-}
       MEILISEARCH_URL: http://meilisearch:7700
       MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
@@ -132,8 +135,11 @@ services:
       # Set DB_MIGRATE=off for every app process when routing SQL through a
       # transaction-mode PgBouncer; migrations need a direct session.
       DB_MIGRATE: "off"
-      BIFROST_URL: http://bifrost:8080
-      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_BOOTSTRAP_PROVIDER: ${LLM_BOOTSTRAP_PROVIDER:-deepseek}
+      LLM_BOOTSTRAP_BASE_URL: ${LLM_BOOTSTRAP_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_BOOTSTRAP_KEY_REF: ${LLM_BOOTSTRAP_KEY_REF:-DEEPSEEK_API_KEY}
+      LLM_BOOTSTRAP_MODEL: ${LLM_BOOTSTRAP_MODEL:-deepseek-flash}
       AGENT_ADMIN_USER_IDS: ${AGENT_ADMIN_USER_IDS:-}
       MEILISEARCH_URL: http://meilisearch:7700
       MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-nonoka-local-search-key}
@@ -208,10 +214,13 @@ services:
       IM_HTTP_URL: http://nginx
       GATEWAY_GRPC_ADDR: gateway-1:9002,gateway-2:9002
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      BIFROST_URL: http://bifrost:8080
-      BIFROST_SETUP_TOKEN: ${BIFROST_SETUP_TOKEN:-nonoka-bifrost-setup-token}
-      BIFROST_AUTO_PROVISION: ${BIFROST_AUTO_PROVISION:-true}
-      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-deepseek/deepseek-flash}
+      LLM_BOOTSTRAP_PROVIDER: ${LLM_BOOTSTRAP_PROVIDER:-deepseek}
+      LLM_BOOTSTRAP_BASE_URL: ${LLM_BOOTSTRAP_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_BOOTSTRAP_KEY_REF: ${LLM_BOOTSTRAP_KEY_REF:-DEEPSEEK_API_KEY}
+      LLM_BOOTSTRAP_MODEL: ${LLM_BOOTSTRAP_MODEL:-deepseek-flash}
+      LLM_RETRY_MAX: ${LLM_RETRY_MAX:-2}
+      LLM_RETRY_BASE_DELAY: ${LLM_RETRY_BASE_DELAY:-500ms}
+      LLM_RETRY_MAX_DELAY: ${LLM_RETRY_MAX_DELAY:-8s}
       AGENT_EVENTS_TOPIC: ${AGENT_EVENTS_TOPIC:-agent-events}
       AGENT_EVENTS_GROUP: ${AGENT_EVENTS_GROUP:-nonoka-agent-worker}
       AGENT_WORKERS: ${AGENT_WORKERS:-2}
@@ -247,7 +256,6 @@ services:
       kafka-init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       openfga: {condition: service_started}
-      bifrost: {condition: service_healthy}
     networks: [nonoka]
   bot-worker:
     extends:

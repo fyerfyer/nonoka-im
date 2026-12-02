@@ -2313,27 +2313,33 @@ func (x *ListAgentToolsReply) GetTools() []*ToolDefinition {
 }
 
 type Model struct {
-	state                      protoimpl.MessageState `protogen:"open.v1"`
-	Id                         uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	ModelKey                   string                 `protobuf:"bytes,2,opt,name=model_key,json=modelKey,proto3" json:"model_key,omitempty"`
-	Provider                   string                 `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
-	GatewayModelKey            string                 `protobuf:"bytes,4,opt,name=gateway_model_key,json=gatewayModelKey,proto3" json:"gateway_model_key,omitempty"`
-	DisplayName                string                 `protobuf:"bytes,5,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Icon                       string                 `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
-	ContextWindow              int32                  `protobuf:"varint,7,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
-	MaxOutputTokens            int32                  `protobuf:"varint,8,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
-	SupportsTools              bool                   `protobuf:"varint,9,opt,name=supports_tools,json=supportsTools,proto3" json:"supports_tools,omitempty"`
-	SupportsVision             bool                   `protobuf:"varint,10,opt,name=supports_vision,json=supportsVision,proto3" json:"supports_vision,omitempty"`
-	SupportsReasoning          bool                   `protobuf:"varint,11,opt,name=supports_reasoning,json=supportsReasoning,proto3" json:"supports_reasoning,omitempty"`
-	InputPricePerMtok          float64                `protobuf:"fixed64,12,opt,name=input_price_per_mtok,json=inputPricePerMtok,proto3" json:"input_price_per_mtok,omitempty"`
-	OutputPricePerMtok         float64                `protobuf:"fixed64,13,opt,name=output_price_per_mtok,json=outputPricePerMtok,proto3" json:"output_price_per_mtok,omitempty"`
-	InputCacheReadPricePerMtok float64                `protobuf:"fixed64,14,opt,name=input_cache_read_price_per_mtok,json=inputCacheReadPricePerMtok,proto3" json:"input_cache_read_price_per_mtok,omitempty"`
-	Enabled                    bool                   `protobuf:"varint,15,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Curated                    bool                   `protobuf:"varint,16,opt,name=curated,proto3" json:"curated,omitempty"`
-	Recommended                bool                   `protobuf:"varint,17,opt,name=recommended,proto3" json:"recommended,omitempty"`
-	SortOrder                  int32                  `protobuf:"varint,18,opt,name=sort_order,json=sortOrder,proto3" json:"sort_order,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	ModelKey string                 `protobuf:"bytes,2,opt,name=model_key,json=modelKey,proto3" json:"model_key,omitempty"`
+	Provider string                 `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Direct OpenAI-compatible endpoint. Only platform admins receive the value.
+	BaseUrl                    string  `protobuf:"bytes,4,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	DisplayName                string  `protobuf:"bytes,5,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Icon                       string  `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
+	ContextWindow              int32   `protobuf:"varint,7,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
+	MaxOutputTokens            int32   `protobuf:"varint,8,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	SupportsTools              bool    `protobuf:"varint,9,opt,name=supports_tools,json=supportsTools,proto3" json:"supports_tools,omitempty"`
+	SupportsVision             bool    `protobuf:"varint,10,opt,name=supports_vision,json=supportsVision,proto3" json:"supports_vision,omitempty"`
+	SupportsReasoning          bool    `protobuf:"varint,11,opt,name=supports_reasoning,json=supportsReasoning,proto3" json:"supports_reasoning,omitempty"`
+	InputPricePerMtok          float64 `protobuf:"fixed64,12,opt,name=input_price_per_mtok,json=inputPricePerMtok,proto3" json:"input_price_per_mtok,omitempty"`
+	OutputPricePerMtok         float64 `protobuf:"fixed64,13,opt,name=output_price_per_mtok,json=outputPricePerMtok,proto3" json:"output_price_per_mtok,omitempty"`
+	InputCacheReadPricePerMtok float64 `protobuf:"fixed64,14,opt,name=input_cache_read_price_per_mtok,json=inputCacheReadPricePerMtok,proto3" json:"input_cache_read_price_per_mtok,omitempty"`
+	Enabled                    bool    `protobuf:"varint,15,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Curated                    bool    `protobuf:"varint,16,opt,name=curated,proto3" json:"curated,omitempty"`
+	Recommended                bool    `protobuf:"varint,17,opt,name=recommended,proto3" json:"recommended,omitempty"`
+	SortOrder                  int32   `protobuf:"varint,18,opt,name=sort_order,json=sortOrder,proto3" json:"sort_order,omitempty"`
+	// key_ref names the env var holding the provider credential. Only admins see it.
+	KeyRef          string `protobuf:"bytes,19,opt,name=key_ref,json=keyRef,proto3" json:"key_ref,omitempty"`
+	KeyConfigured   bool   `protobuf:"varint,20,opt,name=key_configured,json=keyConfigured,proto3" json:"key_configured,omitempty"`
+	MaxTokensField  string `protobuf:"bytes,21,opt,name=max_tokens_field,json=maxTokensField,proto3" json:"max_tokens_field,omitempty"`
+	ReasoningEffort string `protobuf:"bytes,22,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Model) Reset() {
@@ -2387,9 +2393,9 @@ func (x *Model) GetProvider() string {
 	return ""
 }
 
-func (x *Model) GetGatewayModelKey() string {
+func (x *Model) GetBaseUrl() string {
 	if x != nil {
-		return x.GatewayModelKey
+		return x.BaseUrl
 	}
 	return ""
 }
@@ -2492,6 +2498,34 @@ func (x *Model) GetSortOrder() int32 {
 	return 0
 }
 
+func (x *Model) GetKeyRef() string {
+	if x != nil {
+		return x.KeyRef
+	}
+	return ""
+}
+
+func (x *Model) GetKeyConfigured() bool {
+	if x != nil {
+		return x.KeyConfigured
+	}
+	return false
+}
+
+func (x *Model) GetMaxTokensField() string {
+	if x != nil {
+		return x.MaxTokensField
+	}
+	return ""
+}
+
+func (x *Model) GetReasoningEffort() string {
+	if x != nil {
+		return x.ReasoningEffort
+	}
+	return ""
+}
+
 type ListModelsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2580,26 +2614,46 @@ func (x *ListModelsReply) GetCanManage() bool {
 	return false
 }
 
-type SyncModelsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+type CreateModelRequest struct {
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	ModelKey                   string                 `protobuf:"bytes,1,opt,name=model_key,json=modelKey,proto3" json:"model_key,omitempty"`
+	Provider                   string                 `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	BaseUrl                    string                 `protobuf:"bytes,3,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	KeyRef                     string                 `protobuf:"bytes,4,opt,name=key_ref,json=keyRef,proto3" json:"key_ref,omitempty"`
+	DisplayName                string                 `protobuf:"bytes,5,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Icon                       string                 `protobuf:"bytes,6,opt,name=icon,proto3" json:"icon,omitempty"`
+	ContextWindow              int32                  `protobuf:"varint,7,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
+	MaxOutputTokens            int32                  `protobuf:"varint,8,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	SupportsTools              bool                   `protobuf:"varint,9,opt,name=supports_tools,json=supportsTools,proto3" json:"supports_tools,omitempty"`
+	SupportsVision             bool                   `protobuf:"varint,10,opt,name=supports_vision,json=supportsVision,proto3" json:"supports_vision,omitempty"`
+	SupportsReasoning          bool                   `protobuf:"varint,11,opt,name=supports_reasoning,json=supportsReasoning,proto3" json:"supports_reasoning,omitempty"`
+	InputPricePerMtok          float64                `protobuf:"fixed64,12,opt,name=input_price_per_mtok,json=inputPricePerMtok,proto3" json:"input_price_per_mtok,omitempty"`
+	OutputPricePerMtok         float64                `protobuf:"fixed64,13,opt,name=output_price_per_mtok,json=outputPricePerMtok,proto3" json:"output_price_per_mtok,omitempty"`
+	InputCacheReadPricePerMtok float64                `protobuf:"fixed64,14,opt,name=input_cache_read_price_per_mtok,json=inputCacheReadPricePerMtok,proto3" json:"input_cache_read_price_per_mtok,omitempty"`
+	Enabled                    *bool                  `protobuf:"varint,15,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	Curated                    *bool                  `protobuf:"varint,16,opt,name=curated,proto3,oneof" json:"curated,omitempty"`
+	Recommended                bool                   `protobuf:"varint,17,opt,name=recommended,proto3" json:"recommended,omitempty"`
+	SortOrder                  int32                  `protobuf:"varint,18,opt,name=sort_order,json=sortOrder,proto3" json:"sort_order,omitempty"`
+	MaxTokensField             string                 `protobuf:"bytes,19,opt,name=max_tokens_field,json=maxTokensField,proto3" json:"max_tokens_field,omitempty"`
+	ReasoningEffort            string                 `protobuf:"bytes,20,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
-func (x *SyncModelsRequest) Reset() {
-	*x = SyncModelsRequest{}
+func (x *CreateModelRequest) Reset() {
+	*x = CreateModelRequest{}
 	mi := &file_agent_v1_registry_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SyncModelsRequest) String() string {
+func (x *CreateModelRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SyncModelsRequest) ProtoMessage() {}
+func (*CreateModelRequest) ProtoMessage() {}
 
-func (x *SyncModelsRequest) ProtoReflect() protoreflect.Message {
+func (x *CreateModelRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_agent_v1_registry_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2611,81 +2665,181 @@ func (x *SyncModelsRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SyncModelsRequest.ProtoReflect.Descriptor instead.
-func (*SyncModelsRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CreateModelRequest.ProtoReflect.Descriptor instead.
+func (*CreateModelRequest) Descriptor() ([]byte, []int) {
 	return file_agent_v1_registry_proto_rawDescGZIP(), []int{35}
 }
 
-type SyncModelsReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Synced        int32                  `protobuf:"varint,1,opt,name=synced,proto3" json:"synced,omitempty"`
-	Models        []*Model               `protobuf:"bytes,2,rep,name=models,proto3" json:"models,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SyncModelsReply) Reset() {
-	*x = SyncModelsReply{}
-	mi := &file_agent_v1_registry_proto_msgTypes[36]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SyncModelsReply) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SyncModelsReply) ProtoMessage() {}
-
-func (x *SyncModelsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_registry_proto_msgTypes[36]
+func (x *CreateModelRequest) GetModelKey() string {
 	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
+		return x.ModelKey
 	}
-	return mi.MessageOf(x)
+	return ""
 }
 
-// Deprecated: Use SyncModelsReply.ProtoReflect.Descriptor instead.
-func (*SyncModelsReply) Descriptor() ([]byte, []int) {
-	return file_agent_v1_registry_proto_rawDescGZIP(), []int{36}
-}
-
-func (x *SyncModelsReply) GetSynced() int32 {
+func (x *CreateModelRequest) GetProvider() string {
 	if x != nil {
-		return x.Synced
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetBaseUrl() string {
+	if x != nil {
+		return x.BaseUrl
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetKeyRef() string {
+	if x != nil {
+		return x.KeyRef
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetIcon() string {
+	if x != nil {
+		return x.Icon
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetContextWindow() int32 {
+	if x != nil {
+		return x.ContextWindow
 	}
 	return 0
 }
 
-func (x *SyncModelsReply) GetModels() []*Model {
+func (x *CreateModelRequest) GetMaxOutputTokens() int32 {
 	if x != nil {
-		return x.Models
+		return x.MaxOutputTokens
 	}
-	return nil
+	return 0
+}
+
+func (x *CreateModelRequest) GetSupportsTools() bool {
+	if x != nil {
+		return x.SupportsTools
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetSupportsVision() bool {
+	if x != nil {
+		return x.SupportsVision
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetSupportsReasoning() bool {
+	if x != nil {
+		return x.SupportsReasoning
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetInputPricePerMtok() float64 {
+	if x != nil {
+		return x.InputPricePerMtok
+	}
+	return 0
+}
+
+func (x *CreateModelRequest) GetOutputPricePerMtok() float64 {
+	if x != nil {
+		return x.OutputPricePerMtok
+	}
+	return 0
+}
+
+func (x *CreateModelRequest) GetInputCacheReadPricePerMtok() float64 {
+	if x != nil {
+		return x.InputCacheReadPricePerMtok
+	}
+	return 0
+}
+
+func (x *CreateModelRequest) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetCurated() bool {
+	if x != nil && x.Curated != nil {
+		return *x.Curated
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetRecommended() bool {
+	if x != nil {
+		return x.Recommended
+	}
+	return false
+}
+
+func (x *CreateModelRequest) GetSortOrder() int32 {
+	if x != nil {
+		return x.SortOrder
+	}
+	return 0
+}
+
+func (x *CreateModelRequest) GetMaxTokensField() string {
+	if x != nil {
+		return x.MaxTokensField
+	}
+	return ""
+}
+
+func (x *CreateModelRequest) GetReasoningEffort() string {
+	if x != nil {
+		return x.ReasoningEffort
+	}
+	return ""
 }
 
 type UpdateModelRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Id                uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	DisplayName       string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Icon              string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`
-	SupportsTools     *bool                  `protobuf:"varint,4,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
-	SupportsVision    *bool                  `protobuf:"varint,5,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
-	SupportsReasoning *bool                  `protobuf:"varint,6,opt,name=supports_reasoning,json=supportsReasoning,proto3,oneof" json:"supports_reasoning,omitempty"`
-	Enabled           *bool                  `protobuf:"varint,7,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
-	Recommended       *bool                  `protobuf:"varint,8,opt,name=recommended,proto3,oneof" json:"recommended,omitempty"`
-	SortOrder         *int32                 `protobuf:"varint,9,opt,name=sort_order,json=sortOrder,proto3,oneof" json:"sort_order,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	Id                         uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	DisplayName                string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Icon                       string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`
+	SupportsTools              *bool                  `protobuf:"varint,4,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
+	SupportsVision             *bool                  `protobuf:"varint,5,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
+	SupportsReasoning          *bool                  `protobuf:"varint,6,opt,name=supports_reasoning,json=supportsReasoning,proto3,oneof" json:"supports_reasoning,omitempty"`
+	Enabled                    *bool                  `protobuf:"varint,7,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	Recommended                *bool                  `protobuf:"varint,8,opt,name=recommended,proto3,oneof" json:"recommended,omitempty"`
+	SortOrder                  *int32                 `protobuf:"varint,9,opt,name=sort_order,json=sortOrder,proto3,oneof" json:"sort_order,omitempty"`
+	ModelKey                   *string                `protobuf:"bytes,10,opt,name=model_key,json=modelKey,proto3,oneof" json:"model_key,omitempty"`
+	Provider                   *string                `protobuf:"bytes,11,opt,name=provider,proto3,oneof" json:"provider,omitempty"`
+	BaseUrl                    *string                `protobuf:"bytes,12,opt,name=base_url,json=baseUrl,proto3,oneof" json:"base_url,omitempty"`
+	KeyRef                     *string                `protobuf:"bytes,13,opt,name=key_ref,json=keyRef,proto3,oneof" json:"key_ref,omitempty"`
+	MaxTokensField             *string                `protobuf:"bytes,14,opt,name=max_tokens_field,json=maxTokensField,proto3,oneof" json:"max_tokens_field,omitempty"`
+	ReasoningEffort            *string                `protobuf:"bytes,15,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
+	ContextWindow              *int32                 `protobuf:"varint,16,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
+	MaxOutputTokens            *int32                 `protobuf:"varint,17,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
+	InputPricePerMtok          *float64               `protobuf:"fixed64,18,opt,name=input_price_per_mtok,json=inputPricePerMtok,proto3,oneof" json:"input_price_per_mtok,omitempty"`
+	OutputPricePerMtok         *float64               `protobuf:"fixed64,19,opt,name=output_price_per_mtok,json=outputPricePerMtok,proto3,oneof" json:"output_price_per_mtok,omitempty"`
+	InputCacheReadPricePerMtok *float64               `protobuf:"fixed64,20,opt,name=input_cache_read_price_per_mtok,json=inputCacheReadPricePerMtok,proto3,oneof" json:"input_cache_read_price_per_mtok,omitempty"`
+	Curated                    *bool                  `protobuf:"varint,21,opt,name=curated,proto3,oneof" json:"curated,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *UpdateModelRequest) Reset() {
 	*x = UpdateModelRequest{}
-	mi := &file_agent_v1_registry_proto_msgTypes[37]
+	mi := &file_agent_v1_registry_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2697,7 +2851,7 @@ func (x *UpdateModelRequest) String() string {
 func (*UpdateModelRequest) ProtoMessage() {}
 
 func (x *UpdateModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_registry_proto_msgTypes[37]
+	mi := &file_agent_v1_registry_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2710,7 +2864,7 @@ func (x *UpdateModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateModelRequest.ProtoReflect.Descriptor instead.
 func (*UpdateModelRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_registry_proto_rawDescGZIP(), []int{37}
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *UpdateModelRequest) GetId() uint64 {
@@ -2776,6 +2930,322 @@ func (x *UpdateModelRequest) GetSortOrder() int32 {
 	return 0
 }
 
+func (x *UpdateModelRequest) GetModelKey() string {
+	if x != nil && x.ModelKey != nil {
+		return *x.ModelKey
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetProvider() string {
+	if x != nil && x.Provider != nil {
+		return *x.Provider
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetBaseUrl() string {
+	if x != nil && x.BaseUrl != nil {
+		return *x.BaseUrl
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetKeyRef() string {
+	if x != nil && x.KeyRef != nil {
+		return *x.KeyRef
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetMaxTokensField() string {
+	if x != nil && x.MaxTokensField != nil {
+		return *x.MaxTokensField
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetReasoningEffort() string {
+	if x != nil && x.ReasoningEffort != nil {
+		return *x.ReasoningEffort
+	}
+	return ""
+}
+
+func (x *UpdateModelRequest) GetContextWindow() int32 {
+	if x != nil && x.ContextWindow != nil {
+		return *x.ContextWindow
+	}
+	return 0
+}
+
+func (x *UpdateModelRequest) GetMaxOutputTokens() int32 {
+	if x != nil && x.MaxOutputTokens != nil {
+		return *x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *UpdateModelRequest) GetInputPricePerMtok() float64 {
+	if x != nil && x.InputPricePerMtok != nil {
+		return *x.InputPricePerMtok
+	}
+	return 0
+}
+
+func (x *UpdateModelRequest) GetOutputPricePerMtok() float64 {
+	if x != nil && x.OutputPricePerMtok != nil {
+		return *x.OutputPricePerMtok
+	}
+	return 0
+}
+
+func (x *UpdateModelRequest) GetInputCacheReadPricePerMtok() float64 {
+	if x != nil && x.InputCacheReadPricePerMtok != nil {
+		return *x.InputCacheReadPricePerMtok
+	}
+	return 0
+}
+
+func (x *UpdateModelRequest) GetCurated() bool {
+	if x != nil && x.Curated != nil {
+		return *x.Curated
+	}
+	return false
+}
+
+type DeleteModelRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteModelRequest) Reset() {
+	*x = DeleteModelRequest{}
+	mi := &file_agent_v1_registry_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteModelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteModelRequest) ProtoMessage() {}
+
+func (x *DeleteModelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_registry_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteModelRequest.ProtoReflect.Descriptor instead.
+func (*DeleteModelRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *DeleteModelRequest) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+type ProbeModelsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	BaseUrl       string                 `protobuf:"bytes,2,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	KeyRef        string                 `protobuf:"bytes,3,opt,name=key_ref,json=keyRef,proto3" json:"key_ref,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeModelsRequest) Reset() {
+	*x = ProbeModelsRequest{}
+	mi := &file_agent_v1_registry_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeModelsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeModelsRequest) ProtoMessage() {}
+
+func (x *ProbeModelsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_registry_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeModelsRequest.ProtoReflect.Descriptor instead.
+func (*ProbeModelsRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ProbeModelsRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ProbeModelsRequest) GetBaseUrl() string {
+	if x != nil {
+		return x.BaseUrl
+	}
+	return ""
+}
+
+func (x *ProbeModelsRequest) GetKeyRef() string {
+	if x != nil {
+		return x.KeyRef
+	}
+	return ""
+}
+
+type ProbeModel struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ModelKey        string                 `protobuf:"bytes,1,opt,name=model_key,json=modelKey,proto3" json:"model_key,omitempty"`
+	OwnedBy         string                 `protobuf:"bytes,2,opt,name=owned_by,json=ownedBy,proto3" json:"owned_by,omitempty"`
+	ContextWindow   int32                  `protobuf:"varint,3,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
+	MaxOutputTokens int32                  `protobuf:"varint,4,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	SupportsVision  bool                   `protobuf:"varint,5,opt,name=supports_vision,json=supportsVision,proto3" json:"supports_vision,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ProbeModel) Reset() {
+	*x = ProbeModel{}
+	mi := &file_agent_v1_registry_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeModel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeModel) ProtoMessage() {}
+
+func (x *ProbeModel) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_registry_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeModel.ProtoReflect.Descriptor instead.
+func (*ProbeModel) Descriptor() ([]byte, []int) {
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ProbeModel) GetModelKey() string {
+	if x != nil {
+		return x.ModelKey
+	}
+	return ""
+}
+
+func (x *ProbeModel) GetOwnedBy() string {
+	if x != nil {
+		return x.OwnedBy
+	}
+	return ""
+}
+
+func (x *ProbeModel) GetContextWindow() int32 {
+	if x != nil {
+		return x.ContextWindow
+	}
+	return 0
+}
+
+func (x *ProbeModel) GetMaxOutputTokens() int32 {
+	if x != nil {
+		return x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ProbeModel) GetSupportsVision() bool {
+	if x != nil {
+		return x.SupportsVision
+	}
+	return false
+}
+
+type ProbeModelsReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Models        []*ProbeModel          `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
+	KeyConfigured bool                   `protobuf:"varint,2,opt,name=key_configured,json=keyConfigured,proto3" json:"key_configured,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeModelsReply) Reset() {
+	*x = ProbeModelsReply{}
+	mi := &file_agent_v1_registry_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeModelsReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeModelsReply) ProtoMessage() {}
+
+func (x *ProbeModelsReply) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_registry_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeModelsReply.ProtoReflect.Descriptor instead.
+func (*ProbeModelsReply) Descriptor() ([]byte, []int) {
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ProbeModelsReply) GetModels() []*ProbeModel {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+func (x *ProbeModelsReply) GetKeyConfigured() bool {
+	if x != nil {
+		return x.KeyConfigured
+	}
+	return false
+}
+
 type StatusReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
@@ -2785,7 +3255,7 @@ type StatusReply struct {
 
 func (x *StatusReply) Reset() {
 	*x = StatusReply{}
-	mi := &file_agent_v1_registry_proto_msgTypes[38]
+	mi := &file_agent_v1_registry_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2797,7 +3267,7 @@ func (x *StatusReply) String() string {
 func (*StatusReply) ProtoMessage() {}
 
 func (x *StatusReply) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_registry_proto_msgTypes[38]
+	mi := &file_agent_v1_registry_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2810,7 +3280,7 @@ func (x *StatusReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusReply.ProtoReflect.Descriptor instead.
 func (*StatusReply) Descriptor() ([]byte, []int) {
-	return file_agent_v1_registry_proto_rawDescGZIP(), []int{38}
+	return file_agent_v1_registry_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *StatusReply) GetStatus() string {
@@ -3045,12 +3515,12 @@ const file_agent_v1_registry_proto_rawDesc = "" +
 	"\x15ListAgentToolsRequest\"\x83\x01\n" +
 	"\x13ListAgentToolsReply\x128\n" +
 	"\apresets\x18\x01 \x03(\v2\x1e.api.agent.v1.CapabilityPresetR\apresets\x122\n" +
-	"\x05tools\x18\x02 \x03(\v2\x1c.api.agent.v1.ToolDefinitionR\x05tools\"\xa3\x05\n" +
+	"\x05tools\x18\x02 \x03(\v2\x1c.api.agent.v1.ToolDefinitionR\x05tools\"\xa7\x06\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1b\n" +
 	"\tmodel_key\x18\x02 \x01(\tR\bmodelKey\x12\x1a\n" +
-	"\bprovider\x18\x03 \x01(\tR\bprovider\x12*\n" +
-	"\x11gateway_model_key\x18\x04 \x01(\tR\x0fgatewayModelKey\x12!\n" +
+	"\bprovider\x18\x03 \x01(\tR\bprovider\x12\x19\n" +
+	"\bbase_url\x18\x04 \x01(\tR\abaseUrl\x12!\n" +
 	"\fdisplay_name\x18\x05 \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04icon\x18\x06 \x01(\tR\x04icon\x12%\n" +
 	"\x0econtext_window\x18\a \x01(\x05R\rcontextWindow\x12*\n" +
@@ -3066,16 +3536,43 @@ const file_agent_v1_registry_proto_rawDesc = "" +
 	"\acurated\x18\x10 \x01(\bR\acurated\x12 \n" +
 	"\vrecommended\x18\x11 \x01(\bR\vrecommended\x12\x1d\n" +
 	"\n" +
-	"sort_order\x18\x12 \x01(\x05R\tsortOrder\"\x13\n" +
+	"sort_order\x18\x12 \x01(\x05R\tsortOrder\x12\x17\n" +
+	"\akey_ref\x18\x13 \x01(\tR\x06keyRef\x12%\n" +
+	"\x0ekey_configured\x18\x14 \x01(\bR\rkeyConfigured\x12(\n" +
+	"\x10max_tokens_field\x18\x15 \x01(\tR\x0emaxTokensField\x12)\n" +
+	"\x10reasoning_effort\x18\x16 \x01(\tR\x0freasoningEffort\"\x13\n" +
 	"\x11ListModelsRequest\"]\n" +
 	"\x0fListModelsReply\x12+\n" +
 	"\x06models\x18\x01 \x03(\v2\x13.api.agent.v1.ModelR\x06models\x12\x1d\n" +
 	"\n" +
-	"can_manage\x18\x02 \x01(\bR\tcanManage\"\x13\n" +
-	"\x11SyncModelsRequest\"V\n" +
-	"\x0fSyncModelsReply\x12\x16\n" +
-	"\x06synced\x18\x01 \x01(\x05R\x06synced\x12+\n" +
-	"\x06models\x18\x02 \x03(\v2\x13.api.agent.v1.ModelR\x06models\"\xbc\x03\n" +
+	"can_manage\x18\x02 \x01(\bR\tcanManage\"\x9f\x06\n" +
+	"\x12CreateModelRequest\x12\x1b\n" +
+	"\tmodel_key\x18\x01 \x01(\tR\bmodelKey\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x19\n" +
+	"\bbase_url\x18\x03 \x01(\tR\abaseUrl\x12\x17\n" +
+	"\akey_ref\x18\x04 \x01(\tR\x06keyRef\x12!\n" +
+	"\fdisplay_name\x18\x05 \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04icon\x18\x06 \x01(\tR\x04icon\x12%\n" +
+	"\x0econtext_window\x18\a \x01(\x05R\rcontextWindow\x12*\n" +
+	"\x11max_output_tokens\x18\b \x01(\x05R\x0fmaxOutputTokens\x12%\n" +
+	"\x0esupports_tools\x18\t \x01(\bR\rsupportsTools\x12'\n" +
+	"\x0fsupports_vision\x18\n" +
+	" \x01(\bR\x0esupportsVision\x12-\n" +
+	"\x12supports_reasoning\x18\v \x01(\bR\x11supportsReasoning\x12/\n" +
+	"\x14input_price_per_mtok\x18\f \x01(\x01R\x11inputPricePerMtok\x121\n" +
+	"\x15output_price_per_mtok\x18\r \x01(\x01R\x12outputPricePerMtok\x12C\n" +
+	"\x1finput_cache_read_price_per_mtok\x18\x0e \x01(\x01R\x1ainputCacheReadPricePerMtok\x12\x1d\n" +
+	"\aenabled\x18\x0f \x01(\bH\x00R\aenabled\x88\x01\x01\x12\x1d\n" +
+	"\acurated\x18\x10 \x01(\bH\x01R\acurated\x88\x01\x01\x12 \n" +
+	"\vrecommended\x18\x11 \x01(\bR\vrecommended\x12\x1d\n" +
+	"\n" +
+	"sort_order\x18\x12 \x01(\x05R\tsortOrder\x12(\n" +
+	"\x10max_tokens_field\x18\x13 \x01(\tR\x0emaxTokensField\x12)\n" +
+	"\x10reasoning_effort\x18\x14 \x01(\tR\x0freasoningEffortB\n" +
+	"\n" +
+	"\b_enabledB\n" +
+	"\n" +
+	"\b_curated\"\xba\t\n" +
 	"\x12UpdateModelRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
@@ -3086,16 +3583,61 @@ const file_agent_v1_registry_proto_rawDesc = "" +
 	"\aenabled\x18\a \x01(\bH\x03R\aenabled\x88\x01\x01\x12%\n" +
 	"\vrecommended\x18\b \x01(\bH\x04R\vrecommended\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"sort_order\x18\t \x01(\x05H\x05R\tsortOrder\x88\x01\x01B\x11\n" +
+	"sort_order\x18\t \x01(\x05H\x05R\tsortOrder\x88\x01\x01\x12 \n" +
+	"\tmodel_key\x18\n" +
+	" \x01(\tH\x06R\bmodelKey\x88\x01\x01\x12\x1f\n" +
+	"\bprovider\x18\v \x01(\tH\aR\bprovider\x88\x01\x01\x12\x1e\n" +
+	"\bbase_url\x18\f \x01(\tH\bR\abaseUrl\x88\x01\x01\x12\x1c\n" +
+	"\akey_ref\x18\r \x01(\tH\tR\x06keyRef\x88\x01\x01\x12-\n" +
+	"\x10max_tokens_field\x18\x0e \x01(\tH\n" +
+	"R\x0emaxTokensField\x88\x01\x01\x12.\n" +
+	"\x10reasoning_effort\x18\x0f \x01(\tH\vR\x0freasoningEffort\x88\x01\x01\x12*\n" +
+	"\x0econtext_window\x18\x10 \x01(\x05H\fR\rcontextWindow\x88\x01\x01\x12/\n" +
+	"\x11max_output_tokens\x18\x11 \x01(\x05H\rR\x0fmaxOutputTokens\x88\x01\x01\x124\n" +
+	"\x14input_price_per_mtok\x18\x12 \x01(\x01H\x0eR\x11inputPricePerMtok\x88\x01\x01\x126\n" +
+	"\x15output_price_per_mtok\x18\x13 \x01(\x01H\x0fR\x12outputPricePerMtok\x88\x01\x01\x12H\n" +
+	"\x1finput_cache_read_price_per_mtok\x18\x14 \x01(\x01H\x10R\x1ainputCacheReadPricePerMtok\x88\x01\x01\x12\x1d\n" +
+	"\acurated\x18\x15 \x01(\bH\x11R\acurated\x88\x01\x01B\x11\n" +
 	"\x0f_supports_toolsB\x12\n" +
 	"\x10_supports_visionB\x15\n" +
 	"\x13_supports_reasoningB\n" +
 	"\n" +
 	"\b_enabledB\x0e\n" +
 	"\f_recommendedB\r\n" +
-	"\v_sort_order\"%\n" +
+	"\v_sort_orderB\f\n" +
+	"\n" +
+	"_model_keyB\v\n" +
+	"\t_providerB\v\n" +
+	"\t_base_urlB\n" +
+	"\n" +
+	"\b_key_refB\x13\n" +
+	"\x11_max_tokens_fieldB\x13\n" +
+	"\x11_reasoning_effortB\x11\n" +
+	"\x0f_context_windowB\x14\n" +
+	"\x12_max_output_tokensB\x17\n" +
+	"\x15_input_price_per_mtokB\x18\n" +
+	"\x16_output_price_per_mtokB\"\n" +
+	" _input_cache_read_price_per_mtokB\n" +
+	"\n" +
+	"\b_curated\"$\n" +
+	"\x12DeleteModelRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"d\n" +
+	"\x12ProbeModelsRequest\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x19\n" +
+	"\bbase_url\x18\x02 \x01(\tR\abaseUrl\x12\x17\n" +
+	"\akey_ref\x18\x03 \x01(\tR\x06keyRef\"\xc0\x01\n" +
+	"\n" +
+	"ProbeModel\x12\x1b\n" +
+	"\tmodel_key\x18\x01 \x01(\tR\bmodelKey\x12\x19\n" +
+	"\bowned_by\x18\x02 \x01(\tR\aownedBy\x12%\n" +
+	"\x0econtext_window\x18\x03 \x01(\x05R\rcontextWindow\x12*\n" +
+	"\x11max_output_tokens\x18\x04 \x01(\x05R\x0fmaxOutputTokens\x12'\n" +
+	"\x0fsupports_vision\x18\x05 \x01(\bR\x0esupportsVision\"k\n" +
+	"\x10ProbeModelsReply\x120\n" +
+	"\x06models\x18\x01 \x03(\v2\x18.api.agent.v1.ProbeModelR\x06models\x12%\n" +
+	"\x0ekey_configured\x18\x02 \x01(\bR\rkeyConfigured\"%\n" +
 	"\vStatusReply\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\tR\x06status2\xc4\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status2\x8a\x18\n" +
 	"\x14AgentRegistryService\x12q\n" +
 	"\x0eListMCPServers\x12#.api.agent.v1.ListMCPServersRequest\x1a!.api.agent.v1.ListMCPServersReply\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/mcp/servers\x12p\n" +
 	"\x11RegisterMCPServer\x12&.api.agent.v1.RegisterMCPServerRequest\x1a\x17.api.agent.v1.MCPServer\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/mcp/servers\x12h\n" +
@@ -3124,10 +3666,12 @@ const file_agent_v1_registry_proto_rawDesc = "" +
 	"\x0eListAgentTools\x12#.api.agent.v1.ListAgentToolsRequest\x1a!.api.agent.v1.ListAgentToolsReply\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/agent-tools\x12`\n" +
 	"\n" +
 	"ListModels\x12\x1f.api.agent.v1.ListModelsRequest\x1a\x1d.api.agent.v1.ListModelsReply\"\x12\x82\xd3\xe4\x93\x02\f\x12\n" +
-	"/v1/models\x12h\n" +
-	"\n" +
-	"SyncModels\x12\x1f.api.agent.v1.SyncModelsRequest\x1a\x1d.api.agent.v1.SyncModelsReply\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/models/sync\x12`\n" +
-	"\vUpdateModel\x12 .api.agent.v1.UpdateModelRequest\x1a\x13.api.agent.v1.Model\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*2\x0f/v1/models/{id}B\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
+	"/v1/models\x12[\n" +
+	"\vCreateModel\x12 .api.agent.v1.CreateModelRequest\x1a\x13.api.agent.v1.Model\"\x15\x82\xd3\xe4\x93\x02\x0f:\x01*\"\n" +
+	"/v1/models\x12`\n" +
+	"\vUpdateModel\x12 .api.agent.v1.UpdateModelRequest\x1a\x13.api.agent.v1.Model\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*2\x0f/v1/models/{id}\x12c\n" +
+	"\vDeleteModel\x12 .api.agent.v1.DeleteModelRequest\x1a\x19.api.agent.v1.StatusReply\"\x17\x82\xd3\xe4\x93\x02\x11*\x0f/v1/models/{id}\x12l\n" +
+	"\vProbeModels\x12 .api.agent.v1.ProbeModelsRequest\x1a\x1e.api.agent.v1.ProbeModelsReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/models/probeB\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
 
 var (
 	file_agent_v1_registry_proto_rawDescOnce sync.Once
@@ -3141,7 +3685,7 @@ func file_agent_v1_registry_proto_rawDescGZIP() []byte {
 	return file_agent_v1_registry_proto_rawDescData
 }
 
-var file_agent_v1_registry_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_agent_v1_registry_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_agent_v1_registry_proto_goTypes = []any{
 	(*MCPServer)(nil),                  // 0: api.agent.v1.MCPServer
 	(*MCPTool)(nil),                    // 1: api.agent.v1.MCPTool
@@ -3178,37 +3722,40 @@ var file_agent_v1_registry_proto_goTypes = []any{
 	(*Model)(nil),                      // 32: api.agent.v1.Model
 	(*ListModelsRequest)(nil),          // 33: api.agent.v1.ListModelsRequest
 	(*ListModelsReply)(nil),            // 34: api.agent.v1.ListModelsReply
-	(*SyncModelsRequest)(nil),          // 35: api.agent.v1.SyncModelsRequest
-	(*SyncModelsReply)(nil),            // 36: api.agent.v1.SyncModelsReply
-	(*UpdateModelRequest)(nil),         // 37: api.agent.v1.UpdateModelRequest
-	(*StatusReply)(nil),                // 38: api.agent.v1.StatusReply
-	(*timestamppb.Timestamp)(nil),      // 39: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),            // 40: google.protobuf.Struct
+	(*CreateModelRequest)(nil),         // 35: api.agent.v1.CreateModelRequest
+	(*UpdateModelRequest)(nil),         // 36: api.agent.v1.UpdateModelRequest
+	(*DeleteModelRequest)(nil),         // 37: api.agent.v1.DeleteModelRequest
+	(*ProbeModelsRequest)(nil),         // 38: api.agent.v1.ProbeModelsRequest
+	(*ProbeModel)(nil),                 // 39: api.agent.v1.ProbeModel
+	(*ProbeModelsReply)(nil),           // 40: api.agent.v1.ProbeModelsReply
+	(*StatusReply)(nil),                // 41: api.agent.v1.StatusReply
+	(*timestamppb.Timestamp)(nil),      // 42: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),            // 43: google.protobuf.Struct
 }
 var file_agent_v1_registry_proto_depIdxs = []int32{
-	39, // 0: api.agent.v1.MCPServer.last_checked_at:type_name -> google.protobuf.Timestamp
+	42, // 0: api.agent.v1.MCPServer.last_checked_at:type_name -> google.protobuf.Timestamp
 	1,  // 1: api.agent.v1.MCPServer.tools:type_name -> api.agent.v1.MCPTool
-	39, // 2: api.agent.v1.MCPServer.created_at:type_name -> google.protobuf.Timestamp
-	39, // 3: api.agent.v1.MCPServer.updated_at:type_name -> google.protobuf.Timestamp
-	39, // 4: api.agent.v1.MCPConnection.expires_at:type_name -> google.protobuf.Timestamp
-	39, // 5: api.agent.v1.MCPConnection.last_used_at:type_name -> google.protobuf.Timestamp
-	39, // 6: api.agent.v1.MCPConnection.created_at:type_name -> google.protobuf.Timestamp
-	39, // 7: api.agent.v1.MCPConnection.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 2: api.agent.v1.MCPServer.created_at:type_name -> google.protobuf.Timestamp
+	42, // 3: api.agent.v1.MCPServer.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 4: api.agent.v1.MCPConnection.expires_at:type_name -> google.protobuf.Timestamp
+	42, // 5: api.agent.v1.MCPConnection.last_used_at:type_name -> google.protobuf.Timestamp
+	42, // 6: api.agent.v1.MCPConnection.created_at:type_name -> google.protobuf.Timestamp
+	42, // 7: api.agent.v1.MCPConnection.updated_at:type_name -> google.protobuf.Timestamp
 	0,  // 8: api.agent.v1.ListMCPServersReply.servers:type_name -> api.agent.v1.MCPServer
 	1,  // 9: api.agent.v1.MCPToolsReply.tools:type_name -> api.agent.v1.MCPTool
 	2,  // 10: api.agent.v1.ListMCPConnectionsReply.connections:type_name -> api.agent.v1.MCPConnection
 	18, // 11: api.agent.v1.Skill.versions:type_name -> api.agent.v1.SkillVersion
-	39, // 12: api.agent.v1.Skill.created_at:type_name -> google.protobuf.Timestamp
-	39, // 13: api.agent.v1.Skill.updated_at:type_name -> google.protobuf.Timestamp
-	39, // 14: api.agent.v1.SkillVersion.created_at:type_name -> google.protobuf.Timestamp
-	39, // 15: api.agent.v1.SkillVersion.updated_at:type_name -> google.protobuf.Timestamp
-	39, // 16: api.agent.v1.SkillVersion.review_at:type_name -> google.protobuf.Timestamp
+	42, // 12: api.agent.v1.Skill.created_at:type_name -> google.protobuf.Timestamp
+	42, // 13: api.agent.v1.Skill.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 14: api.agent.v1.SkillVersion.created_at:type_name -> google.protobuf.Timestamp
+	42, // 15: api.agent.v1.SkillVersion.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 16: api.agent.v1.SkillVersion.review_at:type_name -> google.protobuf.Timestamp
 	17, // 17: api.agent.v1.ListSkillsReply.skills:type_name -> api.agent.v1.Skill
-	40, // 18: api.agent.v1.ToolDefinition.input_schema:type_name -> google.protobuf.Struct
+	43, // 18: api.agent.v1.ToolDefinition.input_schema:type_name -> google.protobuf.Struct
 	28, // 19: api.agent.v1.ListAgentToolsReply.presets:type_name -> api.agent.v1.CapabilityPreset
 	29, // 20: api.agent.v1.ListAgentToolsReply.tools:type_name -> api.agent.v1.ToolDefinition
 	32, // 21: api.agent.v1.ListModelsReply.models:type_name -> api.agent.v1.Model
-	32, // 22: api.agent.v1.SyncModelsReply.models:type_name -> api.agent.v1.Model
+	39, // 22: api.agent.v1.ProbeModelsReply.models:type_name -> api.agent.v1.ProbeModel
 	3,  // 23: api.agent.v1.AgentRegistryService.ListMCPServers:input_type -> api.agent.v1.ListMCPServersRequest
 	6,  // 24: api.agent.v1.AgentRegistryService.RegisterMCPServer:input_type -> api.agent.v1.RegisterMCPServerRequest
 	5,  // 25: api.agent.v1.AgentRegistryService.GetMCPServer:input_type -> api.agent.v1.GetMCPServerRequest
@@ -3232,35 +3779,39 @@ var file_agent_v1_registry_proto_depIdxs = []int32{
 	26, // 43: api.agent.v1.AgentRegistryService.ReviewSkillVersion:input_type -> api.agent.v1.ReviewSkillVersionRequest
 	30, // 44: api.agent.v1.AgentRegistryService.ListAgentTools:input_type -> api.agent.v1.ListAgentToolsRequest
 	33, // 45: api.agent.v1.AgentRegistryService.ListModels:input_type -> api.agent.v1.ListModelsRequest
-	35, // 46: api.agent.v1.AgentRegistryService.SyncModels:input_type -> api.agent.v1.SyncModelsRequest
-	37, // 47: api.agent.v1.AgentRegistryService.UpdateModel:input_type -> api.agent.v1.UpdateModelRequest
-	4,  // 48: api.agent.v1.AgentRegistryService.ListMCPServers:output_type -> api.agent.v1.ListMCPServersReply
-	0,  // 49: api.agent.v1.AgentRegistryService.RegisterMCPServer:output_type -> api.agent.v1.MCPServer
-	0,  // 50: api.agent.v1.AgentRegistryService.GetMCPServer:output_type -> api.agent.v1.MCPServer
-	0,  // 51: api.agent.v1.AgentRegistryService.UpdateMCPServer:output_type -> api.agent.v1.MCPServer
-	38, // 52: api.agent.v1.AgentRegistryService.DeleteMCPServer:output_type -> api.agent.v1.StatusReply
-	8,  // 53: api.agent.v1.AgentRegistryService.DiscoverMCPServer:output_type -> api.agent.v1.MCPToolsReply
-	38, // 54: api.agent.v1.AgentRegistryService.TestMCPServer:output_type -> api.agent.v1.StatusReply
-	10, // 55: api.agent.v1.AgentRegistryService.SetMCPServerStatus:output_type -> api.agent.v1.SetMCPServerStatusReply
-	12, // 56: api.agent.v1.AgentRegistryService.ReviewMCPServer:output_type -> api.agent.v1.ReviewMCPServerReply
-	8,  // 57: api.agent.v1.AgentRegistryService.ListMCPTools:output_type -> api.agent.v1.MCPToolsReply
-	14, // 58: api.agent.v1.AgentRegistryService.ListMCPConnections:output_type -> api.agent.v1.ListMCPConnectionsReply
-	2,  // 59: api.agent.v1.AgentRegistryService.ConnectMCPServer:output_type -> api.agent.v1.MCPConnection
-	38, // 60: api.agent.v1.AgentRegistryService.DisconnectMCPServer:output_type -> api.agent.v1.StatusReply
-	20, // 61: api.agent.v1.AgentRegistryService.ListSkills:output_type -> api.agent.v1.ListSkillsReply
-	17, // 62: api.agent.v1.AgentRegistryService.CreateSkill:output_type -> api.agent.v1.Skill
-	17, // 63: api.agent.v1.AgentRegistryService.GetSkill:output_type -> api.agent.v1.Skill
-	17, // 64: api.agent.v1.AgentRegistryService.UpdateSkill:output_type -> api.agent.v1.Skill
-	38, // 65: api.agent.v1.AgentRegistryService.DeleteSkill:output_type -> api.agent.v1.StatusReply
-	18, // 66: api.agent.v1.AgentRegistryService.AddSkillVersion:output_type -> api.agent.v1.SkillVersion
-	27, // 67: api.agent.v1.AgentRegistryService.ReviewSkill:output_type -> api.agent.v1.SkillReviewReply
-	27, // 68: api.agent.v1.AgentRegistryService.ReviewSkillVersion:output_type -> api.agent.v1.SkillReviewReply
-	31, // 69: api.agent.v1.AgentRegistryService.ListAgentTools:output_type -> api.agent.v1.ListAgentToolsReply
-	34, // 70: api.agent.v1.AgentRegistryService.ListModels:output_type -> api.agent.v1.ListModelsReply
-	36, // 71: api.agent.v1.AgentRegistryService.SyncModels:output_type -> api.agent.v1.SyncModelsReply
-	32, // 72: api.agent.v1.AgentRegistryService.UpdateModel:output_type -> api.agent.v1.Model
-	48, // [48:73] is the sub-list for method output_type
-	23, // [23:48] is the sub-list for method input_type
+	35, // 46: api.agent.v1.AgentRegistryService.CreateModel:input_type -> api.agent.v1.CreateModelRequest
+	36, // 47: api.agent.v1.AgentRegistryService.UpdateModel:input_type -> api.agent.v1.UpdateModelRequest
+	37, // 48: api.agent.v1.AgentRegistryService.DeleteModel:input_type -> api.agent.v1.DeleteModelRequest
+	38, // 49: api.agent.v1.AgentRegistryService.ProbeModels:input_type -> api.agent.v1.ProbeModelsRequest
+	4,  // 50: api.agent.v1.AgentRegistryService.ListMCPServers:output_type -> api.agent.v1.ListMCPServersReply
+	0,  // 51: api.agent.v1.AgentRegistryService.RegisterMCPServer:output_type -> api.agent.v1.MCPServer
+	0,  // 52: api.agent.v1.AgentRegistryService.GetMCPServer:output_type -> api.agent.v1.MCPServer
+	0,  // 53: api.agent.v1.AgentRegistryService.UpdateMCPServer:output_type -> api.agent.v1.MCPServer
+	41, // 54: api.agent.v1.AgentRegistryService.DeleteMCPServer:output_type -> api.agent.v1.StatusReply
+	8,  // 55: api.agent.v1.AgentRegistryService.DiscoverMCPServer:output_type -> api.agent.v1.MCPToolsReply
+	41, // 56: api.agent.v1.AgentRegistryService.TestMCPServer:output_type -> api.agent.v1.StatusReply
+	10, // 57: api.agent.v1.AgentRegistryService.SetMCPServerStatus:output_type -> api.agent.v1.SetMCPServerStatusReply
+	12, // 58: api.agent.v1.AgentRegistryService.ReviewMCPServer:output_type -> api.agent.v1.ReviewMCPServerReply
+	8,  // 59: api.agent.v1.AgentRegistryService.ListMCPTools:output_type -> api.agent.v1.MCPToolsReply
+	14, // 60: api.agent.v1.AgentRegistryService.ListMCPConnections:output_type -> api.agent.v1.ListMCPConnectionsReply
+	2,  // 61: api.agent.v1.AgentRegistryService.ConnectMCPServer:output_type -> api.agent.v1.MCPConnection
+	41, // 62: api.agent.v1.AgentRegistryService.DisconnectMCPServer:output_type -> api.agent.v1.StatusReply
+	20, // 63: api.agent.v1.AgentRegistryService.ListSkills:output_type -> api.agent.v1.ListSkillsReply
+	17, // 64: api.agent.v1.AgentRegistryService.CreateSkill:output_type -> api.agent.v1.Skill
+	17, // 65: api.agent.v1.AgentRegistryService.GetSkill:output_type -> api.agent.v1.Skill
+	17, // 66: api.agent.v1.AgentRegistryService.UpdateSkill:output_type -> api.agent.v1.Skill
+	41, // 67: api.agent.v1.AgentRegistryService.DeleteSkill:output_type -> api.agent.v1.StatusReply
+	18, // 68: api.agent.v1.AgentRegistryService.AddSkillVersion:output_type -> api.agent.v1.SkillVersion
+	27, // 69: api.agent.v1.AgentRegistryService.ReviewSkill:output_type -> api.agent.v1.SkillReviewReply
+	27, // 70: api.agent.v1.AgentRegistryService.ReviewSkillVersion:output_type -> api.agent.v1.SkillReviewReply
+	31, // 71: api.agent.v1.AgentRegistryService.ListAgentTools:output_type -> api.agent.v1.ListAgentToolsReply
+	34, // 72: api.agent.v1.AgentRegistryService.ListModels:output_type -> api.agent.v1.ListModelsReply
+	32, // 73: api.agent.v1.AgentRegistryService.CreateModel:output_type -> api.agent.v1.Model
+	32, // 74: api.agent.v1.AgentRegistryService.UpdateModel:output_type -> api.agent.v1.Model
+	41, // 75: api.agent.v1.AgentRegistryService.DeleteModel:output_type -> api.agent.v1.StatusReply
+	40, // 76: api.agent.v1.AgentRegistryService.ProbeModels:output_type -> api.agent.v1.ProbeModelsReply
+	50, // [50:77] is the sub-list for method output_type
+	23, // [23:50] is the sub-list for method input_type
 	23, // [23:23] is the sub-list for extension type_name
 	23, // [23:23] is the sub-list for extension extendee
 	0,  // [0:23] is the sub-list for field type_name
@@ -3274,14 +3825,15 @@ func file_agent_v1_registry_proto_init() {
 	file_agent_v1_registry_proto_msgTypes[6].OneofWrappers = []any{}
 	file_agent_v1_registry_proto_msgTypes[7].OneofWrappers = []any{}
 	file_agent_v1_registry_proto_msgTypes[9].OneofWrappers = []any{}
-	file_agent_v1_registry_proto_msgTypes[37].OneofWrappers = []any{}
+	file_agent_v1_registry_proto_msgTypes[35].OneofWrappers = []any{}
+	file_agent_v1_registry_proto_msgTypes[36].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_registry_proto_rawDesc), len(file_agent_v1_registry_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   39,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

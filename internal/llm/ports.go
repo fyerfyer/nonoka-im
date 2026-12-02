@@ -2,18 +2,9 @@ package llm
 
 import (
 	"context"
-	"errors"
-	"sync"
-	"time"
 
 	"nonoka-im/internal/agent/domain"
 	"nonoka-im/internal/audit"
-)
-
-var (
-	ErrInvalidInput = errors.New("invalid model input")
-	ErrForbidden    = errors.New("platform admin required")
-	ErrNotFound     = errors.New("model not found")
 )
 
 // Store is the persistence surface owned by this package. The platform data
@@ -21,31 +12,18 @@ var (
 type Store interface {
 	ListModels(ctx context.Context, includeDisabled bool) ([]domain.Model, error)
 	GetModel(ctx context.Context, id uint64) (*domain.Model, error)
-	GetModelByKey(ctx context.Context, modelKey string) (*domain.Model, error)
-	UpsertModels(ctx context.Context, models []domain.Model) error
-	UpdateModelRouting(ctx context.Context, id uint64, modelKey, provider, gatewayModelKey string) error
-	MergeModel(ctx context.Context, fromID, toID uint64) error
-	UpdateModelCuration(ctx context.Context, id uint64, curation domain.ModelCuration) (*domain.Model, error)
-
-	GetAgentGatewayKey(ctx context.Context, agentID int64) (*domain.AgentGatewayKey, error)
-	UpsertAgentGatewayKey(ctx context.Context, key domain.AgentGatewayKey) error
-	SetAgentGatewayKeyStatus(ctx context.Context, agentID int64, status, lastErr string) error
-	SetAgentGatewayKeySynced(ctx context.Context, agentID int64, specHash string) error
-	DeleteAgentGatewayKey(ctx context.Context, agentID int64) error
-
-	GetPlatformGatewayKey(ctx context.Context, kind string) (*domain.PlatformGatewayKey, error)
-	UpsertPlatformGatewayKey(ctx context.Context, key domain.PlatformGatewayKey) error
-
-	EnqueueGatewayKeyCleanup(ctx context.Context, cleanup domain.GatewayKeyCleanup) error
-	DueGatewayKeyCleanups(ctx context.Context, limit int) ([]domain.GatewayKeyCleanup, error)
-	CompleteGatewayKeyCleanup(ctx context.Context, virtualKeyID string) error
-	FailGatewayKeyCleanup(ctx context.Context, virtualKeyID string, attempts int, next time.Time, lastErr string) error
+	GetModelByProviderKey(ctx context.Context, provider, modelKey string) (*domain.Model, error)
+	CreateModel(ctx context.Context, model domain.Model) (*domain.Model, error)
+	UpdateModel(ctx context.Context, id uint64, update domain.ModelUpdate) (*domain.Model, error)
+	DeleteModel(ctx context.Context, id uint64) error
+	ModelReferenceCount(ctx context.Context, id uint64) (int64, error)
 }
 
-// Sealer encrypts gateway credentials at rest.
-type Sealer interface {
-	Seal(plain string) (string, error)
-	Open(sealed string) (string, error)
+// KeyResolver resolves a key_ref (normally an environment variable name) to a
+// provider credential. It returns false when the reference is not configured.
+// The value is never logged or returned by the management API.
+type KeyResolver interface {
+	Resolve(ref string) (string, bool)
 }
 
 // Authorizer is the narrow platform-admin check.
@@ -54,50 +32,22 @@ type Authorizer interface {
 	SetPlatformAdmin(ctx context.Context, userID int64, enabled bool) error
 }
 
-// Gateway is the Bifrost control-plane client surface. It is nil when no
-// Bifrost instance is configured; runtime resolution then fails closed.
-type Gateway interface {
-	CreateVirtualKey(ctx context.Context, spec VirtualKeySpec) (*VirtualKey, error)
-	UpdateVirtualKey(ctx context.Context, id string, spec VirtualKeySpec, active bool) error
-	DeleteVirtualKey(ctx context.Context, id string) error
-	EnsureCustomer(ctx context.Context, spec CustomerSpec) (string, error)
-	ListGatewayModels(ctx context.Context, virtualKey string) ([]GatewayModel, error)
-}
-
-// Config is the platform gateway policy. Zero values disable the corresponding
-// safety limit.
-type Config struct {
-	BaseURL             string
-	AgentMonthlyBudget  float64
-	GlobalMonthlyBudget float64
-	AgentRequestPerMin  int
-	AgentTokensPerMin   int
-	PlaygroundKeyName   string
-	CustomerName        string
-}
-
 type Service struct {
-	Store   Store
-	Sealer  Sealer
-	Authz   Authorizer
-	Gateway Gateway
-	Config  Config
-	Audit   *audit.Service
-
-	customerMu    sync.Mutex
-	customerID    string
-	customerReady bool
+	Store  Store
+	Authz  Authorizer
+	Keys   KeyResolver
+	Config Config
+	Audit  *audit.Service
 }
 
-func NewService(store Store, sealer Sealer, authz Authorizer, gateway Gateway, cfg Config) *Service {
-	if cfg.PlaygroundKeyName == "" {
-		cfg.PlaygroundKeyName = "nonoka-playground"
+func NewService(store Store, authz Authorizer, keys KeyResolver, cfg Config) *Service {
+	if keys == nil {
+		keys = EnvKeyResolver{}
 	}
-	if cfg.CustomerName == "" {
-		cfg.CustomerName = "nonoka"
+	if cfg.Seed.MaxTokensField == "" {
+		cfg.Seed.MaxTokensField = domain.MaxTokensFieldMaxTokens
 	}
-	cfg.BaseURL = trimBaseURL(cfg.BaseURL)
-	return &Service{Store: store, Sealer: sealer, Authz: authz, Gateway: gateway, Config: cfg}
+	return &Service{Store: store, Authz: authz, Keys: keys, Config: cfg}
 }
 
 func (s *Service) requireAdmin(ctx context.Context, userID int64) error {

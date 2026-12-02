@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,9 @@ const (
 	queuedPollLimit   = 64
 	seedBatchSize     = 1000
 	identityBatchSize = 500
+
+	usageModelKey = "deepseek-chat"
+	usageProvider = "deepseek"
 )
 
 func runEnqueue(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Store, bench benchIdentity, rep *report) error {
@@ -203,6 +207,138 @@ func runPoll(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Stor
 		return fmt.Errorf("all %d polls returned no runs while %d rows are queued", cfg.polls, rep.QueueDepth)
 	}
 	return nil
+}
+
+// runUsage measures the settlement path: one Store.RecordUsageEvent per model
+// turn. The scenario seeds identities and queued runs before the measured
+// window, then records events with unique (run_id, attempt_id, step) keys and
+// verifies the seeded agent_runs rows received their token totals.
+func runUsage(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Store, bench benchIdentity, rep *report) error {
+	seedStart := time.Now()
+	if err := seedIdentities(ctx, db, bench, cfg.runs, cfg.hotAgent); err != nil {
+		return fmt.Errorf("seed users and agents: %w", err)
+	}
+	ids, err := seedQueuedRuns(ctx, db, bench, cfg.runs, cfg.hotAgent)
+	if err != nil {
+		return fmt.Errorf("seed queued runs: %w", err)
+	}
+	rep.SeedMS = durationMS(time.Since(seedStart))
+	if len(ids) != cfg.runs {
+		return fmt.Errorf("seeded %d run ids, want %d", len(ids), cfg.runs)
+	}
+
+	steps := cfg.steps
+	if steps < 1 {
+		steps = 1
+	}
+	ops := cfg.runs * steps
+	day := time.Now()
+	attemptPrefix := "bench-" + bench.id + "-"
+	var recorded, duplicates, expectedTokens atomic.Int64
+
+	m := runConcurrent(ctx, ops, cfg.concurrency, func(ctx context.Context, i int) error {
+		runIndex := i / steps
+		ev := domain.UsageEvent{
+			RunID:        ids[runIndex],
+			AttemptID:    attemptPrefix + strconv.Itoa(runIndex),
+			Step:         i%steps + 1,
+			AgentID:      bench.agentID(runIndex, cfg.hotAgent),
+			ActorUserID:  bench.actorID(runIndex),
+			Topic:        bench.topic("r", runIndex),
+			ModelKey:     usageModelKey,
+			Provider:     usageProvider,
+			InputTokens:  900 + i%101,
+			OutputTokens: 300 + i%37,
+			CostUSD:      0.0021,
+		}
+		inserted, err := store.RecordUsageEvent(ctx, day, ev)
+		if err != nil {
+			return err
+		}
+		if !inserted {
+			duplicates.Add(1)
+			return nil
+		}
+		recorded.Add(1)
+		expectedTokens.Add(int64(ev.InputTokens + ev.OutputTokens))
+		return nil
+	})
+	m.apply(rep)
+	rep.Interrupted = ctx.Err() != nil
+	rep.UsageEvents = recorded.Load()
+	rep.UsageDuplicates = duplicates.Load()
+	if m.elapsed > 0 {
+		rep.ThroughputPerSec = float64(rep.UsageEvents) / m.elapsed.Seconds()
+	}
+
+	verifyCtx, verifyCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	rowsUpdated, tokensWritten, modelKeyRuns, verifyErr := verifyUsageRuns(verifyCtx, db, ids)
+	verifyCancel()
+	if verifyErr != nil {
+		if ctx.Err() == nil {
+			return fmt.Errorf("verify usage: %w", verifyErr)
+		}
+		rep.ErrorSamples = append(rep.ErrorSamples, fmt.Sprintf("verify after interrupt: %v", verifyErr))
+	}
+	rep.RowsUpdated = rowsUpdated
+
+	if rep.Interrupted {
+		return nil
+	}
+	if rep.Errors != 0 {
+		return fmt.Errorf("%d usage operations failed", rep.Errors)
+	}
+	if m.completed != int64(ops) {
+		return fmt.Errorf("completed %d/%d usage events", m.completed, ops)
+	}
+	if rep.UsageDuplicates != 0 {
+		return fmt.Errorf("%d usage events collided with an existing (run_id, attempt_id, step)", rep.UsageDuplicates)
+	}
+	if rep.UsageEvents != int64(ops) {
+		return fmt.Errorf("recorded %d/%d usage events", rep.UsageEvents, ops)
+	}
+	if rowsUpdated != int64(cfg.runs) {
+		return fmt.Errorf("agent_runs has %d/%d rows with usage totals", rowsUpdated, cfg.runs)
+	}
+	if tokensWritten != expectedTokens.Load() {
+		return fmt.Errorf("agent_runs total_tokens = %d, want %d", tokensWritten, expectedTokens.Load())
+	}
+	if modelKeyRuns != int64(cfg.runs) {
+		return fmt.Errorf("agent_runs has %d/%d rows with a model_key", modelKeyRuns, cfg.runs)
+	}
+	return nil
+}
+
+// verifyUsageRuns reads the seeded run rows back and returns how many received
+// token totals, the summed total_tokens and how many recorded a model_key. It
+// runs outside the measured phase.
+func verifyUsageRuns(ctx context.Context, db *gorm.DB, ids []uint64) (rowsUpdated, tokens, modelKeys int64, err error) {
+	const verifyBatch = 1000
+	for start := 0; start < len(ids); start += verifyBatch {
+		end := start + verifyBatch
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var row struct {
+			RowsUpdated int64 `gorm:"column:rows_updated"`
+			Tokens      int64 `gorm:"column:tokens"`
+			ModelKeys   int64 `gorm:"column:model_keys"`
+		}
+		err = db.WithContext(ctx).Model(&benchRun{}).
+			Select(`
+				count(*) FILTER (WHERE total_tokens > 0) AS rows_updated,
+				COALESCE(sum(total_tokens), 0) AS tokens,
+				count(*) FILTER (WHERE model_key <> '') AS model_keys`).
+			Where("id IN ?", ids[start:end]).
+			Scan(&row).Error
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		rowsUpdated += row.RowsUpdated
+		tokens += row.Tokens
+		modelKeys += row.ModelKeys
+	}
+	return rowsUpdated, tokens, modelKeys, nil
 }
 
 func claimRun(ctx context.Context, store *agentdata.Store, id uint64, withQuota bool) (*domain.AgentRun, bool, error) {

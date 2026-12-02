@@ -3,24 +3,19 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowUpRight,
-  Bot,
   Cpu,
-  ExternalLink,
   Network,
   RefreshCw,
+  Server,
   ShieldAlert,
 } from "lucide-react";
 import { agentApi } from "@/lib/api/agents";
 import { approvalsQuery, catalogQuery } from "@/lib/queries/agents";
 import { gatewaysQuery } from "@/lib/queries/system";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { formatTime } from "@/components/agents/agent-utils";
-
-const BIFROST_DASHBOARD_URL =
-  process.env.NEXT_PUBLIC_BIFROST_DASHBOARD_URL || "http://localhost:8088";
 
 export function AdminOverview() {
   const gateways = useQuery(gatewaysQuery);
@@ -33,7 +28,20 @@ export function AdminOverview() {
   });
 
   const models = catalog.data?.models ?? [];
-  const enabledModels = models.filter((model) => model.enabled && model.curated);
+  const enabledModels = models.filter((model) => model.enabled);
+  const curatedModels = models.filter((model) => model.enabled && model.curated);
+  const providers = Array.from(
+    new Set(models.map((model) => model.provider).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  const providerStats = providers.map((provider) => ({
+    provider,
+    enabled: models.filter(
+      (model) => model.provider === provider && model.enabled
+    ).length,
+  }));
+  const missingKeys = catalog.data?.canManageModels
+    ? models.filter((model) => !model.keyConfigured)
+    : [];
   const gatewayNodes = gateways.data?.gateways ?? [];
   const connections = gatewayNodes.reduce(
     (total, node) => total + node.connections,
@@ -53,7 +61,7 @@ export function AdminOverview() {
     {
       label: "Enabled models",
       value: String(enabledModels.length),
-      hint: `${models.length} total in catalog`,
+      hint: `${models.length} total · ${curatedModels.length} curated`,
       icon: Cpu,
       tone: "default",
     },
@@ -115,26 +123,15 @@ export function AdminOverview() {
               {gateways.data ? ` · TTL ${gateways.data.nodeTtlSeconds}s` : ""}
             </p>
           </div>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void gateways.refetch()}
-              disabled={gateways.isFetching}
-            >
-              <RefreshCw className={cn(gateways.isFetching && "animate-spin")} />
-              Refresh
-            </Button>
-            <a
-              href={BIFROST_DASHBOARD_URL}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              <ExternalLink />
-              Bifrost
-            </a>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void gateways.refetch()}
+            disabled={gateways.isFetching}
+          >
+            <RefreshCw className={cn(gateways.isFetching && "animate-spin")} />
+            Refresh
+          </Button>
         </div>
 
         {gateways.isError ? (
@@ -202,37 +199,76 @@ export function AdminOverview() {
 
       <section className="grid gap-3 lg:grid-cols-2">
         <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <Bot className="h-4 w-4 text-primary" />
-              Model catalog
-            </h2>
-            <a
-              href={BIFROST_DASHBOARD_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-primary hover:underline"
-            >
-              Manage in Bifrost <ArrowUpRight className="inline h-3 w-3" />
-            </a>
-          </div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Server className="h-4 w-4 text-primary" />
+            Providers
+          </h2>
           <p className="mt-2 text-xs text-muted-foreground">
-            Provider keys, routing and budgets live in Bifrost. This workspace
-            only curates which synced models agents may use.
+            Direct OpenAI-compatible endpoints configured in the model catalog.
+            Provider keys are referenced by environment variable and never
+            displayed.
           </p>
+          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <p className="text-lg font-semibold">{providers.length}</p>
+              <p className="text-[10px] text-muted-foreground">providers</p>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <p className="text-lg font-semibold">{enabledModels.length}</p>
+              <p className="text-[10px] text-muted-foreground">
+                enabled models
+              </p>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <p
+                className={cn(
+                  "text-lg font-semibold",
+                  missingKeys.length > 0 && "text-warning"
+                )}
+              >
+                {missingKeys.length}
+              </p>
+              <p className="text-[10px] text-muted-foreground">missing keys</p>
+            </div>
+          </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {enabledModels.slice(0, 8).map((model) => (
-              <Badge key={model.id} variant="secondary" className="text-[10px]">
-                {model.icon ? `${model.icon} ` : ""}
-                {model.displayName || model.modelKey}
+            {providerStats.map((item) => (
+              <Badge
+                key={item.provider}
+                variant="secondary"
+                className="text-[10px]"
+              >
+                {item.provider}
+                <span className="text-muted-foreground">
+                  · {item.enabled} enabled
+                </span>
               </Badge>
             ))}
-            {enabledModels.length === 0 && (
+            {providerStats.length === 0 && (
               <span className="text-xs text-muted-foreground">
-                No curated models yet.
+                No providers configured yet.
               </span>
             )}
           </div>
+          <p
+            className={cn(
+              "mt-3 text-[11px]",
+              missingKeys.length > 0
+                ? "text-warning"
+                : "text-muted-foreground"
+            )}
+          >
+            {missingKeys.length > 0
+              ? `Key reference missing for ${missingKeys
+                  .slice(0, 4)
+                  .map((model) => model.displayName || model.modelKey)
+                  .join(", ")}${
+                  missingKeys.length > 4
+                    ? ` and ${missingKeys.length - 4} more`
+                    : ""
+                }.`
+              : "All catalog key references resolve in the platform environment."}
+          </p>
         </div>
 
         <div className="rounded-xl border bg-card p-4">
@@ -240,11 +276,11 @@ export function AdminOverview() {
           <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
             <li className="flex items-start gap-2">
               <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
-              Configure provider credentials and budgets in Bifrost.
+              Register provider endpoints and key references under Models.
             </li>
             <li className="flex items-start gap-2">
               <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
-              Sync the catalog, then enable and curate the models agents can use.
+              Enable and curate the models agents can select.
             </li>
             <li className="flex items-start gap-2">
               <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />

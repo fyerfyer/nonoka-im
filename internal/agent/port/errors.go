@@ -72,7 +72,10 @@ func Classify(err error) (ErrorClass, bool) {
 	case errors.As(err, new(*domain.BudgetError)):
 		return ClassBudget, false
 	case errors.As(err, new(*domain.RateLimitError)):
-		return ClassRateLimit, false
+		// The transport retries short 429s already. If it still fails, requeue
+		// the run after Retry-After instead of burning the attempt as a
+		// permanent failure.
+		return ClassRateLimit, true
 	case errors.Is(err, ErrAuthDenied):
 		return ClassAuthDenied, false
 	case errors.Is(err, ErrInvalidConfig):
@@ -88,7 +91,7 @@ func Classify(err error) (ErrorClass, bool) {
 
 func retryableClass(class ErrorClass) bool {
 	switch class {
-	case ClassTransientInfra, ClassModel, ClassTool, ClassTimeout:
+	case ClassTransientInfra, ClassModel, ClassTool, ClassTimeout, ClassRateLimit:
 		return true
 	default:
 		// Unknown/internal/config/auth/cancel/side-effect failures must not be

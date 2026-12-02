@@ -9,10 +9,11 @@ import (
 	"nonoka-im/internal/agent/port"
 )
 
-// ResolveForRun returns the runtime endpoint for a published agent run. It
-// fails closed when the model is not curated/enabled or when the required
-// virtual key is unavailable.
+// ResolveForRun returns the direct OpenAI-compatible endpoint for one
+// published agent run. It fails closed when the model is disabled/uncurated,
+// when its base URL is missing, or when the referenced provider key is absent.
 func (s *Service) ResolveForRun(ctx context.Context, agentID, modelID int64) (port.ModelEndpoint, error) {
+	_ = agentID // kept for the executor contract and future per-agent credentials
 	model, err := s.Lookup(ctx, modelID)
 	if err != nil {
 		return port.ModelEndpoint{}, err
@@ -23,21 +24,20 @@ func (s *Service) ResolveForRun(ctx context.Context, agentID, modelID int64) (po
 	if !model.Curated {
 		return port.ModelEndpoint{}, fmt.Errorf("%w: model %q is not curated", domain.ErrModelNotCurated, model.ModelKey)
 	}
-	key, err := s.agentKeyValue(ctx, agentID)
+	baseURL := strings.TrimRight(strings.TrimSpace(model.BaseURL), "/")
+	if baseURL == "" {
+		return port.ModelEndpoint{}, fmt.Errorf("%w: model %q has no base URL", ErrInvalidInput, model.ModelKey)
+	}
+	apiKey, err := s.resolveKey(model.KeyRef)
 	if err != nil {
 		return port.ModelEndpoint{}, err
 	}
-	baseURL := strings.TrimRight(s.Config.BaseURL, "/")
-	if baseURL == "" {
-		return port.ModelEndpoint{}, fmt.Errorf("%w: Bifrost URL is not configured", ErrInvalidInput)
-	}
-	if !strings.HasSuffix(baseURL, "/v1") {
-		baseURL += "/v1"
-	}
 	return port.ModelEndpoint{
-		BaseURL: baseURL, VirtualKey: key, Model: model.ModelKey, ModelKey: model.ModelKey,
-		ModelID: model.ID, Provider: model.Provider, MaxTokens: model.MaxOutputTokens, ContextWindow: model.ContextWindow,
-		SupportsVision: model.SupportsVision, InputPricePerMTok: model.InputPricePerMTok,
+		BaseURL: baseURL, APIKey: apiKey, Model: model.ModelKey, ModelKey: model.ModelKey,
+		ModelID: model.ID, Provider: model.Provider, MaxTokens: model.MaxOutputTokens,
+		ContextWindow: model.ContextWindow, MaxTokensField: model.MaxTokensField,
+		ReasoningEffort: model.ReasoningEffort,
+		SupportsVision:  model.SupportsVision, InputPricePerMTok: model.InputPricePerMTok,
 		OutputPricePerMTok: model.OutputPricePerMTok,
 	}, nil
 }

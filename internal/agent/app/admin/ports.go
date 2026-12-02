@@ -128,13 +128,6 @@ type ModelCatalog interface {
 	Lookup(ctx context.Context, modelID int64) (*domain.Model, error)
 }
 
-// GatewayKeys owns per-agent Bifrost virtual-key lifecycle.
-type GatewayKeys interface {
-	EnsureAgentKey(ctx context.Context, agentID int64, models []domain.Model) error
-	RevokeAgentKey(ctx context.Context, agentID int64) error
-	AgentKeyStatus(ctx context.Context, agentID int64) (string, error)
-}
-
 // Input is the transport-neutral agent draft request.
 type Input struct {
 	Name              string

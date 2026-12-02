@@ -1,20 +1,20 @@
-package llm
+package credential
 
 import (
 	"encoding/base64"
 	"fmt"
-
-	"nonoka-im/internal/agent/credential"
 )
 
-// EnvSealer implements Sealer using the shared agent credential key.
+// EnvSealer implements the credential Sealer interface using the deployment
+// AGENT_SECRET_KEY. Credentials are sealed with AES-256-GCM and base64 encoded
+// for storage in a text column.
 type EnvSealer struct{ Key []byte }
 
 func (s EnvSealer) Seal(plain string) (string, error) {
 	if len(s.Key) < 32 {
 		return "", fmt.Errorf("AGENT_SECRET_KEY must contain at least 32 bytes")
 	}
-	sealed, err := credential.Seal(s.Key, []byte(plain))
+	sealed, err := Seal(s.Key, []byte(plain))
 	if err != nil {
 		return "", err
 	}
@@ -29,7 +29,7 @@ func (s EnvSealer) Open(sealed string) (string, error) {
 	if len(s.Key) < 32 {
 		return "", fmt.Errorf("AGENT_SECRET_KEY must contain at least 32 bytes")
 	}
-	plain, err := credential.Open(s.Key, raw)
+	plain, err := Open(s.Key, raw)
 	if err != nil {
 		return "", err
 	}
