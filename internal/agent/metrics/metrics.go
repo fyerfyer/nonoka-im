@@ -31,6 +31,10 @@ type Metrics struct {
 	QueueWait              prometheus.Histogram
 	RunFailuresTotal       *prometheus.CounterVec
 	MCPServerUp            *prometheus.GaugeVec
+	MCPInflight            *prometheus.GaugeVec
+	MCPCallsTotal          *prometheus.CounterVec
+	MCPCallDuration        *prometheus.HistogramVec
+	MCPCircuitOpen         *prometheus.GaugeVec
 	ClaimBatchSize         prometheus.Histogram
 	ClaimBatchDuration     prometheus.Histogram
 	ProviderRequestsTotal  *prometheus.CounterVec
@@ -122,6 +126,22 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_server_up",
 			Help: "MCP server health (1 healthy, 0 unhealthy/needs_auth).",
 		}, []string{"server"}),
+		MCPInflight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_inflight_calls",
+			Help: "In-flight MCP tool calls by server.",
+		}, []string{"server"}),
+		MCPCallsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_calls_total",
+			Help: "MCP tool calls by server and terminal status.",
+		}, []string{"server", "status"}),
+		MCPCallDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_call_duration_seconds",
+			Help: "MCP tool call duration by server.", Buckets: prometheus.ExponentialBuckets(0.01, 2, 12),
+		}, []string{"server"}),
+		MCPCircuitOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka", Subsystem: "agent", Name: "mcp_circuit_open",
+			Help: "Per-server MCP circuit breaker state (1 open, 0 closed).",
+		}, []string{"server"}),
 		ClaimBatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "claim_batch_size",
 			Help: "Number of runs claimed in one transaction.", Buckets: []float64{1, 2, 4, 8, 16, 32, 64},
@@ -151,7 +171,8 @@ func New() *Metrics {
 		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueWait, m.RunFailuresTotal,
-		m.MCPServerUp, m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
+		m.MCPServerUp, m.MCPInflight, m.MCPCallsTotal, m.MCPCallDuration, m.MCPCircuitOpen,
+		m.ClaimBatchSize, m.ClaimBatchDuration, m.ProviderRequestsTotal,
 		m.ProviderRetriesTotal, m.ProviderLatency, m.RateLimitRejectedTotal)
 	return m
 }
@@ -228,6 +249,45 @@ func (m *Metrics) SetMCPHealth(server, status string) {
 		value = 1
 	}
 	m.MCPServerUp.WithLabelValues(server).Set(value)
+}
+
+// IncMCPInflight records one started MCP tool call.
+func (m *Metrics) IncMCPInflight(server string) {
+	if m == nil {
+		return
+	}
+	m.MCPInflight.WithLabelValues(server).Inc()
+}
+
+// DecMCPInflight records one finished MCP tool call.
+func (m *Metrics) DecMCPInflight(server string) {
+	if m == nil {
+		return
+	}
+	m.MCPInflight.WithLabelValues(server).Dec()
+}
+
+// ObserveMCPCall records one MCP tool call result. Labels stay bounded to the
+// server name and a small status set (ok, error, timeout, canceled, busy,
+// circuit_open).
+func (m *Metrics) ObserveMCPCall(server, status string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.MCPCallsTotal.WithLabelValues(server, status).Inc()
+	m.MCPCallDuration.WithLabelValues(server).Observe(seconds)
+}
+
+// SetMCPCircuitOpen records whether the per-server circuit is open.
+func (m *Metrics) SetMCPCircuitOpen(server string, open bool) {
+	if m == nil {
+		return
+	}
+	value := 0.0
+	if open {
+		value = 1
+	}
+	m.MCPCircuitOpen.WithLabelValues(server).Set(value)
 }
 
 // ObserveRunFailure records a terminal failure class/code.
