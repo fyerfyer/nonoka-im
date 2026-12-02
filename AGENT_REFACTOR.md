@@ -1,7 +1,7 @@
 # AGENT_REFACTOR — Agent 高并发与横向扩展
 
 Status: living document  
-Last updated: 2026-12-01  
+Last updated: 2026-12-02  
 Scope: `cmd/agent-worker`、`internal/agent`、`internal/realtime`、`internal/gateway`、`internal/llm`、`pkg/sdk`、`pkg/botsdk`、Kafka / PostgreSQL / Redis / OpenFGA / MCP 相关部署
 
 ---
@@ -629,7 +629,9 @@ Bifrost 移除后：
 - Provider：每 provider+baseURL+model 并发上限、最终 429/5xx circuit breaker、`Retry-After` 冷却；Eino 重试仍关闭。
 - Retention：终态 run 默认 180 天、usage ledger 365 天；支持 dry-run、NDJSON.gz 归档、usage 对账；分区阈值和 DDL 见 `docs/agent-retention.md`。
 - PgBouncer：`make db-budget` 核算连接预算；gateway/agent-worker 暴露 `sql.DBStats` pool 指标。
+- Bot SDK：`pkg/botsdk` 默认 tuned transport、可配置 retry/backoff、Stream stats、Webhook `MaxInFlight`；`pkg/sdk` 修复 heartbeat（seq 0）被 RunStream 去重丢弃的问题。
 - Bench：hot-agent c32 usage 从约 360/s、p99 502ms 提升到约 737/s、p99 264ms（本机 PostgreSQL，包含一次 flush，非生产 SLA）。
+- 验收：`make demo` + Playwright 完成注册、Agent 创建/发布、真实 DeepSeek 回复；DB 中 run 与 user/agent daily usage 一致。`make agent-replica-bench REPLICAS=2` 验证 64 分区 + 2 个 healthy agent-worker 副本及 consumer group 分配。
 
 ### Phase 3：P2 多租户 / 多集群
 
@@ -858,7 +860,11 @@ Bifrost 移除后：
 
 - `cmd/agent-bench/`
 - `scripts/agent-perf.sh`
+- `scripts/agent-replica-bench.sh`
+- `scripts/db-budget.sh`
 - `docs/agent-concurrency-2026-12.md`
+- `docs/agent-retention.md`
+- `docs/pgbouncer-sizing.md`
 - `AGENT_REFACTOR.md`
 
 ---
@@ -900,4 +906,4 @@ Bifrost 移除后：
 
 ## 15. 一句话
 
-Agent Worker 已能安全多副本；接下来先把 LLM 控制面从 Bifrost 收敛到 OpenAI-compatible direct provider，再补 GatewayRouter、Redis Cluster hash tag、Kafka 分区、PG retention、HTTP 连接池和 PgBouncer。单个热门 Agent 的并发仍由 per-agent 配额和 provider 限额决定，不能靠无限加 worker 解决。
+Agent Worker 已能安全多副本；GatewayRouter、Redis Cluster hash tag、Kafka 64 分区、HTTP 连接池、PG retention、usage buffer、runtime cache、maintenance leader、OpenFGA cache、provider/MCP capacity guard 和 PgBouncer 预算均已落地。单个热门 Agent 的并发仍由 per-agent 配额和 provider 限额决定，不能靠无限加 worker 解决。
