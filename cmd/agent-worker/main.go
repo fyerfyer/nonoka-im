@@ -245,6 +245,11 @@ func main() {
 	mcpProvider := &agentmcp.Provider{
 		Store: registry, Sealer: credential.EnvSealer{Key: sealKey}, Guard: agentmcp.NewGuardFromEnv(),
 		ToolGuard: az, IdleTTL: 10 * time.Minute, MaxClients: 64,
+		MaxConcurrentCalls:     envInt("MCP_MAX_CONCURRENT_CALLS", 64),
+		MaxConcurrentPerServer: envInt("MCP_MAX_CONCURRENT_PER_SERVER", 8),
+		CircuitFailures:        envInt("MCP_CIRCUIT_FAILURES", 5),
+		CircuitCooldown:        envDuration("MCP_CIRCUIT_COOLDOWN", 30*time.Second),
+		Metrics:                agentMetrics,
 	}
 	defer mcpProvider.Close()
 
@@ -268,6 +273,11 @@ func main() {
 			MaxRetries: envInt("LLM_RETRY_MAX", 2),
 			BaseDelay:  envDuration("LLM_RETRY_BASE_DELAY", 500*time.Millisecond),
 			MaxDelay:   envDuration("LLM_RETRY_MAX_DELAY", 8*time.Second),
+		},
+		ProviderCapacity: eino.ProviderCapacityConfig{
+			MaxConcurrency:  envInt("LLM_PROVIDER_MAX_CONCURRENCY", 64),
+			CircuitFailures: envInt("LLM_PROVIDER_CIRCUIT_FAILURES", 5),
+			CircuitCooldown: envDuration("LLM_PROVIDER_CIRCUIT_COOLDOWN", 30*time.Second),
 		},
 		MarkSideEffect: func(ctx context.Context, rc tools.RunContext) error {
 			ok, err := store.MarkRunSideEffect(ctx, rc.RunID, rc.AttemptID)
@@ -440,15 +450,47 @@ func main() {
 	}
 
 	if expected := int(bc.Data.Kafka.Partitions); expected > 0 {
+		strict := envBool("AGENT_KAFKA_STRICT_PARTITIONS", false)
+		if envBool("AGENT_KAFKA_ENSURE_TOPICS", false) {
+			replication := envInt("KAFKA_REPLICATION_FACTOR", 1)
+			topics := []string{bc.Data.Kafka.Topic}
+			dlq := bc.Data.Kafka.DlqTopic
+			if dlq == "" {
+				dlq = bc.Data.Kafka.Topic + "-dlq"
+			}
+			topics = append(topics, dlq)
+			if bc.Data.Kafka.GetDlqReplayEnabled() {
+				park := bc.Data.Kafka.GetDlqParkTopic()
+				if park == "" {
+					park = dlq + "-parked"
+				}
+				topics = append(topics, park)
+			}
+			ensureCtx, ensureCancel := context.WithTimeout(ctx, 20*time.Second)
+			for _, topic := range topics {
+				err := kafkax.EnsureTopicAtLeast(ensureCtx, bc.Data.Kafka.Brokers, kafkax.TopicSpec{
+					Topic: topic, Partitions: expected, ReplicationFactor: replication,
+				})
+				if err != nil {
+					logger.Log(log.LevelWarn, "msg", fmt.Sprintf("agent kafka topic ensure %s: %v", topic, err))
+				}
+			}
+			ensureCancel()
+		}
 		checkCtx, checkCancel := context.WithTimeout(ctx, 5*time.Second)
 		partitions, checkErr := kafkax.TopicPartitionCount(checkCtx, bc.Data.Kafka.Brokers, bc.Data.Kafka.Topic)
 		checkCancel()
 		if checkErr != nil {
 			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("kafka partition validation skipped for %s: %v", bc.Data.Kafka.Topic, checkErr))
 		} else if partitions < expected {
-			logger.Log(log.LevelError, "msg", fmt.Sprintf(
+			message := fmt.Sprintf(
 				"kafka topic %s has %d partitions but config expects %d; agent-worker replicas above that limit will sit idle",
-				bc.Data.Kafka.Topic, partitions, expected))
+				bc.Data.Kafka.Topic, partitions, expected)
+			if strict {
+				logger.Log(log.LevelError, "msg", message)
+				os.Exit(1)
+			}
+			logger.Log(log.LevelWarn, "msg", message)
 		}
 	}
 
