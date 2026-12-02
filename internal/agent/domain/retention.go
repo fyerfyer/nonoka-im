@@ -7,8 +7,8 @@ import "time"
 // conversation, while usage events outlive runs because they are the source of
 // truth for daily/monthly cost accounting.
 const (
-	DefaultRunRetentionDays   = 30
-	DefaultUsageRetentionDays = 180
+	DefaultRunRetentionDays   = 180
+	DefaultUsageRetentionDays = 365
 	DefaultRetentionBatchSize = 500
 	MaxRetentionBatchSize     = 5000
 )

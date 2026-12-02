@@ -20,6 +20,7 @@ import (
 	"nonoka-im/internal/agent/credential"
 	"nonoka-im/internal/agent/domain"
 	"nonoka-im/internal/agent/mcp"
+	"nonoka-im/internal/agent/runtimecache"
 	"nonoka-im/internal/alert"
 	"nonoka-im/internal/audit"
 	"nonoka-im/internal/authz"
@@ -45,6 +46,7 @@ import (
 	"nonoka-im/internal/messaging"
 	"nonoka-im/internal/messaging/im"
 	"nonoka-im/internal/metrics"
+	"nonoka-im/internal/metrics/dbpool"
 	"nonoka-im/internal/realtime"
 	"nonoka-im/internal/server"
 	"nonoka-im/internal/service"
@@ -75,7 +77,8 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	kafkaConfig := provideKafkaConfig(confData)
 	kafkaProducer := gateway.NewKafkaProducer(kafkaConfig, logger)
 	domainProducer := gateway.NewDomainProducer(kafkaProducer)
-	openFGA, err := authz.NewOpenFGAFromEnv()
+	metrics := provideMetrics(dataData)
+	openFGA, err := provideOpenFGA(dataData, metrics)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -87,7 +90,6 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	}
 	fileStore := provideFileStore(database)
 	fileService := provideIMFileService(fileStore, openFGA)
-	metrics := provideMetrics()
 	messageService := provideIMMessageService(domainProducer, openFGA, fileService, logger, metrics)
 	store, err := provideMessageStorage(database, search, logger, metrics)
 	if err != nil {
@@ -148,8 +150,9 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	limiter := provideBotRateLimiter(universalClient)
 	botHTTP := provideBotHTTP(appService, appAuthService, deliveryService, streamService, reader, sender, limiter, logger)
 	agentdataStore := agentdata.NewStore(db)
-	llmService := provideModelService(platformdataStore, openFGA, auditService)
-	agentService := provideAgentAdminService(agentdataStore, platformdataStore, llmService, openFGA, groupRepo, authRepo, auditService, logger)
+	invalidator := provideRuntimeInvalidator(universalClient, logger)
+	llmService := provideModelService(platformdataStore, openFGA, auditService, invalidator)
+	agentService := provideAgentAdminService(agentdataStore, platformdataStore, llmService, openFGA, groupRepo, authRepo, auditService, invalidator, logger)
 	runBroadcaster, cleanup4, err := provideRunEventBroadcaster(universalClient, dispatch, logger)
 	if err != nil {
 		cleanup3()
@@ -159,7 +162,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	}
 	runService := provideAgentRunService(agentdataStore, openFGA, universalClient, runBroadcaster)
 	approvalService := provideAgentApprovalService(agentdataStore, openFGA, auditService, metrics)
-	mcpService := provideAgentMCPService(platformdataStore, openFGA, auditService, logger)
+	mcpService := provideAgentMCPService(platformdataStore, openFGA, auditService, invalidator, logger)
 	skillService := provideAgentSkillService(platformdataStore, openFGA, auditService)
 	quotaService := provideQuotaService(agentdataStore, openFGA, auditService)
 	agentHTTP := service.NewAgentHTTP(agentService, runService, approvalService, mcpService, skillService, llmService, quotaService, auditService)
@@ -463,8 +466,51 @@ func provideIdempotency(d *data.Data) *httpapi.Idempotency {
 	return &httpapi.Idempotency{Store: platformdata.NewIdempotencyStore(d.DB()), LockTTL: 30 * time.Second}
 }
 
-func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, logger log.Logger) *admin.AgentService {
-	return admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
+func provideRuntimeInvalidator(redisClient redis.UniversalClient, logger log.Logger) *runtimecache.Invalidator {
+	return runtimecache.NewInvalidator(redisClient, nil, logger)
+}
+
+func provideOpenFGA(dataData *data.Data, processMetrics *metrics.Metrics) (*authz.OpenFGA, error) {
+	opts := authz.CacheOptions{
+		PositiveTTL: 30 * time.Second,
+		DenyTTL:     2 * time.Second,
+		MaxEntries:  100000,
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_TTL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil {
+			opts.PositiveTTL = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_DENY_TTL")); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil {
+			opts.DenyTTL = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_MAX_ENTRIES")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			opts.MaxEntries = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("OPENFGA_CACHE_DISABLED")); raw != "" {
+		opts.Disabled = raw == "1" || strings.EqualFold(raw, "true")
+	}
+	az, err := authz.NewOpenFGAFromEnvWithOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if dataData != nil && dataData.Redis != nil {
+		az.AttachInvalidationBus(context.Background(), authz.NewRedisInvalidationBus(dataData.Redis))
+	}
+	if processMetrics != nil {
+		_ = processMetrics.Registry().Register(az.Collector())
+	}
+	return az, nil
+}
+
+func provideAgentAdminService(store *agentdata.Store, platform *platformdata.Store, models *llm.Service, az *authz.OpenFGA, groups imdata.GroupRepo, users biz.AuthRepo, auditor *audit.Service, cache *runtimecache.Invalidator, logger log.Logger) *admin.AgentService {
+	svc := admin.NewAgentService(store, platform, models, az, groups, userDirectory{repo: users}, auditor, logger)
+	svc.Cache = cache
+	return svc
 }
 
 func provideAuditService(platform *platformdata.Store) *audit.Service {
@@ -593,9 +639,10 @@ func envString(key, fallback string) string {
 // provideModelService wires the direct-provider model catalog. Provider
 // credentials are resolved by key_ref at runtime; the gateway never stores or
 // serves key values.
-func provideModelService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service) *llm.Service {
+func provideModelService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, cache *runtimecache.Invalidator) *llm.Service {
 	svc := llm.NewService(platform, az, llm.EnvKeyResolver{}, llm.ConfigFromEnv())
 	svc.Audit = auditor
+	svc.Cache = cache
 	return svc
 }
 
@@ -677,13 +724,15 @@ func provideAgentApprovalService(store *agentdata.Store, az *authz.OpenFGA, audi
 	return svc
 }
 
-func provideAgentMCPService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, logger log.Logger) *admin.MCPService {
+func provideAgentMCPService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service, cache *runtimecache.Invalidator, logger log.Logger) *admin.MCPService {
 	sealKey, _ := credential.SealKeyFromEnv()
 	sealer := credential.EnvSealer{Key: sealKey}
 	discovery := &mcp.Provider{
 		Store: platform, Sealer: sealer, Guard: mcp.NewGuardFromEnv(),
 	}
-	return admin.NewMCPService(platform, az, discovery, sealer, auditor, logger)
+	svc := admin.NewMCPService(platform, az, discovery, sealer, auditor, logger)
+	svc.Cache = cache
+	return svc
 }
 
 func provideAgentSkillService(platform *platformdata.Store, az *authz.OpenFGA, auditor *audit.Service) *admin.SkillService {
@@ -698,8 +747,14 @@ func (u userDirectory) UserExists(ctx context.Context, userID int64) (bool, erro
 }
 
 // provideMetrics creates a Prometheus metrics collector.
-func provideMetrics() *metrics.Metrics {
-	return metrics.NewMetrics()
+func provideMetrics(dataData *data.Data) *metrics.Metrics {
+	m := metrics.NewMetrics()
+	if dataData != nil {
+		if sqlDB, err := dataData.DB().DB(); err == nil {
+			_ = dbpool.RegisterPoolMetrics(m.Registry(), sqlDB, "nonoka-im")
+		}
+	}
+	return m
 }
 
 // provideMetricsSlice wraps a single metrics collector into a slice so that

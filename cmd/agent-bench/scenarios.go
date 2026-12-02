@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"nonoka-im/internal/agent/app"
 	"nonoka-im/internal/agent/domain"
 	agentdata "nonoka-im/internal/data/agent"
 
@@ -235,6 +236,10 @@ func runUsage(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Sto
 	day := time.Now()
 	attemptPrefix := "bench-" + bench.id + "-"
 	var recorded, duplicates, expectedTokens atomic.Int64
+	var buffer *app.UsageBuffer
+	if cfg.buffer {
+		buffer = app.NewUsageBuffer(store, app.UsageBufferConfig{FlushInterval: time.Hour})
+	}
 
 	m := runConcurrent(ctx, ops, cfg.concurrency, func(ctx context.Context, i int) error {
 		runIndex := i / steps
@@ -251,7 +256,27 @@ func runUsage(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Sto
 			OutputTokens: 300 + i%37,
 			CostUSD:      0.0021,
 		}
-		inserted, err := store.RecordUsageEvent(ctx, day, ev)
+		var inserted bool
+		var err error
+		if buffer != nil {
+			inserted, err = store.RecordUsageLedger(ctx, day, ev)
+			if err == nil && inserted {
+				if aerr := buffer.AddBatch(ctx, []domain.UsageDelta{
+					{
+						Day: day, Scope: domain.QuotaScopeUser, ScopeKey: strconv.FormatInt(ev.ActorUserID, 10),
+						InputTokens: int64(ev.InputTokens), OutputTokens: int64(ev.OutputTokens), CostUSD: ev.CostUSD,
+					},
+					{
+						Day: day, Scope: domain.QuotaScopeAgent, ScopeKey: strconv.FormatInt(ev.AgentID, 10),
+						InputTokens: int64(ev.InputTokens), OutputTokens: int64(ev.OutputTokens), CostUSD: ev.CostUSD,
+					},
+				}); aerr != nil {
+					return aerr
+				}
+			}
+		} else {
+			inserted, err = store.RecordUsageEvent(ctx, day, ev)
+		}
 		if err != nil {
 			return err
 		}
@@ -263,6 +288,13 @@ func runUsage(ctx context.Context, cfg config, db *gorm.DB, store *agentdata.Sto
 		expectedTokens.Add(int64(ev.InputTokens + ev.OutputTokens))
 		return nil
 	})
+	if buffer != nil {
+		flushStart := time.Now()
+		if err := buffer.Flush(ctx); err != nil {
+			return fmt.Errorf("flush usage buffer: %w", err)
+		}
+		m.elapsed += time.Since(flushStart)
+	}
 	m.apply(rep)
 	rep.Interrupted = ctx.Err() != nil
 	rep.UsageEvents = recorded.Load()

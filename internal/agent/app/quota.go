@@ -338,13 +338,11 @@ func (s *QuotaService) RecordUsage(ctx context.Context, ev domain.UsageEvent) (b
 			InputTokens: int64(ev.InputTokens), OutputTokens: int64(ev.OutputTokens), CostUSD: ev.CostUSD,
 		},
 	}
-	for _, delta := range deltas {
-		if err := s.UsageBuffer.Add(ctx, delta); err != nil {
-			if s.Cfg.Metrics != nil {
-				s.Cfg.Metrics.ObserveUsageBufferOverflow()
-			}
-			return inserted, err
+	if err := s.UsageBuffer.AddBatch(ctx, deltas); err != nil {
+		if s.Cfg.Metrics != nil {
+			s.Cfg.Metrics.ObserveUsageBufferOverflow()
 		}
+		return inserted, fmt.Errorf("%w: usage buffer: %v", domain.ErrTransient, err)
 	}
 	return inserted, nil
 }

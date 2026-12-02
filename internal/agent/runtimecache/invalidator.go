@@ -30,6 +30,9 @@ func NewInvalidator(client redis.UniversalClient, cache *Cache, logger log.Logge
 	if client == nil && cache == nil {
 		return nil
 	}
+	if logger == nil {
+		logger = log.DefaultLogger
+	}
 	return &Invalidator{client: client, cache: cache, log: log.NewHelper(logger)}
 }
 

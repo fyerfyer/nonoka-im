@@ -60,6 +60,11 @@ search-reindex:
 agent-bench:
 	@./scripts/agent-perf.sh
 
+.PHONY: agent-replica-bench
+# start the scale stack with fake runtime and N agent-worker replicas
+agent-replica-bench:
+	@REPLICAS=$${REPLICAS:-4} ./scripts/agent-replica-bench.sh
+
 .PHONY: db-budget
 # check PostgreSQL pool budget across app replicas and print PgBouncer sizing
 db-budget:

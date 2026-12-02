@@ -123,31 +123,47 @@ func (b *UsageBuffer) Start(ctx context.Context) {
 // Add merges one delta. It only blocks when the pending map exceeds MaxPending
 // and a synchronous flush cannot make room.
 func (b *UsageBuffer) Add(ctx context.Context, delta domain.UsageDelta) error {
-	if b == nil {
+	return b.AddBatch(ctx, []domain.UsageDelta{delta})
+}
+
+// AddBatch merges a group of deltas as one atomic buffer update. Usage
+// settlement uses this for the user and agent rows so a failure cannot record
+// only half of one model call.
+func (b *UsageBuffer) AddBatch(ctx context.Context, deltas []domain.UsageDelta) error {
+	if b == nil || len(deltas) == 0 {
 		return nil
 	}
-	if delta.Scope == "" || delta.ScopeKey == "" {
-		return fmt.Errorf("%w: usage delta scope is required", ErrInvalidInput)
+	for _, delta := range deltas {
+		if delta.Scope == "" || delta.ScopeKey == "" {
+			return fmt.Errorf("%w: usage delta scope is required", ErrInvalidInput)
+		}
 	}
-	key := usageKey{day: delta.Day.Format("2006-01-02"), scope: delta.Scope, scopeKey: delta.ScopeKey}
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return ErrUsageBufferClosed
 	}
-	current, ok := b.pending[key]
-	if !ok {
-		current = domain.UsageDelta{Day: delta.Day, Scope: delta.Scope, ScopeKey: delta.ScopeKey}
+	for _, delta := range deltas {
+		key := usageKey{day: delta.Day.Format("2006-01-02"), scope: delta.Scope, scopeKey: delta.ScopeKey}
+		current, ok := b.pending[key]
+		if !ok {
+			current = domain.UsageDelta{Day: delta.Day, Scope: delta.Scope, ScopeKey: delta.ScopeKey}
+		}
+		current.InputTokens += delta.InputTokens
+		current.OutputTokens += delta.OutputTokens
+		current.CostUSD += delta.CostUSD
+		b.pending[key] = current
 	}
-	current.InputTokens += delta.InputTokens
-	current.OutputTokens += delta.OutputTokens
-	current.CostUSD += delta.CostUSD
-	b.pending[key] = current
 	size := len(b.pending)
 	b.mu.Unlock()
 
-	b.notify()
+	// Wake the flusher only when the batch threshold is reached. Waking on
+	// every Add would collapse the coalescing window to zero and put the hot
+	// row back on the request path.
+	if size >= b.cfg.BatchSize {
+		b.notify()
+	}
 	if size >= b.cfg.MaxPending {
 		if err := b.Flush(ctx); err != nil {
 			return fmt.Errorf("%w: %v", ErrUsageBufferFull, err)

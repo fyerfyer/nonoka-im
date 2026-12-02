@@ -133,6 +133,7 @@ func main() {
 		panic(err)
 	}
 	az.AttachInvalidationBus(ctx, authz.NewRedisInvalidationBus(dataLayer.Redis))
+	agentMetrics.Registry.MustRegister(az.Collector())
 	store := agentdata.NewStore(dataLayer.DB())
 	registry := platformdata.NewStore(dataLayer.DB())
 
@@ -449,6 +450,27 @@ func main() {
 					return err
 				},
 			},
+			{
+				Name: "agent-retention", Interval: envDuration("AGENT_RETENTION_INTERVAL", time.Hour), Timeout: 30 * time.Minute,
+				Run: func(ctx context.Context) error {
+					return runAgentRetention(ctx, store, agentMetrics, logger)
+				},
+			},
+			{
+				Name: "agent-usage-reconcile", Interval: 24 * time.Hour, Timeout: 30 * time.Minute,
+				Run: func(ctx context.Context) error {
+					if !envBool("AGENT_USAGE_RECONCILE_ENABLED", true) {
+						return nil
+					}
+					day := time.Now().AddDate(0, 0, -1)
+					result, err := store.ReconcileUsageDaily(ctx, time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local))
+					if err == nil {
+						logger.Log(log.LevelInfo, "msg", fmt.Sprintf("usage reconcile day=%s events=%d rows=%d tokens=%d/%d cost=%.6f",
+							result.Day.Format("2006-01-02"), result.Events, result.Rows, result.InputTokens, result.OutputTokens, result.CostUSD))
+					}
+					return err
+				},
+			},
 		},
 	}
 	if usageBuffer != nil {
@@ -610,4 +632,76 @@ func main() {
 		logger.Log(log.LevelError, "msg", fmt.Sprintf("agent worker: %v", err))
 		os.Exit(1)
 	}
+}
+
+// runAgentRetention performs bounded terminal-run and usage-event retention.
+// The maintenance runner already guarantees one replica at a time; this loop
+// drains several bounded batches so a large backlog does not take days.
+func runAgentRetention(ctx context.Context, store app.RetentionStore, metrics *agentmetrics.Metrics, logger log.Logger) error {
+	if !envBool("AGENT_RETENTION_ENABLED", true) {
+		return nil
+	}
+	batch := envInt("AGENT_RETENTION_BATCH", 1000)
+	if batch <= 0 {
+		batch = 1000
+	}
+	if batch > domain.MaxRetentionBatchSize {
+		batch = domain.MaxRetentionBatchSize
+	}
+	dryRun := envBool("AGENT_RETENTION_DRY_RUN", false)
+	includeTurns := envBool("AGENT_RETENTION_INCLUDE_TURNS", false)
+	var archive func(context.Context, domain.RetentionArchiveBatch) error
+	if dir := envString("AGENT_RETENTION_ARCHIVE_DIR", ""); dir != "" {
+		archive = app.NewFileArchiver(dir).Archive
+	}
+	if days := envInt("AGENT_RUN_RETENTION_DAYS", 180); days > 0 {
+		opts := domain.RunRetentionOptions{
+			Cutoff: time.Now().AddDate(0, 0, -days), BatchSize: batch,
+			DryRun: dryRun, IncludeTurns: includeTurns,
+		}
+		for pass := 0; pass < 100; pass++ {
+			result, err := store.DeleteExpiredTerminalRuns(ctx, opts, archive)
+			if err != nil {
+				return err
+			}
+			observeRetentionCounts(metrics, result.Counts)
+			logger.Log(log.LevelInfo, "msg", fmt.Sprintf(
+				"agent retention runs=%d steps=%d citations=%d invocations=%d approvals=%d checkpoints=%d turns=%d dry_run=%t",
+				result.Counts.Runs, result.Counts.RunSteps, result.Counts.RunCitations,
+				result.Counts.ToolInvocations, result.Counts.Approvals, result.Counts.Checkpoints,
+				result.Counts.Turns, result.DryRun))
+			if dryRun || result.Counts.Runs < int64(batch) {
+				break
+			}
+		}
+	}
+	if days := envInt("AGENT_USAGE_RETENTION_DAYS", 365); days > 0 {
+		cutoff := time.Now().AddDate(0, 0, -days)
+		for pass := 0; pass < 100; pass++ {
+			result, err := store.DeleteUsageEventsBefore(ctx, cutoff, batch, dryRun)
+			if err != nil {
+				return err
+			}
+			if metrics != nil {
+				metrics.ObserveRetentionDeleted("agent_usage_events", result.Events)
+			}
+			if dryRun || result.Events < int64(batch) {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func observeRetentionCounts(metrics *agentmetrics.Metrics, counts domain.RunRetentionCounts) {
+	if metrics == nil {
+		return
+	}
+	metrics.ObserveRetentionDeleted("agent_runs", counts.Runs)
+	metrics.ObserveRetentionDeleted("agent_run_steps", counts.RunSteps)
+	metrics.ObserveRetentionDeleted("agent_run_citations", counts.RunCitations)
+	metrics.ObserveRetentionDeleted("agent_tool_invocations", counts.ToolInvocations)
+	metrics.ObserveRetentionDeleted("agent_approvals", counts.Approvals)
+	metrics.ObserveRetentionDeleted("agent_checkpoints", counts.Checkpoints)
+	metrics.ObserveRetentionDeleted("agent_turns", counts.Turns)
 }

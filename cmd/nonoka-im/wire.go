@@ -333,7 +333,7 @@ func provideRuntimeInvalidator(redisClient redis.UniversalClient, logger log.Log
 	return runtimecache.NewInvalidator(redisClient, nil, logger)
 }
 
-func provideOpenFGA(dataData *data.Data) (*authz.OpenFGA, error) {
+func provideOpenFGA(dataData *data.Data, processMetrics *metrics.Metrics) (*authz.OpenFGA, error) {
 	opts := authz.CacheOptions{
 		PositiveTTL: 30 * time.Second,
 		DenyTTL:     2 * time.Second,
@@ -363,6 +363,9 @@ func provideOpenFGA(dataData *data.Data) (*authz.OpenFGA, error) {
 	}
 	if dataData != nil && dataData.Redis != nil {
 		az.AttachInvalidationBus(context.Background(), authz.NewRedisInvalidationBus(dataData.Redis))
+	}
+	if processMetrics != nil {
+		_ = processMetrics.Registry().Register(az.Collector())
 	}
 	return az, nil
 }

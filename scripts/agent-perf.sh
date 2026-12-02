@@ -137,6 +137,8 @@ run_case usage-distinct-c8        -mode=usage   -runs="$RUNS"     -concurrency=8
 run_case usage-distinct-c32       -mode=usage   -runs="$RUNS"     -concurrency=32
 run_case usage-hot-c8             -mode=usage   -runs="$HOT_RUNS" -concurrency=8  -hot-agent=true
 run_case usage-hot-c32            -mode=usage   -runs="$HOT_RUNS" -concurrency=32 -hot-agent=true
+run_case usage-hot-buffer-c8      -mode=usage   -runs="$HOT_RUNS" -concurrency=8  -hot-agent=true -buffer=true
+run_case usage-hot-buffer-c32     -mode=usage   -runs="$HOT_RUNS" -concurrency=32 -hot-agent=true -buffer=true
 run_case "poll-64-$POLL_RUNS"     -mode=poll    -runs="$POLL_RUNS" -polls="$POLL_POLLS" -concurrency="$POLL_CONCURRENCY"
 
 : > "$OUT_DIR/summary.jsonl"

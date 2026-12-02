@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	agentapp "nonoka-im/internal/agent/app"
 	"nonoka-im/internal/agent/domain"
+	"nonoka-im/internal/agent/port"
 	agentdata "nonoka-im/internal/data/agent"
 )
 
@@ -196,5 +198,63 @@ func TestQuota_BudgetBlocksBeforeModel(t *testing.T) {
 	var budgetErr *domain.BudgetError
 	if !errors.As(err, &budgetErr) || budgetErr.Metric != "cost" {
 		t.Fatalf("expected cost budget error, got %T %v", err, err)
+	}
+}
+
+func TestQuota_UsageBufferCountsPendingBeforeFlush(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+
+	store := agentdata.NewStore(ts.data.DB())
+	ctx := t.Context()
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	userID := int64(990501)
+	agentID := int64(990502)
+	topic := fmt.Sprintf("p2p_%d_%d", userID, agentID)
+
+	seed := &domain.AgentRun{
+		EventID: fmt.Sprintf("usage-buffer-%d", time.Now().UnixNano()), AgentID: agentID,
+		ActorUserID: userID, Topic: topic, MsgID: 1, TopicSeq: 1, Status: domain.RunQueued,
+	}
+	if _, err := store.EnqueueRun(ctx, seed); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	limits := domain.QuotaLimits{DailyTokens: 90}
+	quota := agentapp.NewQuotaService(store, agentapp.QuotaConfig{
+		User: limits, Agent: limits, UsageCacheTTL: time.Hour, MonthlyUsageCacheTTL: time.Hour,
+	})
+	buffer := agentapp.NewUsageBuffer(store, agentapp.UsageBufferConfig{FlushInterval: time.Hour})
+	quota.UsageBuffer = buffer
+
+	inserted, err := quota.RecordUsage(ctx, domain.UsageEvent{
+		RunID: seed.ID, AttemptID: "attempt-buffer", Step: 1, AgentID: agentID, ActorUserID: userID,
+		Topic: topic, ModelKey: "bench", Provider: "bench", InputTokens: 90, OutputTokens: 9, CostUSD: 0.01,
+	})
+	if err != nil || !inserted {
+		t.Fatalf("record usage: inserted=%v err=%v", inserted, err)
+	}
+
+	next := &domain.AgentRun{
+		EventID: fmt.Sprintf("usage-buffer-next-%d", time.Now().UnixNano()), AgentID: agentID,
+		ActorUserID: userID, Topic: topic, MsgID: 2, TopicSeq: 2, Status: domain.RunQueued,
+	}
+	guard, _, err := quota.BeginRun(ctx, next, port.ModelEndpoint{})
+	if err != nil {
+		t.Fatalf("begin run: %v", err)
+	}
+	if err := guard.BeforeModel(ctx, 1); err == nil {
+		t.Fatal("budget guard ignored buffered usage and allowed the next model call")
+	}
+
+	if err := buffer.Flush(ctx); err != nil {
+		t.Fatalf("flush buffer: %v", err)
+	}
+	usage, err := store.GetUsage(ctx, day, domain.QuotaScopeUser, fmt.Sprintf("%d", userID))
+	if err != nil {
+		t.Fatalf("get usage: %v", err)
+	}
+	if usage.InputTokens != 90 || usage.OutputTokens != 9 {
+		t.Fatalf("flushed usage = %+v", usage)
 	}
 }

@@ -8,9 +8,9 @@ because cost reporting must outlive the run rows it describes.
 
 | Data | Default | Notes |
 | --- | --- | --- |
-| Terminal runs (`completed` / `failed` / `cancelled`) | 30 days | Cutoff uses `COALESCE(finished_at, created_at)` so runs that never got a `finished_at` are still eligible. |
+| Terminal runs (`completed` / `failed` / `cancelled`) | 180 days | Cutoff uses `COALESCE(finished_at, created_at)` so runs that never got a `finished_at` are still eligible. |
 | `agent_turns` | same as runs, opt-in | `IncludeTurns=false` by default. Turns feed live session context; deleting them can remove history from a long-lived session. |
-| `agent_usage_events` | 180 days | Purged independently by `created_at`; monthly quota windows and cost audits need the longer window. |
+| `agent_usage_events` | 365 days | Purged independently by `created_at`; monthly quota windows and cost audits need the longer window. |
 | Batch size | 500 | Clamped to `[1, 5000]`. A pass handles one bounded batch; the job loops until a batch returns zero. |
 
 The constants live in `internal/agent/domain/retention.go`
