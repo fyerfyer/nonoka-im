@@ -439,6 +439,15 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
+// Registry exposes the process-local registry for optional collectors such as
+// SQL pool stats. Keep business code using the named metrics fields instead.
+func (m *Metrics) Registry() *prometheus.Registry {
+	if m == nil {
+		return nil
+	}
+	return m.registry
+}
+
 // IncConnectionsTotal increments the total connections counter if metrics is non-nil.
 func (m *Metrics) IncConnectionsTotal() {
 	if m != nil && m.ConnectionsTotal != nil {

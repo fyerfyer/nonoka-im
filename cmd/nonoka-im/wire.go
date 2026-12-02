@@ -44,6 +44,7 @@ import (
 	"nonoka-im/internal/messaging"
 	messagingim "nonoka-im/internal/messaging/im"
 	"nonoka-im/internal/metrics"
+	"nonoka-im/internal/metrics/dbpool"
 	"nonoka-im/internal/realtime"
 	"nonoka-im/internal/server"
 	"nonoka-im/internal/service"
@@ -606,8 +607,14 @@ func (u userDirectory) UserExists(ctx context.Context, userID int64) (bool, erro
 }
 
 // provideMetrics creates a Prometheus metrics collector.
-func provideMetrics() *metrics.Metrics {
-	return metrics.NewMetrics()
+func provideMetrics(dataData *data.Data) *metrics.Metrics {
+	m := metrics.NewMetrics()
+	if dataData != nil {
+		if sqlDB, err := dataData.DB().DB(); err == nil {
+			_ = dbpool.RegisterPoolMetrics(m.Registry(), sqlDB, "nonoka-im")
+		}
+	}
+	return m
 }
 
 // provideMetricsSlice wraps a single metrics collector into a slice so that

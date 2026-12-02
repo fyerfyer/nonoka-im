@@ -47,6 +47,7 @@ import (
 	"nonoka-im/internal/messaging/httpclient"
 	messagingim "nonoka-im/internal/messaging/im"
 	messagingmongo "nonoka-im/internal/messaging/mongo"
+	"nonoka-im/internal/metrics/dbpool"
 	"nonoka-im/internal/realtime"
 	"nonoka-im/internal/server"
 
@@ -101,6 +102,9 @@ func main() {
 		panic(err)
 	}
 	defer cleanup()
+	if sqlDB, dbErr := dataLayer.DB().DB(); dbErr == nil {
+		_ = dbpool.RegisterPoolMetrics(agentMetrics.Registry, sqlDB, "agent-worker")
+	}
 
 	mongoClient, err := mongo.Connect(options.Client().ApplyURI(bc.Data.Mongodb.Uri))
 	if err != nil {
