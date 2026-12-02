@@ -265,21 +265,31 @@ session pooling, at the cost of connection reuse.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KAFKA_TOPICS` | the four IM/agent topics | Space-separated topics to create. |
-| `KAFKA_NUM_PARTITIONS` | `12` | Partitions for new topics; existing topics are only grown, never shrunk. Keep equal to `data.kafka.partitions`. |
+| `KAFKA_TOPICS` | the six IM/agent topics | Space-separated topics to create. |
+| `KAFKA_IM_PARTITIONS` | `KAFKA_NUM_PARTITIONS`, then `12` | Partitions for IM topics (`im-messages*`). Existing topics are only grown, never shrunk. Keep in sync with `data.kafka.partitions`. |
+| `KAFKA_AGENT_EVENT_PARTITIONS` | `64` | Partitions for `agent-events` and every topic whose name starts with `agent-events`; its DLQ and parked topic therefore follow the source. |
+| `KAFKA_NUM_PARTITIONS` | `12` | Legacy fallback for `KAFKA_IM_PARTITIONS`. Set `KAFKA_IM_PARTITIONS` explicitly on new deployments. |
 | `KAFKA_REPLICATION_FACTOR` | `1` | Use `3` on a 3-broker HA cluster. |
 | `KAFKA_MIN_INSYNC_REPLICAS` | auto (`2` for RF>=2, else `1`) | `2` with RF=3 is the durability baseline. |
 
-The script only increases partition counts and warns when an existing topic's
-replication factor is lower than requested. Changing RF requires a partition
-reassignment; broker/topic auto-creation is disabled so a typo cannot silently
-create a 1-partition production topic.
+The script creates missing topics, grows an existing topic to the requested
+partition count, and applies `min.insync.replicas`; it never shrinks a topic.
+It warns when an existing topic's replication factor is lower than requested.
+Changing RF requires a partition reassignment; broker/topic auto-creation is
+disabled so a typo cannot silently create a 1-partition production topic.
 
 Partition guidance:
 
-- 12–24 partitions covers roughly 1k–3k msg/s with one consumer group and
-  headroom for rebalances; start at 12 and add partitions only when measured
+- IM topics start at 12. 12–24 partitions covers roughly 1k–3k msg/s with one
+  consumer group and headroom for rebalances; add partitions only when measured
   consumer lag grows despite CPU headroom.
+- `agent-events` starts at 64. It is an agent control plane consumed by both
+  `agent-worker` and `bot-worker` with different consumer groups, and its burst
+  shape (run scheduling, streaming, deliveries) is spikier than chat traffic.
+  Use 128 only when measured event lag or agent-run throughput justifies it.
+- DLQ and parked topics follow their source: 12 for `im-messages*`, 64 for
+  `agent-events*`. Republishing a batch then preserves the original key
+  distribution.
 - More partitions increase metadata, leader-election and rebalance cost. Do not
   jump to 100 "for scale".
 - After the keyed worker-pool change, a msgworker can process keys concurrently
@@ -291,8 +301,6 @@ Partition guidance:
   them without CPU and MongoDB headroom only moves queueing elsewhere. Size the
   worker pool and the partition count together; neither substitutes for fixing
   a slow MongoDB write path.
-- Keep DLQ topics at the same partition count as their source topic so a
-  republished batch preserves key distribution.
 - HA: three brokers, RF=3, `min.insync.replicas=2`, `acks=all`. In the scale
   stack set `KAFKA_REPLICATION_FACTOR=3` and
   `KAFKA_MIN_INSYNC_REPLICAS=2` only when three brokers actually exist.

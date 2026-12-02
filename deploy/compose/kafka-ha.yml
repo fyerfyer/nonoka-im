@@ -105,6 +105,8 @@ services:
       PATH: /opt/kafka/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       KAFKA_BOOTSTRAP: kafka-ha-1:19092,kafka-ha-2:19092,kafka-ha-3:19092
       KAFKA_TOPICS: ${KAFKA_HA_TOPICS:-im-messages im-messages-dlq agent-events agent-events-dlq kafka-fault-drill}
+      KAFKA_IM_PARTITIONS: ${KAFKA_HA_PARTITIONS:-12}
+      KAFKA_AGENT_EVENT_PARTITIONS: ${KAFKA_HA_AGENT_EVENT_PARTITIONS:-64}
       KAFKA_NUM_PARTITIONS: ${KAFKA_HA_PARTITIONS:-12}
       KAFKA_REPLICATION_FACTOR: 3
       KAFKA_MIN_INSYNC_REPLICAS: 2
