@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"container/list"
 	"context"
 	"embed"
 	"encoding/json"
@@ -33,9 +34,23 @@ type OpenFGA struct {
 
 	cacheMu    sync.RWMutex
 	cache      map[string]cachedCheck
-	cacheTTL   time.Duration
+	cacheOrder *list.List
+	cacheOpts  CacheOptions
 	lastPrune  time.Time
 	generation atomic.Uint64
+
+	cacheHits      atomic.Uint64
+	cacheMisses    atomic.Uint64
+	denyHits       atomic.Uint64
+	cacheEvictions atomic.Uint64
+
+	busMu sync.RWMutex
+	bus   InvalidationBus
+
+	// checkTupleFn is the single-tuple check seam. Production leaves it nil
+	// and calls the OpenFGA SDK client; tests replace it to exercise cache
+	// behavior without a live server.
+	checkTupleFn func(ctx context.Context, subject, relation, object string) (bool, error)
 
 	// sf collapses concurrent checks for the same tuple. A cache miss on a
 	// hot topic (for example right after a membership write clears the cache)
@@ -43,16 +58,18 @@ type OpenFGA struct {
 	sf singleflight.Group
 }
 
-type cachedCheck struct {
-	allowed bool
-	expires time.Time
-}
-
 // AgentShare is the domain type; the alias keeps existing authz callers
 // source-compatible while management code depends on agent/domain only.
 type AgentShare = domain.AgentShare
 
 func NewOpenFGA(apiURL, storeID, modelID string) (*OpenFGA, error) {
+	return NewOpenFGAWithOptions(apiURL, storeID, modelID, CacheOptions{})
+}
+
+// NewOpenFGAWithOptions builds an authorizer with a bounded, optionally
+// cross-replica-invalidated check cache. The zero CacheOptions value keeps the
+// production defaults.
+func NewOpenFGAWithOptions(apiURL, storeID, modelID string, opts CacheOptions) (*OpenFGA, error) {
 	if apiURL == "" || storeID == "" || modelID == "" {
 		return nil, fmt.Errorf("OPENFGA_API_URL, OPENFGA_STORE_ID and OPENFGA_MODEL_ID are required")
 	}
@@ -63,7 +80,12 @@ func NewOpenFGA(apiURL, storeID, modelID string) (*OpenFGA, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &OpenFGA{client: c, cache: make(map[string]cachedCheck), cacheTTL: 30 * time.Second}, nil
+	return &OpenFGA{
+		client:     c,
+		cache:      make(map[string]cachedCheck),
+		cacheOrder: list.New(),
+		cacheOpts:  opts.withDefaults(),
+	}, nil
 }
 
 // openFGACredentials returns preshared-key credentials when OPENFGA_API_TOKEN
@@ -84,20 +106,26 @@ func openFGACredentials() *credentials.Credentials {
 }
 
 func NewOpenFGAFromEnv() (*OpenFGA, error) {
+	return NewOpenFGAFromEnvWithOptions(CacheOptions{})
+}
+
+// NewOpenFGAFromEnvWithOptions is NewOpenFGAFromEnv with explicit cache
+// options. It keeps the same environment-driven connection/bootstrap behavior.
+func NewOpenFGAFromEnvWithOptions(opts CacheOptions) (*OpenFGA, error) {
 	apiURL := os.Getenv("OPENFGA_API_URL")
 	storeID := os.Getenv("OPENFGA_STORE_ID")
 	modelID := os.Getenv("OPENFGA_MODEL_ID")
 	if truthy(os.Getenv("OPENFGA_AUTO_BOOTSTRAP")) {
-		return bootstrapOpenFGA(apiURL, storeID, modelID)
+		return bootstrapOpenFGA(apiURL, storeID, modelID, opts)
 	}
-	return NewOpenFGA(apiURL, storeID, modelID)
+	return NewOpenFGAWithOptions(apiURL, storeID, modelID, opts)
 }
 
 // bootstrapOpenFGA creates or reuses a development store and authorization
 // model. Production deployments should pin OPENFGA_STORE_ID and
 // OPENFGA_MODEL_ID instead; auto bootstrap exists so the bundled Docker stack
 // can start without copying generated ULIDs into a checked-in config file.
-func bootstrapOpenFGA(apiURL, storeID, modelID string) (*OpenFGA, error) {
+func bootstrapOpenFGA(apiURL, storeID, modelID string, opts CacheOptions) (*OpenFGA, error) {
 	if strings.TrimSpace(apiURL) == "" {
 		return nil, fmt.Errorf("OPENFGA_API_URL is required when auto bootstrap is enabled")
 	}
@@ -173,7 +201,7 @@ func bootstrapOpenFGA(apiURL, storeID, modelID string) (*OpenFGA, error) {
 				modelID = written.GetAuthorizationModelId()
 			}
 		}
-		return NewOpenFGA(apiURL, storeID, modelID)
+		return NewOpenFGAWithOptions(apiURL, storeID, modelID, opts)
 	}
 	if lastErr != nil {
 		return nil, fmt.Errorf("bootstrap OpenFGA: %w", lastErr)
@@ -199,19 +227,22 @@ func agent(id int64) string { return "agent:" + strconv.FormatInt(id, 10) }
 func (a *OpenFGA) IsDenied(err error) bool { return errors.Is(err, ErrDenied) }
 
 func (a *OpenFGA) check(ctx context.Context, subject, relation, object string) error {
-	if a == nil || a.client == nil {
+	if a == nil || (a.client == nil && a.checkTupleFn == nil) {
 		return fmt.Errorf("OpenFGA unavailable")
 	}
-	key := subject + "|" + relation + "|" + object
-	now := time.Now()
-	a.cacheMu.RLock()
-	cached, ok := a.cache[key]
-	a.cacheMu.RUnlock()
-	if ok && now.Before(cached.expires) {
-		if cached.allowed {
-			return nil
+	key := cacheKey(subject, relation, object)
+	disabled := a.cacheOpts.Disabled
+	if !disabled {
+		now := time.Now()
+		if allowed, ok := a.cacheLookup(key, now); ok {
+			a.cacheHits.Add(1)
+			if allowed {
+				return nil
+			}
+			a.denyHits.Add(1)
+			return ErrDenied
 		}
-		return ErrDenied
+		a.cacheMisses.Add(1)
 	}
 	// Capture the generation after the cache miss so a write that invalidates
 	// the cache while this check is in flight prevents a stale result from
@@ -220,48 +251,29 @@ func (a *OpenFGA) check(ctx context.Context, subject, relation, object string) e
 
 	allowed, err, _ := a.sf.Do(key, func() (any, error) {
 		// Double-check after winning/serializing the singleflight.
-		now := time.Now()
-		a.cacheMu.RLock()
-		cached, ok := a.cache[key]
-		a.cacheMu.RUnlock()
-		if ok && now.Before(cached.expires) {
-			return cached.allowed, nil
+		if !disabled {
+			if allowed, ok := a.cacheLookup(key, time.Now()); ok {
+				return allowed, nil
+			}
 		}
-		result, err := a.client.Check(ctx).Body(fgaclient.ClientCheckRequest{User: subject, Relation: relation, Object: object}).Options(fgaclient.ClientCheckOptions{Consistency: fga.CONSISTENCYPREFERENCE_MINIMIZE_LATENCY.Ptr()}).Execute()
+		result, err := a.checkTuple(ctx, subject, relation, object)
 		if err != nil {
-			return false, fmt.Errorf("OpenFGA check: %w", err)
+			return false, err
 		}
-		allowed := result.GetAllowed()
-		ttl := a.cacheTTL
-		if ttl <= 0 {
-			ttl = 30 * time.Second
-		}
-		expires := now.Add(ttl)
-		if !allowed {
-			// A denied check is cached briefly. This protects OpenFGA from
-			// repeated unauthorized probes without hiding a new grant for the
-			// full positive TTL.
-			denyTTL := 2 * time.Second
-			if denyTTL > ttl {
-				denyTTL = ttl
+		if !disabled {
+			ttl := a.cacheOpts.PositiveTTL
+			if !result {
+				// A denied check is cached briefly. This protects OpenFGA from
+				// repeated unauthorized probes without hiding a new grant for
+				// the full positive TTL.
+				ttl = a.cacheOpts.DenyTTL
 			}
-			expires = now.Add(denyTTL)
-		}
-		if a.generation.Load() == generation {
-			a.cacheMu.Lock()
-			now = time.Now()
-			if a.lastPrune.IsZero() || now.Sub(a.lastPrune) > ttl {
-				for k, entry := range a.cache {
-					if now.After(entry.expires) {
-						delete(a.cache, k)
-					}
-				}
-				a.lastPrune = now
+			if ttl <= 0 {
+				ttl = DefaultPositiveCacheTTL
 			}
-			a.cache[key] = cachedCheck{allowed: allowed, expires: expires}
-			a.cacheMu.Unlock()
+			a.cacheStore(key, result, time.Now().Add(ttl), generation)
 		}
-		return allowed, nil
+		return result, nil
 	})
 	if err != nil {
 		return err
@@ -272,17 +284,15 @@ func (a *OpenFGA) check(ctx context.Context, subject, relation, object string) e
 	return nil
 }
 
-// clearCache drops all cached checks. Writes are rare compared with checks;
-// clearing everything keeps group membership and share changes immediately
-// visible without maintaining reverse indexes.
-func (a *OpenFGA) clearCache() {
-	if a == nil {
-		return
+func (a *OpenFGA) checkTuple(ctx context.Context, subject, relation, object string) (bool, error) {
+	if a.checkTupleFn != nil {
+		return a.checkTupleFn(ctx, subject, relation, object)
 	}
-	a.cacheMu.Lock()
-	a.generation.Add(1)
-	a.cache = make(map[string]cachedCheck)
-	a.cacheMu.Unlock()
+	result, err := a.client.Check(ctx).Body(fgaclient.ClientCheckRequest{User: subject, Relation: relation, Object: object}).Options(fgaclient.ClientCheckOptions{Consistency: fga.CONSISTENCYPREFERENCE_MINIMIZE_LATENCY.Ptr()}).Execute()
+	if err != nil {
+		return false, fmt.Errorf("OpenFGA check: %w", err)
+	}
+	return result.GetAllowed(), nil
 }
 
 func (a *OpenFGA) CanAccessTopic(ctx context.Context, userID int64, raw string) error {
@@ -408,7 +418,7 @@ func (a *OpenFGA) write(ctx context.Context, subject, relation, object string, r
 	}
 	_, err := a.client.Write(ctx).Body(body).Options(fgaclient.ClientWriteOptions{Conflict: fgaclient.ClientWriteConflictOptions{OnDuplicateWrites: fgaclient.CLIENT_WRITE_REQUEST_ON_DUPLICATE_WRITES_IGNORE, OnMissingDeletes: fgaclient.CLIENT_WRITE_REQUEST_ON_MISSING_DELETES_IGNORE}}).Execute()
 	if err == nil {
-		a.clearCache()
+		a.invalidateAfterWrite(ctx)
 		return nil
 	}
 	// Conflict options were added to OpenFGA in v1.10. Newer servers answer a
@@ -418,7 +428,7 @@ func (a *OpenFGA) write(ctx context.Context, subject, relation, object string, r
 	// confirm the tuple state before treating the failure as idempotent.
 	var apiErr fga.FgaApiError
 	if errors.As(err, &apiErr) && apiErr.ResponseStatusCode() == http.StatusConflict {
-		a.clearCache()
+		a.invalidateAfterWrite(ctx)
 		return nil
 	}
 	var validationErr fga.FgaApiValidationError
@@ -427,7 +437,7 @@ func (a *OpenFGA) write(ctx context.Context, subject, relation, object string, r
 		if remove {
 			// Deleting a tuple that is already absent is a successful revoke.
 			if !exists {
-				a.clearCache()
+				a.invalidateAfterWrite(ctx)
 				return nil
 			}
 			return err
@@ -436,7 +446,7 @@ func (a *OpenFGA) write(ctx context.Context, subject, relation, object string, r
 		// tuple is already present before calling it a duplicate (one extra
 		// Read round trip on this rare path).
 		if exists {
-			a.clearCache()
+			a.invalidateAfterWrite(ctx)
 			return nil
 		}
 	}
@@ -520,10 +530,10 @@ func (a *OpenFGA) SetGroupAccess(ctx context.Context, groupID, rawTopic string, 
 			// as 422. All tuples are built here, so this is an idempotent retry.
 			continue
 		}
-		a.clearCache()
+		a.invalidateAfterWrite(ctx)
 		return err
 	}
-	a.clearCache()
+	a.invalidateAfterWrite(ctx)
 	return nil
 }
 func (a *OpenFGA) SetTopicParticipant(ctx context.Context, raw string, userID int64) error {
@@ -755,9 +765,13 @@ func (a *OpenFGA) DeleteAgentTuples(ctx context.Context, agentID int64, tools []
 				OnMissingDeletes:  fgaclient.CLIENT_WRITE_REQUEST_ON_MISSING_DELETES_IGNORE,
 			},
 		}).Execute(); err != nil {
+			// A batch may already have been deleted; invalidate both locally
+			// and on other replicas even though the call reports an error.
+			a.invalidateAfterWrite(ctx)
 			return err
 		}
 	}
+	a.invalidateAfterWrite(ctx)
 	return nil
 }
 
