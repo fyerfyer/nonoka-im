@@ -40,7 +40,7 @@ func (r *FilesResource) Upload(ctx context.Context, name string, content []byte)
 	req.Header.Set("Accept", "application/json")
 	resp, err := r.http.doRequest(req)
 	if err != nil {
-		return nil, &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return nil, requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -48,6 +48,9 @@ func (r *FilesResource) Upload(ctx context.Context, name string, content []byte)
 	}
 	var out UploadedFile
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, err
 	}
 	if out.URL != "" && !strings.HasPrefix(out.URL, "http") {
@@ -64,7 +67,7 @@ func (r *FilesResource) Download(ctx context.Context, fileID string) ([]byte, st
 	}
 	resp, err := r.http.doRequest(req)
 	if err != nil {
-		return nil, "", &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return nil, "", requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -72,6 +75,9 @@ func (r *FilesResource) Download(ctx context.Context, fileID string) ([]byte, st
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, "", ctxErr
+		}
 		return nil, "", err
 	}
 	return data, resp.Header.Get("Content-Type"), nil
@@ -86,7 +92,7 @@ func (r *FilesResource) Sign(ctx context.Context, fileID string) (string, time.T
 	}
 	resp, err := r.http.doRequest(req)
 	if err != nil {
-		return "", time.Time{}, &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return "", time.Time{}, requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -97,6 +103,9 @@ func (r *FilesResource) Sign(ctx context.Context, fileID string) (string, time.T
 		ExpiresAt time.Time `json:"expiresAt"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", time.Time{}, ctxErr
+		}
 		return "", time.Time{}, err
 	}
 	// Normalize like Upload so callers can use the URL directly without
@@ -116,7 +125,7 @@ func (r *FilesResource) Share(ctx context.Context, fileID string, userIDs []int6
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := r.http.doRequest(req)
 	if err != nil {
-		return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

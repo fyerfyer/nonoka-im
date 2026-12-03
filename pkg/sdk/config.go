@@ -75,10 +75,17 @@ func DefaultRealtimeConfig() RealtimeConfig {
 type Config struct {
 	BaseURL     string
 	TokenSource TokenSource
-	HTTPClient  *http.Client
-	UserAgent   string
-	Timeout     time.Duration
-	Realtime    RealtimeConfig
+	// HTTPClient is optional. When nil, the SDK creates a client with
+	// Timeout and owns its connection pool. A caller-supplied client is used
+	// as-is: Timeout is not applied and the caller keeps ownership of its
+	// transport and timeout settings.
+	HTTPClient *http.Client
+	UserAgent  string
+	// Timeout is used only for the HTTP client the SDK creates when
+	// HTTPClient is nil. Set HTTPClient.Timeout instead when supplying your
+	// own client. Values <= 0 use 30s.
+	Timeout  time.Duration
+	Realtime RealtimeConfig
 }
 
 // Option mutates a Config.
@@ -89,8 +96,12 @@ func WithToken(token string) Option             { return func(c *Config) { c.Tok
 func WithTokenSource(source TokenSource) Option { return func(c *Config) { c.TokenSource = source } }
 func WithHTTPClient(client *http.Client) Option { return func(c *Config) { c.HTTPClient = client } }
 func WithUserAgent(agent string) Option         { return func(c *Config) { c.UserAgent = agent } }
-func WithTimeout(timeout time.Duration) Option  { return func(c *Config) { c.Timeout = timeout } }
-func WithRealtime(cfg RealtimeConfig) Option    { return func(c *Config) { c.Realtime = cfg } }
+
+// WithTimeout sets the timeout for the HTTP client the SDK creates. It has no
+// effect when WithHTTPClient is also used; set that client's Timeout directly.
+func WithTimeout(timeout time.Duration) Option { return func(c *Config) { c.Timeout = timeout } }
+
+func WithRealtime(cfg RealtimeConfig) Option { return func(c *Config) { c.Realtime = cfg } }
 
 func (c Config) withDefaults() Config {
 	if c.Timeout <= 0 {

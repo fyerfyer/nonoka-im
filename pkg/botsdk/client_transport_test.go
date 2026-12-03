@@ -2,9 +2,13 @@ package botsdk
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -161,5 +165,118 @@ func TestClientHonorsRetryAfter(t *testing.T) {
 	}
 	if elapsed < 900*time.Millisecond {
 		t.Fatalf("retry after %v, want to honor the ~1s Retry-After", elapsed)
+	}
+}
+
+type closeCountingTransport struct {
+	base   http.RoundTripper
+	closes atomic.Int32
+}
+
+func (t *closeCountingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.base.RoundTrip(req)
+}
+
+func (t *closeCountingTransport) CloseIdleConnections() {
+	t.closes.Add(1)
+}
+
+func TestClientCloseIsIdempotentAndReleasesIdleConnections(t *testing.T) {
+	tracking := &closeCountingTransport{base: http.DefaultTransport}
+	client, err := New(Config{
+		BaseURL: "http://127.0.0.1:1", Token: "nb_test",
+		HTTPClient: &http.Client{Transport: tracking},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const callers = 8
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := client.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := tracking.closes.Load(); got != 1 {
+		t.Fatalf("CloseIdleConnections calls = %d, want 1 for concurrent Close calls", got)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatalf("second Close = %v", err)
+	}
+	if got := tracking.closes.Load(); got != 1 {
+		t.Fatalf("second Close triggered %d total calls, want 1", got)
+	}
+
+	client.CloseIdleConnections()
+	if got := tracking.closes.Load(); got != 2 {
+		t.Fatalf("explicit CloseIdleConnections calls = %d, want 2", got)
+	}
+
+	var nilClient *Client
+	if err := nilClient.Close(); err != nil {
+		t.Fatalf("nil Close = %v", err)
+	}
+	nilClient.CloseIdleConnections()
+}
+
+func TestRetryDelayJitterAndUpperBound(t *testing.T) {
+	client := &Client{retryBaseDelay: 200 * time.Millisecond, retryMaxDelay: time.Second}
+	for i := 0; i < 50; i++ {
+		if delay := client.retryDelay(0); delay < 200*time.Millisecond || delay > 300*time.Millisecond {
+			t.Fatalf("attempt 0 delay = %v, want 200-300ms including jitter", delay)
+		}
+	}
+	if delay := client.retryDelay(10); delay != time.Second {
+		t.Fatalf("capped delay = %v, want 1s", delay)
+	}
+}
+
+func TestNewClientMsgIDUsesRandomSuffix(t *testing.T) {
+	seen := make(map[string]struct{}, 64)
+	for i := 0; i < 64; i++ {
+		id, err := newClientMsgID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(id, "bot-") {
+			t.Fatalf("client message id %q does not start with bot-", id)
+		}
+		if _, exists := seen[id]; exists {
+			t.Fatalf("duplicate client message id %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	suffix, err := randHex(6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(suffix) != 12 {
+		t.Fatalf("randHex(6) = %q, want 12 hex characters", suffix)
+	}
+}
+
+func TestServerRetryAfterIsCapped(t *testing.T) {
+	if got := parseRetryAfter("3600"); got != maxServerRetryAfter {
+		t.Fatalf("parseRetryAfter(3600) = %v, want %v", got, maxServerRetryAfter)
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Status:     "429 Too Many Requests",
+		Header:     http.Header{"Retry-After": []string{"3600"}},
+		Body:       io.NopCloser(strings.NewReader(`{"code":"RATE_LIMITED","retryAfterMs":3600000}`)),
+	}
+	err := decodeAPIError(resp)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("decodeAPIError = %T %v, want *APIError", err, err)
+	}
+	if apiErr.RetryAfter != maxServerRetryAfter {
+		t.Fatalf("APIError.RetryAfter = %v, want cap %v", apiErr.RetryAfter, maxServerRetryAfter)
 	}
 }

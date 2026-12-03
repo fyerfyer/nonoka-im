@@ -28,6 +28,7 @@ client, err := botsdk.New(botsdk.Config{
 if err != nil {
     log.Fatal(err)
 }
+defer client.Close() // release idle sockets on shutdown
 
 webhook, err := botsdk.NewWebhook(botsdk.WebhookConfig{
     Secret:  os.Getenv("NONOKA_WEBHOOK_SECRET"),
@@ -63,10 +64,17 @@ never closes a caller-owned transport.
 JSON requests retry retryable transport errors, `429` and `5xx` responses
 three times total by default. `MaxRetries` sets the number of additional
 attempts (negative disables retries); `RetryBaseDelay` and `RetryMaxDelay`
-bound the exponential backoff (200ms base, 10s cap by default). A `Retry-After`
-header or the API's `retryAfterMs` is honored and capped by `RetryMaxDelay`.
+bound the exponential backoff (200ms base, 10s cap by default). Exponential
+delays add up to 50% jitter. A `Retry-After` header or the API's
+`retryAfterMs` is honored up to 30s and further capped by `RetryMaxDelay`.
 Stream chunk/finalize requests use the stream's own `WithMaxRetries` budget, so
 the client-level policy is not applied a second time.
+
+Call `client.Close()` (or `client.CloseIdleConnections()`) when shutting down
+to release idle sockets. `Close` is idempotent and safe with concurrent use;
+neither method interrupts in-flight requests or closes a caller-supplied
+transport. A `Client` remains usable after `Close` and opens new connections
+when needed.
 
 ## Webhooks
 

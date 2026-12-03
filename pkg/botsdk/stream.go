@@ -129,7 +129,11 @@ func (c *Client) NewStream(ctx context.Context, topic string, opts ...StreamOpti
 	}
 	clientMsgID := options.clientMsgID
 	if clientMsgID == "" {
-		clientMsgID = newClientMsgID()
+		generated, err := newClientMsgID()
+		if err != nil {
+			return nil, err
+		}
+		clientMsgID = generated
 	}
 	var response struct {
 		StreamID    string `json:"stream_id"`

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +20,17 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// retryBaseDelay is the exponential backoff base for GET/DELETE/PUT
+	// retries. Attempt 1 waits 500ms, attempt 2 waits 1s, plus jitter.
+	retryBaseDelay = 250 * time.Millisecond
+	// retryMaxDelay bounds an exponential retry delay.
+	retryMaxDelay = 30 * time.Second
+	// maxRetryAfter bounds a server-provided Retry-After value so a hostile or
+	// misconfigured response cannot stall a caller for an unbounded time.
+	maxRetryAfter = 30 * time.Second
 )
 
 // TokenSource supplies access tokens. Implementations should be safe for
@@ -36,6 +48,11 @@ type RefreshableTokenSource interface {
 
 // APIError is the typed error returned for HTTP API failures and WebSocket
 // error packets. It never wraps internal protobuf or Kratos types.
+//
+// A canceled or deadline-exceeded request context is returned as ctx.Err()
+// instead of an APIError, so errors.Is(err, context.Canceled) and
+// errors.Is(err, context.DeadlineExceeded) keep working. RetryAfter is never
+// larger than 30 seconds.
 type APIError struct {
 	StatusCode int
 	Code       string
@@ -168,12 +185,12 @@ func (t *Client) DoJSON(ctx context.Context, method, path string, query url.Valu
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			delay := time.Duration(1<<attempt) * 250 * time.Millisecond
 			var apiErr *APIError
-			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
-				delay = apiErr.RetryAfter
+			retryAfter := time.Duration(0)
+			if errors.As(lastErr, &apiErr) {
+				retryAfter = apiErr.RetryAfter
 			}
-			if err := waitRetry(ctx, delay); err != nil {
+			if err := waitRetry(ctx, nextRetryDelay(attempt, retryAfter)); err != nil {
 				return err
 			}
 		}
@@ -210,7 +227,7 @@ func (t *Client) once(ctx context.Context, method, endpoint string, payload []by
 	}
 	resp, err := t.HTTPClient.Do(req)
 	if err != nil {
-		return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return RequestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -230,7 +247,7 @@ func (t *Client) once(ctx context.Context, method, endpoint string, payload []by
 			resp.Body.Close()
 			resp, err = t.HTTPClient.Do(req2)
 			if err != nil {
-				return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+				return RequestError(ctx, err)
 			}
 			defer resp.Body.Close()
 		}
@@ -242,7 +259,13 @@ func (t *Client) once(ctx context.Context, method, endpoint string, payload []by
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+	return nil
 }
 
 // CloseIdleConnections releases idle sockets held by the underlying HTTP
@@ -294,12 +317,12 @@ func (t *Client) DoProto(ctx context.Context, method, path string, query url.Val
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			delay := time.Duration(1<<attempt) * 250 * time.Millisecond
 			var apiErr *APIError
-			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
-				delay = apiErr.RetryAfter
+			retryAfter := time.Duration(0)
+			if errors.As(lastErr, &apiErr) {
+				retryAfter = apiErr.RetryAfter
 			}
-			if err := waitRetry(ctx, delay); err != nil {
+			if err := waitRetry(ctx, nextRetryDelay(attempt, retryAfter)); err != nil {
 				return err
 			}
 		}
@@ -336,7 +359,7 @@ func (t *Client) onceProto(ctx context.Context, method, endpoint string, payload
 	}
 	resp, err := t.HTTPClient.Do(req)
 	if err != nil {
-		return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+		return RequestError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -356,7 +379,7 @@ func (t *Client) onceProto(ctx context.Context, method, endpoint string, payload
 			resp.Body.Close()
 			resp, err = t.HTTPClient.Do(req2)
 			if err != nil {
-				return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+				return RequestError(ctx, err)
 			}
 			defer resp.Body.Close()
 		}
@@ -370,12 +393,21 @@ func (t *Client) onceProto(ctx context.Context, method, endpoint string, payload
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return err
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil
 	}
-	return protojson.Unmarshal(data, out)
+	if err := protojson.Unmarshal(data, out); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+	return nil
 }
 
 func DecodeAPIError(resp *http.Response) error {
@@ -408,23 +440,85 @@ func DecodeAPIError(resp *http.Response) error {
 		requestID = resp.Header.Get("X-Request-Id")
 	}
 	retryable := payload.Retryable || resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode >= 500
-	retryAfter := time.Duration(payload.RetryAfterMs) * time.Millisecond
+	retryAfter := retryAfterFromMillis(payload.RetryAfterMs)
 	if retryAfter == 0 {
 		if raw := resp.Header.Get("Retry-After"); raw != "" {
 			if seconds, err := strconv.Atoi(raw); err == nil {
 				retryAfter = time.Duration(seconds) * time.Second
+			} else if when, err := http.ParseTime(raw); err == nil {
+				retryAfter = time.Until(when)
 			}
 		}
 	}
 	return &APIError{
 		StatusCode: resp.StatusCode, Code: code, Message: message, Retryable: retryable,
-		RetryAfter: retryAfter, RequestID: requestID,
+		RetryAfter: capRetryAfter(retryAfter), RequestID: requestID,
 	}
 }
 
 func retryableError(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Retryable
+}
+
+// RequestError classifies a transport failure. A canceled or expired request
+// context must stay discoverable with errors.Is, so it is returned unchanged
+// rather than folded into a synthetic APIError.
+func RequestError(ctx context.Context, err error) error {
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+	}
+	return &APIError{Code: "API_UNREACHABLE", Message: err.Error(), Retryable: true}
+}
+
+func retryAfterFromMillis(ms JSONInt64) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	if int64(ms) > int64(maxRetryAfter/time.Millisecond) {
+		return maxRetryAfter
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func capRetryAfter(delay time.Duration) time.Duration {
+	switch {
+	case delay <= 0:
+		return 0
+	case delay > maxRetryAfter:
+		return maxRetryAfter
+	default:
+		return delay
+	}
+}
+
+// nextRetryDelay returns the delay before retry "attempt" (1-based). A server's
+// Retry-After is honored but capped; otherwise the exponential backoff gets
+// up to 50% jitter so clients that failed together do not retry in lockstep.
+func nextRetryDelay(attempt int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		return capRetryAfter(retryAfter)
+	}
+	shift := attempt
+	if shift < 0 {
+		shift = 0
+	}
+	if shift > 10 {
+		shift = 10
+	}
+	delay := retryBaseDelay * time.Duration(1<<shift)
+	if delay > retryMaxDelay {
+		delay = retryMaxDelay
+	}
+	if delay > 0 {
+		delay += time.Duration(rand.Int64N(int64(delay/2) + 1))
+	}
+	if delay > retryMaxDelay {
+		delay = retryMaxDelay
+	}
+	return delay
 }
 
 // waitRetry waits for the retry backoff with a stoppable timer. Using

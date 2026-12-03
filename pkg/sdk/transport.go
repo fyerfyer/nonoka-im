@@ -50,3 +50,9 @@ func (t *apiTransport) doRequest(req *http.Request) (*http.Response, error) {
 func decodeAPIError(resp *http.Response) error {
 	return transport.DecodeAPIError(resp)
 }
+
+// requestError preserves context cancellation for resources that call the raw
+// HTTP client (file upload/download/sign/share) instead of DoJSON/DoProto.
+func requestError(ctx context.Context, err error) error {
+	return transport.RequestError(ctx, err)
+}
