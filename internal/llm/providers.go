@@ -35,6 +35,13 @@ func (s *Service) KeyConfigured(ref string) bool {
 	if s == nil || s.Keys == nil {
 		return false
 	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return true
+	}
+	if err := s.validateKeyRef(ref); err != nil {
+		return false
+	}
 	_, ok := s.Keys.Resolve(ref)
 	return ok
 }

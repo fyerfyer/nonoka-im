@@ -60,6 +60,9 @@ func (s *Service) Bootstrap(ctx context.Context) (*domain.Model, error) {
 	if seed.Provider == "" || seed.ModelKey == "" {
 		return nil, fmt.Errorf("%w: bootstrap provider and model are required", ErrInvalidInput)
 	}
+	if err := s.validateKeyRef(seed.KeyRef); err != nil {
+		return nil, err
+	}
 
 	seedModel, err := s.Store.GetModelByProviderKey(ctx, seed.Provider, seed.ModelKey)
 	if errors.Is(err, domain.ErrModelNotFound) {
@@ -258,6 +261,49 @@ func (s *Service) invalidateModel(ctx context.Context) {
 
 var keyRefPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+func normalizeAllowedKeyRefs(refs []string) []string {
+	seen := make(map[string]bool, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || !keyRefPattern.MatchString(ref) || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	if len(out) == 0 {
+		return append([]string(nil), DefaultAllowedKeyRefs...)
+	}
+	return out
+}
+
+func (s *Service) allowedKeyRefs() []string {
+	if s != nil && len(s.Config.AllowedKeyRefs) > 0 {
+		return normalizeAllowedKeyRefs(s.Config.AllowedKeyRefs)
+	}
+	return normalizeAllowedKeyRefs(nil)
+}
+
+// validateKeyRef enforces the provider-key allowlist. It is called for catalog
+// writes, bootstrap and runtime resolution so neither a newly edited row nor a
+// legacy row can exfiltrate an unrelated process secret.
+func (s *Service) validateKeyRef(ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+	if !keyRefPattern.MatchString(ref) {
+		return fmt.Errorf("%w: key_ref must be an environment variable name", ErrInvalidInput)
+	}
+	for _, allowed := range s.allowedKeyRefs() {
+		if allowed == ref {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: key_ref %q is not in LLM_ALLOWED_KEY_REFS", ErrInvalidInput, ref)
+}
+
 func (s *Service) normalizeModel(model domain.Model) (domain.Model, error) {
 	model.ModelKey = strings.TrimSpace(model.ModelKey)
 	model.Provider = normalizeProvider(model.Provider)
@@ -281,8 +327,8 @@ func (s *Service) normalizeModel(model domain.Model) (domain.Model, error) {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return model, fmt.Errorf("%w: base_url must be an http(s) URL", ErrInvalidInput)
 	}
-	if model.KeyRef != "" && !keyRefPattern.MatchString(model.KeyRef) {
-		return model, fmt.Errorf("%w: key_ref must be an environment variable name", ErrInvalidInput)
+	if err := s.validateKeyRef(model.KeyRef); err != nil {
+		return model, err
 	}
 	if model.MaxTokensField == "" {
 		model.MaxTokensField = domain.MaxTokensFieldMaxTokens
@@ -444,8 +490,12 @@ func modelAuditFields(m *domain.Model) map[string]any {
 // resolveKey returns the provider credential for a catalog row. An empty
 // key_ref is valid for local OpenAI-compatible servers that ignore the key.
 func (s *Service) resolveKey(ref string) (string, error) {
-	if strings.TrimSpace(ref) == "" {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
 		return "", nil
+	}
+	if err := s.validateKeyRef(ref); err != nil {
+		return "", err
 	}
 	if s.Keys == nil {
 		return "", fmt.Errorf("%w: key resolver unavailable", ErrInvalidInput)

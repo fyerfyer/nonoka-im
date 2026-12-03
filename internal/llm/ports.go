@@ -53,6 +53,7 @@ func NewService(store Store, authz Authorizer, keys KeyResolver, cfg Config) *Se
 	if cfg.Seed.MaxTokensField == "" {
 		cfg.Seed.MaxTokensField = domain.MaxTokensFieldMaxTokens
 	}
+	cfg.AllowedKeyRefs = normalizeAllowedKeyRefs(cfg.AllowedKeyRefs)
 	return &Service{Store: store, Authz: authz, Keys: keys, Config: cfg}
 }
 

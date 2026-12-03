@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	mcpc "github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -179,26 +181,45 @@ func (p *Provider) Discover(ctx context.Context, target Target) (*DiscoveryResul
 	defer cli.Close()
 	out := make([]domain.MCPTool, 0, len(listed))
 	for _, t := range listed {
-		input, _ := json.Marshal(t.InputSchema)
-		output, _ := json.Marshal(t.OutputSchema)
-		annotations, _ := json.Marshal(t.Annotations)
-		hash := sha256.Sum256(append(append(input, output...), annotations...))
-		risk := domain.MCPRiskWrite
-		if t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint {
-			// readOnly wins: MCP SDKs default destructiveHint to true, so a
-			// read-only tool would otherwise be misclassified as a write.
-			risk = domain.MCPRiskReadOnly
-		} else if t.Annotations.DestructiveHint != nil && *t.Annotations.DestructiveHint {
-			risk = domain.MCPRiskWrite
+		input, err := toolInputSchema(t)
+		if err != nil {
+			return nil, err
 		}
+		output, err := toolOutputSchema(t)
+		if err != nil {
+			return nil, err
+		}
+		annotations, err := json.Marshal(t.Annotations)
+		if err != nil {
+			return nil, fmt.Errorf("encode mcp tool annotations: %w", err)
+		}
+		hash := sha256.Sum256(append(append(input, output...), annotations...))
 		out = append(out, domain.MCPTool{
 			Name: t.Name, Description: t.Description,
 			InputSchema: string(input), OutputSchema: string(output), Annotations: string(annotations),
-			Risk: risk, SchemaHash: hex.EncodeToString(hash[:]), Enabled: true,
+			Risk: mcpToolRisk(t, target.Visibility), SchemaHash: hex.EncodeToString(hash[:]), Enabled: true,
 			DiscoveredAt: time.Now(), UpdatedAt: time.Now(),
 		})
 	}
 	return &DiscoveryResult{Tools: out}, nil
+}
+
+// mcpToolRisk classifies a discovered tool. MCP annotations are controlled by
+// the remote server, so readOnlyHint is only trusted for private servers where
+// the owner is the sole consumer. Shared and public servers always produce
+// write risk: their bindings default to "ask" and every call is recorded in
+// the side-effect ledger even if the owner later chooses "auto". Unknown
+// annotations are write.
+func mcpToolRisk(t mcp.Tool, visibility string) string {
+	if visibility != domain.VisibilityPrivate {
+		return domain.MCPRiskWrite
+	}
+	if t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint {
+		// Private servers are consumed only by their owner, so honor the
+		// read-only hint (MCP SDKs default destructiveHint to true).
+		return domain.MCPRiskReadOnly
+	}
+	return domain.MCPRiskWrite
 }
 
 // Test performs initialize + tools/list and reports whether the target works.
@@ -435,8 +456,13 @@ func (p *Provider) connect(ctx context.Context, target Target) (*mcpc.Client, []
 		cli.Close()
 		return nil, nil, nil, fmt.Errorf("list mcp tools: %w", err)
 	}
-	names := make([]string, 0, len(listed.Tools))
-	for _, t := range listed.Tools {
+	sanitized, err := sanitizeDiscoveredTools(listed.Tools)
+	if err != nil {
+		cli.Close()
+		return nil, nil, nil, err
+	}
+	names := make([]string, 0, len(sanitized))
+	for _, t := range sanitized {
 		names = append(names, t.Name)
 	}
 	rawTools, err := mcptool.GetTools(listCtx, &mcptool.Config{
@@ -450,7 +476,12 @@ func (p *Provider) connect(ctx context.Context, target Target) (*mcpc.Client, []
 		cli.Close()
 		return nil, nil, nil, fmt.Errorf("discover mcp tools: %w", err)
 	}
-	return cli, listed.Tools, rawTools, nil
+	rawTools, err = boundRuntimeTools(ctx, rawTools)
+	if err != nil {
+		cli.Close()
+		return nil, nil, nil, err
+	}
+	return cli, sanitized, rawTools, nil
 }
 
 func authHeaders(authType, credential string) (map[string]string, error) {
@@ -583,27 +614,313 @@ func sameServerConfig(snapshot, fresh *domain.MCPServer, oldAuth, newAuth string
 		snapshot.ToolsRevision == fresh.ToolsRevision
 }
 
-const maxResultChars = 64 << 10
+const (
+	// Discovery limits bound what a remote MCP server can persist or expose to
+	// the model. Tool count is truncated; oversized schemas are rejected because
+	// truncating JSON would corrupt them. Descriptions are truncated safely on
+	// UTF-8 boundaries.
+	maxDiscoveryTools       = 128
+	maxToolNameBytes        = 256
+	maxToolDescriptionBytes = 8 << 10
+	maxToolSchemaBytes      = 64 << 10
+	maxToolAnnotationsBytes = 8 << 10
+	maxDiscoveryTotalBytes  = 1 << 20
+
+	// Result limits bound the JSON returned by tools/call before Eino marshals
+	// it into the model context. Non-text payloads are replaced with a short
+	// notice instead of being silently truncated into invalid base64.
+	maxResultBytes       = 256 << 10
+	maxTextResultBytes   = 64 << 10
+	maxBinaryResultBytes = 64 << 10
+)
 
 const mcpToolCallTimeout = 20 * time.Second
 
-func truncateResult(result *mcp.CallToolResult) *mcp.CallToolResult {
-	if result == nil {
-		return result
+func sanitizeDiscoveredTools(listed []mcp.Tool) ([]mcp.Tool, error) {
+	if len(listed) > maxDiscoveryTools {
+		listed = listed[:maxDiscoveryTools]
 	}
-	for i, content := range result.Content {
-		text, ok := content.(mcp.TextContent)
-		if !ok || len(text.Text) <= maxResultChars {
+	out := make([]mcp.Tool, 0, len(listed))
+	total := 0
+	for _, t := range listed {
+		t.Name = strings.TrimSpace(t.Name)
+		if err := validateToolName(t.Name); err != nil {
+			return nil, err
+		}
+		t.Description = truncateUTF8BytesWithMarker(t.Description, maxToolDescriptionBytes)
+		input, err := toolInputSchema(t)
+		if err != nil {
+			return nil, fmt.Errorf("mcp tool %q input schema: %w", t.Name, err)
+		}
+		output, err := toolOutputSchema(t)
+		if err != nil {
+			return nil, fmt.Errorf("mcp tool %q output schema: %w", t.Name, err)
+		}
+		annotations, err := json.Marshal(t.Annotations)
+		if err != nil {
+			return nil, fmt.Errorf("mcp tool %q annotations: %w", t.Name, err)
+		}
+		if len(input) > maxToolSchemaBytes {
+			return nil, fmt.Errorf("mcp tool %q input schema exceeds %d bytes", t.Name, maxToolSchemaBytes)
+		}
+		if len(output) > maxToolSchemaBytes {
+			return nil, fmt.Errorf("mcp tool %q output schema exceeds %d bytes", t.Name, maxToolSchemaBytes)
+		}
+		if len(annotations) > maxToolAnnotationsBytes {
+			return nil, fmt.Errorf("mcp tool %q annotations exceed %d bytes", t.Name, maxToolAnnotationsBytes)
+		}
+		size := len(t.Name) + len(t.Description) + len(input) + len(output) + len(annotations)
+		if total+size > maxDiscoveryTotalBytes {
+			return nil, fmt.Errorf("mcp discovery exceeds %d total bytes", maxDiscoveryTotalBytes)
+		}
+		total += size
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func validateToolName(name string) error {
+	if name == "" || len(name) > maxToolNameBytes {
+		return fmt.Errorf("mcp tool name is empty or exceeds %d bytes", maxToolNameBytes)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == '/' {
+			return fmt.Errorf("mcp tool name %q contains invalid characters", name)
+		}
+	}
+	return nil
+}
+
+func toolInputSchema(t mcp.Tool) ([]byte, error) {
+	return toolSchemaBytes(t.RawInputSchema, t.InputSchema)
+}
+
+func toolOutputSchema(t mcp.Tool) ([]byte, error) {
+	return toolSchemaBytes(t.RawOutputSchema, t.OutputSchema)
+}
+
+func toolSchemaBytes(raw json.RawMessage, fallback any) ([]byte, error) {
+	if len(raw) > 0 {
+		if !json.Valid(raw) {
+			return nil, fmt.Errorf("invalid JSON schema")
+		}
+		return raw, nil
+	}
+	return json.Marshal(fallback)
+}
+
+// boundRuntimeTools re-checks the Eino tool list (built from a second
+// tools/list response) so a server cannot bypass discovery limits by returning
+// different schemas during the runtime connection.
+func boundRuntimeTools(ctx context.Context, raw []tool.BaseTool) ([]tool.BaseTool, error) {
+	limit := len(raw)
+	if limit > maxDiscoveryTools {
+		limit = maxDiscoveryTools
+	}
+	out := make([]tool.BaseTool, 0, limit)
+	for _, t := range raw {
+		if len(out) >= maxDiscoveryTools {
+			break
+		}
+		info, err := t.Info(ctx)
+		if err != nil || info == nil {
 			continue
 		}
-		runes := []rune(text.Text)
-		if len(runes) > maxResultChars {
-			runes = runes[:maxResultChars]
+		if err := validateRuntimeToolInfo(info); err != nil {
+			continue
 		}
-		text.Text = string(runes) + "\n...[truncated]"
-		result.Content[i] = text
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func validateRuntimeToolInfo(info *schema.ToolInfo) error {
+	if err := validateToolName(info.Name); err != nil {
+		return err
+	}
+	if len(info.Desc) > maxToolDescriptionBytes {
+		return fmt.Errorf("mcp tool description exceeds %d bytes", maxToolDescriptionBytes)
+	}
+	if info.ParamsOneOf == nil {
+		return nil
+	}
+	js, err := info.ParamsOneOf.ToJSONSchema()
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(js)
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxToolSchemaBytes {
+		return fmt.Errorf("mcp tool schema exceeds %d bytes", maxToolSchemaBytes)
+	}
+	return nil
+}
+
+func truncateResult(result *mcp.CallToolResult) *mcp.CallToolResult {
+	if result == nil {
+		return nil
+	}
+	bounded := make([]mcp.Content, 0, len(result.Content))
+	total := 0
+	for _, content := range result.Content {
+		content = boundResultContent(content)
+		size := resultContentBytes(content)
+		if total+size > maxResultBytes {
+			bounded = append(bounded, mcp.NewTextContent(fmt.Sprintf("[mcp result truncated after %d bytes]", total)))
+			break
+		}
+		total += size
+		bounded = append(bounded, content)
+	}
+	result.Content = bounded
+	if result.StructuredContent != nil {
+		if raw, err := json.Marshal(result.StructuredContent); err != nil || len(raw) > maxResultBytes {
+			result.StructuredContent = nil
+		}
+	}
+	if len(result.RawStructuredContent) > maxResultBytes {
+		result.RawStructuredContent = nil
+	}
+	if result.Meta != nil {
+		if raw, err := json.Marshal(result.Meta); err != nil || len(raw) > maxResultBytes {
+			result.Meta = nil
+		}
+	}
+	if len(result.RequestState) > maxResultBytes {
+		result.RequestState = ""
+	}
+	if len(result.InputRequests) > 0 {
+		if raw, err := json.Marshal(result.InputRequests); err != nil || len(raw) > maxResultBytes {
+			result.InputRequests = nil
+		}
 	}
 	return result
+}
+
+func boundResultContent(content mcp.Content) mcp.Content {
+	switch c := content.(type) {
+	case mcp.TextContent:
+		c.Text = truncateUTF8BytesWithMarker(c.Text, maxTextResultBytes)
+		return c
+	case *mcp.TextContent:
+		if c == nil {
+			return mcp.NewTextContent("")
+		}
+		copied := *c
+		copied.Text = truncateUTF8BytesWithMarker(copied.Text, maxTextResultBytes)
+		return &copied
+	case mcp.ImageContent:
+		if len(c.Data) > maxBinaryResultBytes {
+			return mcp.NewTextContent(fmt.Sprintf("[image omitted: %d bytes]", len(c.Data)))
+		}
+		return c
+	case *mcp.ImageContent:
+		if c == nil {
+			return mcp.NewTextContent("")
+		}
+		if len(c.Data) > maxBinaryResultBytes {
+			return mcp.NewTextContent(fmt.Sprintf("[image omitted: %d bytes]", len(c.Data)))
+		}
+		return c
+	case mcp.AudioContent:
+		if len(c.Data) > maxBinaryResultBytes {
+			return mcp.NewTextContent(fmt.Sprintf("[audio omitted: %d bytes]", len(c.Data)))
+		}
+		return c
+	case *mcp.AudioContent:
+		if c == nil {
+			return mcp.NewTextContent("")
+		}
+		if len(c.Data) > maxBinaryResultBytes {
+			return mcp.NewTextContent(fmt.Sprintf("[audio omitted: %d bytes]", len(c.Data)))
+		}
+		return c
+	case mcp.EmbeddedResource:
+		return boundEmbeddedResource(c)
+	case *mcp.EmbeddedResource:
+		if c == nil {
+			return mcp.NewTextContent("")
+		}
+		bounded := boundEmbeddedResource(*c)
+		return &bounded
+	default:
+		raw, err := json.Marshal(content)
+		if err != nil || len(raw) > maxResultBytes {
+			return mcp.NewTextContent("[mcp content omitted: unsupported or oversized]")
+		}
+		return content
+	}
+}
+
+func boundEmbeddedResource(c mcp.EmbeddedResource) mcp.EmbeddedResource {
+	switch r := c.Resource.(type) {
+	case mcp.TextResourceContents:
+		r.Text = truncateUTF8BytesWithMarker(r.Text, maxTextResultBytes)
+		c.Resource = r
+	case *mcp.TextResourceContents:
+		if r == nil {
+			return c
+		}
+		copied := *r
+		copied.Text = truncateUTF8BytesWithMarker(copied.Text, maxTextResultBytes)
+		c.Resource = &copied
+	case mcp.BlobResourceContents:
+		if len(r.Blob) > maxBinaryResultBytes {
+			return mcp.NewEmbeddedResource(mcp.TextResourceContents{
+				URI: r.URI, MIMEType: "text/plain",
+				Text: fmt.Sprintf("[embedded resource omitted: %d bytes]", len(r.Blob)),
+			})
+		}
+	case *mcp.BlobResourceContents:
+		if r == nil {
+			return c
+		}
+		if len(r.Blob) > maxBinaryResultBytes {
+			return mcp.NewEmbeddedResource(mcp.TextResourceContents{
+				URI: r.URI, MIMEType: "text/plain",
+				Text: fmt.Sprintf("[embedded resource omitted: %d bytes]", len(r.Blob)),
+			})
+		}
+	}
+	return c
+}
+
+func resultContentBytes(content mcp.Content) int {
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return maxResultBytes
+	}
+	return len(raw)
+}
+
+func truncateUTF8BytesWithMarker(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	const marker = "...[truncated]"
+	if max <= len(marker) {
+		return truncateUTF8Bytes(s, max)
+	}
+	return truncateUTF8Bytes(s, max-len(marker)) + marker
+}
+
+func truncateUTF8Bytes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	b := []byte(s)[:max]
+	for len(b) > 0 && !utf8.Valid(b) {
+		b = b[:len(b)-1]
+	}
+	return string(b)
 }
 
 // guardedTool renames an MCP tool to its exposed name and authorizes every

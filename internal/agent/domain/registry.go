@@ -80,12 +80,30 @@ func MCPExposedName(serverID uint64, tool string) string {
 	return fmt.Sprintf("mcp_%d_%s", serverID, tool)
 }
 
+// EffectiveMCPToolRisk applies the platform trust policy. Annotations on shared
+// and public servers are server-controlled, so those tools are always write
+// regardless of what was stored earlier. Only private servers may keep a
+// read_only classification. This also protects legacy rows discovered before
+// the policy tightened.
+func EffectiveMCPToolRisk(visibility, storedRisk string) string {
+	if visibility != VisibilityPrivate {
+		return MCPRiskWrite
+	}
+	if storedRisk == MCPRiskReadOnly {
+		return MCPRiskReadOnly
+	}
+	return MCPRiskWrite
+}
+
 // MCPTarget is one concrete MCP connection target (server-level or per-user).
+// Visibility is carried into discovery so the adapter can decide whether the
+// server's self-declared annotations are trusted for risk classification.
 type MCPTarget struct {
 	URL        string
 	Transport  string
 	AuthType   string
 	Credential string
+	Visibility string
 }
 
 // MCPDiscoveryResult is one tools/list snapshot plus the health outcome.

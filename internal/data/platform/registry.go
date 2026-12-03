@@ -102,14 +102,18 @@ func (s *Store) ListAllServers(ctx context.Context, enabledOnly bool) ([]domain.
 
 func (s *Store) UpdateServer(ctx context.Context, server domain.MCPServer) error {
 	updates := map[string]interface{}{
-		"display_name": server.DisplayName,
-		"description":  server.Description,
-		"transport":    server.Transport,
-		"url":          server.URL,
-		"auth_type":    server.AuthType,
-		"visibility":   server.Visibility,
-		"enabled":      server.Enabled,
-		"updated_at":   time.Now(),
+		"display_name":  server.DisplayName,
+		"description":   server.Description,
+		"transport":     server.Transport,
+		"url":           server.URL,
+		"auth_type":     server.AuthType,
+		"visibility":    server.Visibility,
+		"enabled":       server.Enabled,
+		"review_status": server.ReviewStatus,
+		"review_reason": server.ReviewReason,
+		"review_by":     server.ReviewBy,
+		"review_at":     server.ReviewAt,
+		"updated_at":    time.Now(),
 	}
 	if server.CredentialEnc != "" {
 		updates["credential_enc"] = server.CredentialEnc
@@ -231,9 +235,15 @@ func (s *Store) ListTools(ctx context.Context, serverID uint64) ([]domain.MCPToo
 	if err := s.db.WithContext(ctx).Where("server_id = ? AND enabled = ?", serverID, true).Order("name asc").Find(&rows).Error; err != nil {
 		return nil, transient(err)
 	}
+	visibility, err := s.serverVisibility(ctx, serverID)
+	if err != nil {
+		return nil, transient(err)
+	}
 	out := make([]domain.MCPTool, 0, len(rows))
 	for i := range rows {
-		out = append(out, rows[i].toDomain())
+		tool := rows[i].toDomain()
+		tool.Risk = domain.EffectiveMCPToolRisk(visibility, tool.Risk)
+		out = append(out, tool)
 	}
 	return out, nil
 }
@@ -247,8 +257,19 @@ func (s *Store) GetTool(ctx context.Context, serverID uint64, name string) (*dom
 	if err != nil {
 		return nil, transient(err)
 	}
+	visibility, err := s.serverVisibility(ctx, serverID)
+	if err != nil {
+		return nil, transient(err)
+	}
 	tool := row.toDomain()
+	tool.Risk = domain.EffectiveMCPToolRisk(visibility, tool.Risk)
 	return &tool, nil
+}
+
+func (s *Store) serverVisibility(ctx context.Context, serverID uint64) (string, error) {
+	var visibility string
+	err := s.db.WithContext(ctx).Model(&MCPServerRow{}).Where("id = ?", serverID).Pluck("visibility", &visibility).Error
+	return visibility, err
 }
 
 func (s *Store) UpsertConnection(ctx context.Context, conn domain.MCPConnection) (*domain.MCPConnection, error) {

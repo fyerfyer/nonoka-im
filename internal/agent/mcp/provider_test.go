@@ -4,15 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	einotool "github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
@@ -219,7 +223,10 @@ func TestProviderFailsWithoutGuard(t *testing.T) {
 func TestDiscoverReturnsSchemasAndRisk(t *testing.T) {
 	srv := newFixtureServer(t)
 	p := &Provider{Guard: testGuard(), Timeout: 5 * time.Second}
-	res, err := p.Discover(context.Background(), domain.MCPTarget{URL: srv.URL, Transport: domain.MCPTransportHTTP, AuthType: domain.MCPAuthNone})
+	res, err := p.Discover(context.Background(), domain.MCPTarget{
+		URL: srv.URL, Transport: domain.MCPTransportHTTP,
+		AuthType: domain.MCPAuthNone, Visibility: domain.VisibilityPrivate,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,5 +269,168 @@ func TestAuthHeadersSupportsBearerAndCustomHeader(t *testing.T) {
 	}
 	if _, err := authHeaders(domain.MCPAuthHeader, `{"name":"bad header","value":"x"}`); err == nil {
 		t.Fatal("invalid header name accepted")
+	}
+}
+
+func TestDiscoverDoesNotTrustReadOnlyForSharedServers(t *testing.T) {
+	srv := newFixtureServer(t)
+	p := &Provider{Guard: testGuard(), Timeout: 5 * time.Second}
+	for _, visibility := range []string{domain.VisibilityShared, domain.VisibilityPublic, ""} {
+		res, err := p.Discover(context.Background(), domain.MCPTarget{
+			URL: srv.URL, Transport: domain.MCPTransportHTTP,
+			AuthType: domain.MCPAuthNone, Visibility: visibility,
+		})
+		if err != nil {
+			t.Fatalf("%q discover: %v", visibility, err)
+		}
+		for _, tool := range res.Tools {
+			if tool.Name == "echo" && tool.Risk != domain.MCPRiskWrite {
+				t.Fatalf("%q server trusted readOnlyHint: %+v", visibility, tool)
+			}
+		}
+	}
+}
+
+func TestSanitizeDiscoveredToolsBoundsCountAndDescription(t *testing.T) {
+	tools := make([]mcpgo.Tool, 0, maxDiscoveryTools+2)
+	for i := 0; i < maxDiscoveryTools+2; i++ {
+		tools = append(tools, mcpgo.NewTool(fmt.Sprintf("tool_%d", i)))
+	}
+	sanitized, err := sanitizeDiscoveredTools(tools)
+	if err != nil {
+		t.Fatalf("sanitize count: %v", err)
+	}
+	if len(sanitized) != maxDiscoveryTools {
+		t.Fatalf("tool count = %d, want %d", len(sanitized), maxDiscoveryTools)
+	}
+
+	long := mcpgo.NewTool("long", mcpgo.WithDescription(strings.Repeat("界", maxToolDescriptionBytes)))
+	sanitized, err = sanitizeDiscoveredTools([]mcpgo.Tool{long})
+	if err != nil {
+		t.Fatalf("sanitize description: %v", err)
+	}
+	if len(sanitized[0].Description) > maxToolDescriptionBytes || !utf8.ValidString(sanitized[0].Description) {
+		t.Fatalf("description not bounded safely: %d bytes", len(sanitized[0].Description))
+	}
+}
+
+func TestSanitizeDiscoveredToolsRejectsOversizedSchemas(t *testing.T) {
+	raw := json.RawMessage(`{"type":"object","properties":{"x":{"description":"` +
+		strings.Repeat("a", maxToolSchemaBytes) + `"}}}`)
+	if _, err := sanitizeDiscoveredTools([]mcpgo.Tool{
+		mcpgo.NewToolWithRawSchema("huge", "desc", raw),
+	}); err == nil {
+		t.Fatal("oversized schema accepted")
+	}
+
+	var total []mcpgo.Tool
+	for i := 0; i < 20; i++ {
+		schema := json.RawMessage(fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("b", 60<<10)))
+		total = append(total, mcpgo.NewToolWithRawSchema(fmt.Sprintf("total_%d", i), "desc", schema))
+	}
+	if _, err := sanitizeDiscoveredTools(total); err == nil {
+		t.Fatal("oversized discovery total accepted")
+	}
+}
+
+func TestSanitizeDiscoveredToolsRejectsInvalidNames(t *testing.T) {
+	if _, err := sanitizeDiscoveredTools([]mcpgo.Tool{mcpgo.NewTool("bad name")}); err == nil {
+		t.Fatal("tool name with whitespace accepted")
+	}
+}
+
+type runtimeToolStub struct {
+	info *schema.ToolInfo
+}
+
+func (t runtimeToolStub) Info(context.Context) (*schema.ToolInfo, error) { return t.info, nil }
+
+func TestBoundRuntimeToolsCapsCount(t *testing.T) {
+	raw := make([]einotool.BaseTool, 0, maxDiscoveryTools+2)
+	for i := 0; i < maxDiscoveryTools+2; i++ {
+		raw = append(raw, runtimeToolStub{info: &schema.ToolInfo{Name: fmt.Sprintf("tool_%d", i)}})
+	}
+	got, err := boundRuntimeTools(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("bound runtime tools: %v", err)
+	}
+	if len(got) != maxDiscoveryTools {
+		t.Fatalf("runtime tool count = %d, want %d", len(got), maxDiscoveryTools)
+	}
+}
+
+func TestTruncateResultBoundsTextAndNonText(t *testing.T) {
+	longText := strings.Repeat("界", maxTextResultBytes)
+	result := truncateResult(&mcpgo.CallToolResult{Content: []mcpgo.Content{mcpgo.NewTextContent(longText)}})
+	text, ok := result.Content[0].(mcpgo.TextContent)
+	if !ok {
+		t.Fatalf("text content type = %T", result.Content[0])
+	}
+	if len(text.Text) > maxTextResultBytes || !utf8.ValidString(text.Text) {
+		t.Fatalf("text not bounded safely: %d bytes", len(text.Text))
+	}
+
+	image := truncateResult(&mcpgo.CallToolResult{Content: []mcpgo.Content{
+		mcpgo.NewImageContent(strings.Repeat("a", maxBinaryResultBytes+1), "image/png"),
+	}})
+	if _, ok := image.Content[0].(mcpgo.TextContent); !ok {
+		t.Fatalf("oversized image kept as %T", image.Content[0])
+	}
+
+	audio := truncateResult(&mcpgo.CallToolResult{Content: []mcpgo.Content{
+		mcpgo.NewAudioContent(strings.Repeat("a", maxBinaryResultBytes+1), "audio/wav"),
+	}})
+	if _, ok := audio.Content[0].(mcpgo.TextContent); !ok {
+		t.Fatalf("oversized audio kept as %T", audio.Content[0])
+	}
+
+	blob := truncateResult(&mcpgo.CallToolResult{Content: []mcpgo.Content{
+		mcpgo.NewEmbeddedResource(mcpgo.BlobResourceContents{
+			URI: "file:///x", Blob: strings.Repeat("a", maxBinaryResultBytes+1),
+		}),
+	}})
+	embedded, ok := blob.Content[0].(mcpgo.EmbeddedResource)
+	if !ok {
+		t.Fatalf("embedded content type = %T", blob.Content[0])
+	}
+	if textResource, ok := embedded.Resource.(mcpgo.TextResourceContents); !ok || !strings.Contains(textResource.Text, "omitted") {
+		t.Fatalf("oversized blob not replaced: %#v", embedded.Resource)
+	}
+
+	structured := truncateResult(&mcpgo.CallToolResult{
+		StructuredContent: strings.Repeat("x", maxResultBytes+1),
+	})
+	if structured.StructuredContent != nil {
+		t.Fatal("oversized structured content kept")
+	}
+}
+
+func TestTruncateResultEnforcesTotalBudget(t *testing.T) {
+	content := make([]mcpgo.Content, 0, 10)
+	for i := 0; i < 10; i++ {
+		content = append(content, mcpgo.NewTextContent(strings.Repeat("a", maxTextResultBytes)))
+	}
+	result := truncateResult(&mcpgo.CallToolResult{Content: content})
+	if len(result.Content) >= len(content) {
+		t.Fatalf("total budget not enforced: %d items", len(result.Content))
+	}
+	last, ok := result.Content[len(result.Content)-1].(mcpgo.TextContent)
+	if !ok || !strings.Contains(last.Text, "truncated") {
+		t.Fatalf("missing truncation notice: %#v", result.Content[len(result.Content)-1])
+	}
+	total := 0
+	for _, item := range result.Content {
+		total += resultContentBytes(item)
+	}
+	if total > maxResultBytes+len(last.Text) {
+		t.Fatalf("result exceeds total budget: %d bytes", total)
+	}
+}
+
+func TestTruncateResultPreservesSmallContent(t *testing.T) {
+	result := truncateResult(&mcpgo.CallToolResult{Content: []mcpgo.Content{mcpgo.NewTextContent("ok")}})
+	text, ok := result.Content[0].(mcpgo.TextContent)
+	if !ok || text.Text != "ok" {
+		t.Fatalf("small content changed: %#v", result.Content)
 	}
 }
