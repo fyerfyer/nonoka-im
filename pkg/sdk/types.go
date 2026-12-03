@@ -11,8 +11,12 @@ const (
 	MessageTypeText        MessageType = 1
 	MessageTypeImage       MessageType = 2
 	MessageTypeFile        MessageType = 3
-	MessageTypeVoice       MessageType = 4
-	MessageTypeAgentCard   MessageType = 5
+	// MessageTypeVoice is reserved; the server currently rejects client-sent
+	// voice messages.
+	MessageTypeVoice MessageType = 4
+	// MessageTypeAgentCard is emitted only by the Agent platform. Do not send
+	// it from a user client; the server rejects it without agent credentials.
+	MessageTypeAgentCard MessageType = 5
 )
 
 // MessageStatus is the client-side delivery state of a message.

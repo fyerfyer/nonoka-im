@@ -100,7 +100,7 @@ test-release-gate: test-deps-up
 .PHONY: test-auth
 # run auth integration tests
 test-auth:
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAuth' -count=1 -timeout 180s
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAuth|TestSecurity' -count=1 -timeout 180s
 
 .PHONY: test-gateway
 # run gateway basic integration tests (no concurrent, no kafka)
@@ -165,7 +165,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Auth Tests               ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAuth' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAuth|TestSecurity' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
 	@echo "=== Running Gateway Tests            ==="
 	@echo "========================================"

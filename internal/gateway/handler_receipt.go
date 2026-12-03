@@ -253,8 +253,8 @@ func (h *Handler) runReceiptTask(task func(context.Context)) {
 
 // topicMember authorizes the receipt paths that fan a packet out to another
 // user. P2P/system topics encode their members, so the check is free. Group
-// read/delivery receipts are not fanned out to other members today; checking
-// membership here would add one PostgreSQL query per ACK.
+// ACK paths are gated by Connection.KnowsTopic before this function; group
+// membership itself is re-checked by the QueryService read path.
 func (h *Handler) topicMember(ctx context.Context, userID int64, topic string) bool {
 	switch domain.ParseTopicType(topic) {
 	case domain.TopicTypeP2P:
