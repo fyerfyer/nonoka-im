@@ -1,0 +1,20 @@
+reusing setup state /tmp/nonoka-agent-load.FdPqbh/state-64.json (32 users, 32 agents)
+load: connecting 32 users across 2 gateway(s), rate 0.50 msg/s/user, window 30s
+load: 32/32 users connected (0 connect errors)
+load: warmup for 5s
+load: warmup complete (80 sends, 0 send errors); resetting measurements
+load: measuring for 30s
+load: measured window closed (480 sent, 0 send errors, 6 pending)
+load: cooling down for 5s so in-flight runs can finish
+report written to test/loadtest/reports/agent-matrix-20261203-060930/replicas-4-partitions-64.json
+Agent load test
+  users: 32 active / 32 configured, agents: 32 used / 32 created, hot_agents: 0
+  rate: 0.50 msg/s/user, measured: 30.0s
+  sent: 480, send_errors: 0, connect_errors: 0, skipped_ticks: 0
+  runs: completed=480 failed=0 cancelled=0 timed_out=0
+  queue: pending_at_end=6 pending_peak=15
+  throughput: 16.00 completed runs/s
+  latency (send attempt -> terminal event): count=480 mean=393.5ms min=225.8ms p50=370.3ms p95=575.3ms p99=873.2ms max=983.0ms
+  send latency (HTTP accept): count=480 mean=55.7ms min=17.1ms p50=36.2ms p95=139.5ms p99=184.8ms max=218.3ms
+  tokens: input=15360 output=3840 total=19200
+  timestamps: started=2026-12-03T14:13:03+08:00 measured=2026-12-03T14:13:08+08:00..2026-12-03T14:13:38+08:00 finished=2026-12-03T14:13:43+08:00
