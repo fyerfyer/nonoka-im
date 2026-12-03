@@ -31,6 +31,36 @@ Every step before the model call is a database operation that runs per run.
 At high concurrency the queue scan, claim transaction and reply send become
 the throughput limit before the model provider does.
 
+### End-to-end latency split and matrix isolation
+
+The DB bench above starts at `agent_runs` admission. The end-to-end replica
+matrix (`cmd/agent-load`) starts at the client send, so it also includes IM
+persistence and the outbox relay. To attribute that gap, the server exposes
+four cumulative histograms:
+
+| Stage | Series | Process |
+| --- | --- | --- |
+| IM message timestamp -> run row | `nonoka_agent_worker_dispatch_event_age_seconds{class}` | agent-worker dispatcher |
+| Outbox row created -> Kafka publish | `nonoka_agent_outbox_publish_age_seconds` | msgworker outbox relay |
+| Run created -> claimed | `nonoka_agent_queue_wait_seconds{class}` | agent-worker executor |
+| Claimed -> terminal | `nonoka_agent_worker_run_duration_seconds{class}` | agent-worker executor |
+
+The first two are observed only on a successfully created run / published row
+and skip missing or future timestamps. They are cumulative per process: use
+`after - before` over one measured window, never the post-window sample alone.
+
+> **The earlier 2/4/8 replica matrix (2026-12-02) is contaminated and should
+> not be used.** `scripts/agent-replica-matrix.sh` did not drain `agent_runs`
+> or wait for `agent-events` lag to reach zero between combinations, and it
+> captured only a post-window `/metrics` scrape (cumulative per process). Runs
+> left over from one combination were still executing while the next was
+> measured, so those rows mixed admission latency with the previous row's
+> backlog. The corrected procedure gates lag and queued/running depth before
+> and after each generator run, records queue snapshots (including the backlog
+> at generator exit), and reports only before/after metric deltas. A clean
+> 2/4/8 rerun is **pending**; this document records no replacement replica
+> numbers yet.
+
 The design sections describe the shape the benchmark is meant to validate;
 check the branch's migrations and worker wiring for which pieces are already
 merged. The baseline numbers include a queue-scan rewrite that was measured
@@ -514,7 +544,15 @@ Before/after a queue or index change, keep the host, DSN, `RUNS`,
 4. Enqueue throughput and p99. A batch-enqueue change should improve the
    mention-fanout case (one event, several agents) more than the single-agent
    loop; measure both.
-5. Lock behavior while a hot-agent run is active:
+5. End-to-end stages for a replica comparison: `send_latency_ms` from the
+   generator, then the delta of
+   `nonoka_agent_worker_dispatch_event_age_seconds`,
+   `nonoka_agent_outbox_publish_age_seconds`,
+   `nonoka_agent_queue_wait_seconds` and
+   `nonoka_agent_worker_run_duration_seconds`. Run the matrix only with the
+   pre/post lag and queue-drain gates enabled; a row measured over a backlog is
+   not comparable.
+6. Lock behavior while a hot-agent run is active:
 
 ```sql
 SELECT wait_event_type, wait_event, count(*)
@@ -545,6 +583,7 @@ measurements.
 | Quota cache / usage buffering | `claim -quota -hot-agent` isolates advisory-lock serialization; `usage -hot-agent -buffer` measures buffered daily aggregates |
 | Streaming batching | not covered by the DB bench (Gateway `stream` lane and event counters) |
 | Reply receipt decoupling | not covered (reply relay age/count and an IM send-latency fault test) |
+| E2E replica matrix / latency split | `cmd/agent-load` + `scripts/agent-replica-matrix.sh`; corrected queue-drain and before/after metric gates. Clean 2/4/8 rerun **pending** |
 
 The tooling is deliberately additive: it does not change the agent worker,
 store methods, migrations or production behavior. Record the commit and the

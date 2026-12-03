@@ -9,6 +9,7 @@ import (
 
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 	"github.com/fyerfyer/nonoka-im/internal/conf"
+	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/segmentio/kafka-go"
 	"google.golang.org/protobuf/proto"
@@ -156,12 +157,9 @@ func (p *KafkaProducer) Produce(ctx context.Context, msg *v1.UpstreamMessage) er
 	}
 
 	kmsg := kafka.Message{
-		Key:   []byte(msg.GetTopic()),
-		Value: value,
-		Headers: []kafka.Header{
-			{Key: "sender_id", Value: []byte(fmt.Sprintf("%d", msg.GetSenderId()))},
-			{Key: "client_msg_id", Value: []byte(msg.GetClientMsgId())},
-		},
+		Key:     []byte(msg.GetTopic()),
+		Value:   value,
+		Headers: upstreamMessageHeaders(ctx, msg),
 	}
 
 	// Newly created or recreated topics can briefly reject produces while
@@ -188,6 +186,20 @@ func (p *KafkaProducer) Produce(ctx context.Context, msg *v1.UpstreamMessage) er
 	p.log.Debugf("produced message to kafka: topic=%s sender=%d client_msg_id=%s async=%v",
 		msg.GetTopic(), msg.GetSenderId(), msg.GetClientMsgId(), p.async)
 	return nil
+}
+
+// upstreamMessageHeaders builds the Kafka headers for one client publish. The
+// traceparent carries the gateway span into the msgworker and the agent outbox
+// so the async pipeline keeps a single trace.
+func upstreamMessageHeaders(ctx context.Context, msg *v1.UpstreamMessage) []kafka.Header {
+	headers := []kafka.Header{
+		{Key: "sender_id", Value: []byte(fmt.Sprintf("%d", msg.GetSenderId()))},
+		{Key: "client_msg_id", Value: []byte(msg.GetClientMsgId())},
+	}
+	if traceparent := kafkax.TraceParent(ctx); traceparent != "" {
+		headers = append(headers, kafka.Header{Key: kafkax.TraceParentHeader, Value: []byte(traceparent)})
+	}
+	return headers
 }
 
 // isTransientProduceError reports whether err is a transient broker-side

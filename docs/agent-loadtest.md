@@ -155,6 +155,36 @@ generator relies on live WebSocket delivery; it does not poll run replay for
 sends that never receive a terminal event, so a dropped event is reported as a
 timeout rather than recovered.
 
+## Splitting the end-to-end latency
+
+The generator's `latency_ms` covers every stage after the send attempt. Use the
+server-side Prometheus histograms to see which stage owns the delay:
+
+| Stage | Series | Process |
+| --- | --- | --- |
+| Outbox row created -> Kafka publish | `nonoka_agent_outbox_publish_age_seconds` | msgworker |
+| IM message timestamp -> `agent_runs` row | `nonoka_agent_worker_dispatch_event_age_seconds{class}` | agent-worker dispatcher |
+| Run created -> claimed | `nonoka_agent_queue_wait_seconds{class}` | agent-worker executor |
+| Claimed -> terminal event | `nonoka_agent_worker_run_duration_seconds{class}` | agent-worker executor |
+
+`dispatch_event_age_seconds` includes IM persistence, the Mongo outbox relay
+and the `agent-events` consumer before a run row exists; it is the gap that a
+replica-only matrix cannot fix. `outbox_publish_age_seconds` isolates the relay
+itself. Both skip missing or future timestamps and observe only successfully
+created runs / published rows.
+
+All four are cumulative per process. In a matrix run, always compare the
+pre-window and post-window scrape rather than reading the post-window sample as
+that combination's result. The script writes both scrapes and a
+`*-metrics-delta.json` summary.
+
+The gateway Kafka producer adds a W3C `traceparent` header derived from its
+active span. The msgworker starts `im.persist` / `im.persist_batch` child spans
+from that header, and the agent outbox event copies the msgworker span context,
+so Jaeger shows gateway -> Kafka -> msgworker -> agent dispatch in one trace
+when the gateway process has a tracer provider. Without an active gateway span
+the header is omitted and the async trace starts at the msgworker.
+
 ## Reading the report
 
 | Field | Meaning |
@@ -186,6 +216,31 @@ latency close to the configured `AGENT_FAKE_RUNTIME_DELAY` plus queueing.
 `AGENT_FAKE_RUNTIME=1`, sets `KAFKA_AGENT_EVENT_PARTITIONS` and
 `AGENT_WORKER_REPLICAS`, and runs the generator once per replica count.
 
+> **The earlier 2/4/8 matrix (2026-12-02) is not a valid replica comparison.**
+> That script captured only a post-window `/metrics` scrape and moved to the
+> next combination as soon as the generator exited. It never waited for
+> `agent_runs` to drain or for consumer lag to reach zero, so the raw counters
+> were cumulative and runs from one row were still queued/running while the
+> next row was measured. The numbers mixed the current row's admission latency
+> with the previous row's backlog. Treat those numbers as **pending** and do not
+> use them for capacity decisions. No clean 2/4/8 result is recorded in this
+> document yet.
+
+Each combination is now isolated end to end:
+
+1. Scale `agent-worker` to the requested replica count and wait for readiness.
+2. Wait for `agent-events` consumer lag to reach 0 and for every
+   `queued`/`running` row in `agent_runs` to finish (pre-window gate).
+   `waiting_approval` rows are reported but do not block the gate because they
+   are not consuming a worker.
+3. Scrape agent-worker and msgworker `/metrics`, and snapshot queue counts and
+   the oldest active `created_at` age.
+4. Run the generator; snapshot the queue immediately (the backlog carried into
+   the drain), then wait for lag 0 and for `agent_runs` to drain (post-window
+   gate).
+5. Scrape metrics and queue stats again, dump the consumer group, and compute
+   `after - before` for every `nonoka_*` series.
+
 ```bash
 # Default: replicas "2 4 8", 64 partitions, 32 users @ 0.5 msg/s, 30 s
 ./scripts/agent-replica-matrix.sh
@@ -202,27 +257,50 @@ The matrix defaults to `HOT_AGENTS=0` (one agent per user) so the single-agent
 daily-run quota does not cap the replica comparison. Set `HOT_AGENTS=1` (and
 raise the deployment's agent quota) to exercise the hot shared-agent path.
 
+`REQUIRE_LAG_ZERO` and `REQUIRE_QUEUE_IDLE` default to `1`: a gate timeout fails
+the matrix instead of silently measuring a backlog. Set either to `0` only for
+a diagnostic run, and label the result accordingly. `LAG_WAIT_TIMEOUT` and
+`QUEUE_DRAIN_TIMEOUT` bound the gates; a busy or stuck queue needs a longer
+timeout or an explicit reset.
+
+Kafka CLI discovery tries `kafka-consumer-groups`,
+`kafka-consumer-groups.sh` and `/opt/kafka/bin/kafka-consumer-groups.sh` inside
+the discovered Kafka container, using `kafka:19092` then `localhost:19092`.
+Override with `KAFKA_CONTAINER` / `KAFKA_BOOTSTRAP` if you run a different
+topology. Lag failures print the exact describe command to run.
+
 Environment knobs: `REPLICAS`, `PARTITIONS`, `USERS`, `RATE`, `DURATION`,
 `WARMUP`, `COOLDOWN`, `HOT_AGENTS`, `AGENTS`, `AGENT_FAKE_RUNTIME_DELAY`,
-`BASE_URL`, `GATEWAYS`, `MSG_WORKERS`, `AGENT_EVENTS_GROUP`,
-`SETUP_CONCURRENCY`, `LAG_WAIT_TIMEOUT`, `QUEUE_DRAIN_TIMEOUT`, `REQUIRE_LAG_ZERO`,
-`SETTLE_SECS`, `OUT_DIR`, `KEEP`, `REUSE_STACK`, `BUILD`.
+`BASE_URL`, `GATEWAYS`, `MSG_WORKERS`, `AGENT_EVENTS_GROUP`, `KAFKA_CONTAINER`,
+`KAFKA_BOOTSTRAP`, `SETUP_CONCURRENCY`, `LAG_WAIT_TIMEOUT`,
+`QUEUE_DRAIN_TIMEOUT`, `REQUIRE_LAG_ZERO`, `REQUIRE_QUEUE_IDLE`, `SETTLE_SECS`,
+`OUT_DIR`, `KEEP`, `REUSE_STACK`, `BUILD`.
 
 Reports are written to
 `test/loadtest/reports/agent-matrix-<timestamp>/`:
 
 - `replicas-<n>-partitions-<p>.json` — one generator report per combination.
 - `replicas-<n>-partitions-<p>.log` — generator stderr/stdout.
-- `replicas-<n>-partitions-<p>-metrics-<container>.txt` — raw `/metrics` scrape
-  from every agent-worker replica after the run.
+- `replicas-<n>-partitions-<p>-metrics-before-<container>.txt` and
+  `...-metrics-after-<container>.txt` — raw pre/post `/metrics` scrapes from
+  every agent-worker replica and every msgworker.
+- `replicas-<n>-partitions-<p>-metrics-delta.json` — `after - before` for every
+  `nonoka_*` series plus selected mean latencies. This is the only worker
+  counter source the summary may use for that combination.
+- `replicas-<n>-partitions-<p>-queue-before.txt`,
+  `...-queue-at-end.txt`, `...-queue-after.txt` — queued/running/
+  waiting_approval counts and the oldest queued/running run age. `at-end` is
+  captured before the post-window drain; `after` must show zero queued/running.
 - `replicas-<n>-partitions-<p>-consumer-group.txt` — Kafka consumer-group
-  description after the run.
-- `summary.md` — table of throughput, send p50/p95, end-to-end p50/p95/p99, errors and timeouts.
+  description after the post-window drain.
+- `summary.md` — generator results plus a server-side delta table (queue state,
+  runs executed, claim/run/queue-wait/event-age/outbox-age means).
 - `environment.txt` — the exact matrix inputs.
 
 The script cleans the scale stack with `docker compose down -v` on exit unless
 `KEEP=1`. Set `REUSE_STACK=1` only when you intentionally want to reuse a
-running stack; it will not be torn down.
+running stack; it will not be torn down. A counter reset in the delta (worker
+restart mid-combination) is flagged in the summary; rerun that combination.
 
 ## Limitations
 
@@ -249,7 +327,21 @@ running stack; it will not be torn down.
 - **End-to-end includes IM dispatch.** At high message rates the observed
   latency can be dominated by `im-messages` consumption, the Mongo
   `agent_event_outbox` relay, or the `agent-events` consumer before an
-  `agent_runs` row is created. Compare `send_latency_ms` and the DB
-  `created_at -> started_at` wait before concluding that the agent worker pool
-  is the bottleneck. A scale matrix that only raises worker replicas cannot fix
-  an upstream IM dispatch bottleneck.
+  `agent_runs` row is created. Compare `send_latency_ms`,
+  `nonoka_agent_outbox_publish_age_seconds`,
+  `nonoka_agent_worker_dispatch_event_age_seconds` and
+  `nonoka_agent_queue_wait_seconds` before concluding that the agent worker
+  pool is the bottleneck. A scale matrix that only raises worker replicas
+  cannot fix an upstream IM dispatch bottleneck.
+- **Cumulative metrics need a baseline.** Every worker counter and histogram is
+  cumulative for the life of the container. This includes
+  `runs_total`, `dispatch_total`, claim histograms and the outbox publish-age
+  histogram. Always subtract the pre-window scrape; a post-window sample alone
+  includes earlier combinations. The matrix writes `*-metrics-delta.json` for
+  this reason, and flags a negative delta (worker restart) as contaminated.
+- **Queue drains are part of the experiment.** A combination is only valid when
+  the pre- and post-window gates both reach lag 0 and zero queued/running
+  `agent_runs`. If a gate times out, fix the backlog or raise the timeout and
+  rerun the combination; do not compare a row measured on top of leftover
+  work. `waiting_approval` rows are excluded from the gate but still shown in
+  the queue snapshot.

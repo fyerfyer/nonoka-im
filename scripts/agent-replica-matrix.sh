@@ -5,6 +5,17 @@
 # small and reproducible: one Kafka partition count, several replica counts,
 # and the fake Agent runtime so no model is called.
 #
+# Every combination is isolated:
+#   1. scale workers and let the stack settle;
+#   2. wait for consumer lag 0 and for agent_runs to drain (pre-window gate);
+#   3. scrape worker metrics + queue stats before the generator;
+#   4. run the generator;
+#   5. wait for lag 0 and for agent_runs to drain again (post-window gate);
+#   6. scrape worker metrics + queue stats after the generator and write deltas.
+# Counters are cumulative per process, so only the before/after delta belongs
+# to a combination. The raw after scrape is kept for debugging, never used as
+# that combination's throughput.
+#
 # Port assumptions (see deploy/compose/scale.yml):
 #   - nginx HTTP API:        http://127.0.0.1:18000
 #   - gateway-1 WebSocket:   ws://127.0.0.1:8001/ws
@@ -28,10 +39,14 @@
 #   GATEWAYS=ws://127.0.0.1:8001/ws,ws://127.0.0.1:8002/ws
 #   MSG_WORKERS=3
 #   AGENT_EVENTS_GROUP=nonoka-agent-worker
+#   KAFKA_CONTAINER=            override Kafka container discovery
+#   KAFKA_BOOTSTRAP=            override Kafka CLI bootstrap
+#                               (default kafka:19092, then localhost:19092)
 #   SETUP_CONCURRENCY=4
 #   LAG_WAIT_TIMEOUT=180       seconds to wait for consumer lag 0
 #   QUEUE_DRAIN_TIMEOUT=300    seconds to wait for agent_runs to drain
 #   REQUIRE_LAG_ZERO=1         fail instead of warning on lag timeout
+#   REQUIRE_QUEUE_IDLE=1       fail instead of warning when active runs remain
 #   SETTLE_SECS=2              settle time after scaling workers
 #   OUT_DIR=test/loadtest/reports/agent-matrix-<timestamp>
 #   KEEP=1                     leave the scale stack running
@@ -39,7 +54,7 @@
 #   BUILD=0                    skip the initial image build
 #
 # Requires: docker + docker compose, go, curl. python3 is used for summary.md
-# when available.
+# and per-combo metrics deltas when available.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -61,10 +76,13 @@ BASE_URL="${BASE_URL:-http://127.0.0.1:18000}"
 GATEWAYS="${GATEWAYS:-ws://127.0.0.1:8001/ws,ws://127.0.0.1:8002/ws}"
 MSG_WORKERS="${MSG_WORKERS:-3}"
 AGENT_EVENTS_GROUP="${AGENT_EVENTS_GROUP:-nonoka-agent-worker}"
+KAFKA_CONTAINER="${KAFKA_CONTAINER:-}"
+KAFKA_BOOTSTRAP="${KAFKA_BOOTSTRAP:-}"
 SETUP_CONCURRENCY="${SETUP_CONCURRENCY:-4}"
 LAG_WAIT_TIMEOUT="${LAG_WAIT_TIMEOUT:-180}"
 QUEUE_DRAIN_TIMEOUT="${QUEUE_DRAIN_TIMEOUT:-300}"
 REQUIRE_LAG_ZERO="${REQUIRE_LAG_ZERO:-1}"
+REQUIRE_QUEUE_IDLE="${REQUIRE_QUEUE_IDLE:-1}"
 SETTLE_SECS="${SETTLE_SECS:-2}"
 BIN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nonoka-agent-load.XXXXXX")"
 BIN="$BIN_DIR/agent-load"
@@ -73,8 +91,12 @@ KEEP="${KEEP:-0}"
 REUSE_STACK="${REUSE_STACK:-0}"
 BUILD="${BUILD:-1}"
 STARTED_STACK=0
+KAFKA_CONTAINER_OK=""
+KAFKA_CLI_OK=""
+KAFKA_BOOTSTRAP_OK=""
 
 info() { echo "==> $*"; }
+warn() { echo "WARNING: $*" >&2; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
 cleanup() {
@@ -112,6 +134,9 @@ validate_inputs() {
       fi
     done
   done
+  [[ "$LAG_WAIT_TIMEOUT" =~ ^[0-9]+$ ]] || fail "LAG_WAIT_TIMEOUT must be an integer"
+  [[ "$QUEUE_DRAIN_TIMEOUT" =~ ^[0-9]+$ ]] || fail "QUEUE_DRAIN_TIMEOUT must be an integer"
+  [[ "$SETTLE_SECS" =~ ^[0-9]+$ ]] || fail "SETTLE_SECS must be an integer"
 }
 
 build_generator() {
@@ -183,46 +208,192 @@ wait_for_backend() {
   fail "backend $BASE_URL is not reachable"
 }
 
-kafka_group_lag() {
-  local output
-  output="$("${COMPOSE[@]}" exec -T kafka kafka-consumer-groups \
-    --bootstrap-server kafka:19092 --describe --group "$AGENT_EVENTS_GROUP" 2>/dev/null || true)"
-  # Columns: GROUP TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG ...
-  # A missing group (before any traffic) has no numeric rows and is treated as 0.
-  awk 'NR > 1 && $6 ~ /^-?[0-9]+$/ { sum += $6 } END { printf "%d", sum + 0 }' <<<"$output"
+discover_kafka_container() {
+  if [[ -n "$KAFKA_CONTAINER" ]]; then
+    printf '%s\n' "$KAFKA_CONTAINER"
+    return 0
+  fi
+  local -a ids=()
+  mapfile -t ids < <("${COMPOSE[@]}" ps -q kafka 2>/dev/null || true)
+  if (( ${#ids[@]} > 0 )); then
+    docker inspect -f '{{.Name}}' "${ids[0]}" 2>/dev/null | sed 's#^/##' || true
+    return 0
+  fi
+  docker ps --format '{{.Names}}' 2>/dev/null | awk 'tolower($0) ~ /kafka/ { print; exit }' || true
 }
 
-agent_queue_depth() {
-  "${COMPOSE[@]}" exec -T postgres psql -U nonoka -d nonoka -tAc \
-    "SELECT count(*) FROM agent_runs WHERE status IN ('queued','running','waiting_approval')" \
-    2>/dev/null | tr -d '[:space:]'
-}
+# Prints the consumer-group description on success, returns 2 when the group
+# does not exist yet (no traffic), and 1 when no Kafka CLI/bootstrap worked.
+kafka_describe_group() {
+  local container bootstrap cmd out rc last_err=""
+  container="$(discover_kafka_container)"
+  if [[ -z "$container" ]]; then
+    printf 'no Kafka container found; set KAFKA_CONTAINER\n' >&2
+    return 1
+  fi
 
-wait_for_agent_queue_idle() {
-  local deadline=$((SECONDS + QUEUE_DRAIN_TIMEOUT)) depth=""
-  while (( SECONDS < deadline )); do
-    depth="$(agent_queue_depth)"
-    if [[ "$depth" == "0" ]]; then
+  local -a bootstraps=()
+  if [[ -n "$KAFKA_BOOTSTRAP" ]]; then
+    bootstraps=("$KAFKA_BOOTSTRAP")
+  else
+    bootstraps=("kafka:19092" "localhost:19092")
+  fi
+  local -a commands=(kafka-consumer-groups kafka-consumer-groups.sh /opt/kafka/bin/kafka-consumer-groups.sh)
+
+  if [[ -n "$KAFKA_CLI_OK" && -n "$KAFKA_BOOTSTRAP_OK" ]]; then
+    rc=0
+    out="$(docker exec "$container" "$KAFKA_CLI_OK" \
+      --bootstrap-server "$KAFKA_BOOTSTRAP_OK" --describe --group "$AGENT_EVENTS_GROUP" 2>&1)" || rc=$?
+    if grep -Eqi 'does not exist|group not found' <<<"$out"; then
+      return 2
+    fi
+    if (( rc == 0 )); then
+      printf '%s\n' "$out"
       return 0
     fi
-    sleep 2
+    last_err="$out"
+    KAFKA_CLI_OK=""
+    KAFKA_BOOTSTRAP_OK=""
+  fi
+
+  for bootstrap in "${bootstraps[@]}"; do
+    for cmd in "${commands[@]}"; do
+      rc=0
+      out="$(docker exec "$container" "$cmd" \
+        --bootstrap-server "$bootstrap" --describe --group "$AGENT_EVENTS_GROUP" 2>&1)" || rc=$?
+      if grep -Eqi 'does not exist|group not found' <<<"$out"; then
+        return 2
+      fi
+      if (( rc == 0 )); then
+        KAFKA_CONTAINER_OK="$container"
+        KAFKA_CLI_OK="$cmd"
+        KAFKA_BOOTSTRAP_OK="$bootstrap"
+        printf '%s\n' "$out"
+        return 0
+      fi
+      last_err="$out"
+    done
   done
-  echo "warning: agent queue still has '$depth' active runs after ${QUEUE_DRAIN_TIMEOUT}s" >&2
+
+  printf '%s\n' "${last_err:-no kafka-consumer-groups CLI worked in container $container}" >&2
+  printf 'tried container=%s bootstraps=%s commands=%s\n' \
+    "$container" "${bootstraps[*]}" "${commands[*]}" >&2
+  return 1
+}
+
+kafka_group_lag() {
+  local out rc lag
+  rc=0
+  out="$(kafka_describe_group)" || rc=$?
+  if (( rc == 2 )); then
+    # A group that has never committed is empty, not unknown.
+    printf '0'
+    return 0
+  fi
+  if (( rc != 0 )); then
+    return 1
+  fi
+  if ! lag="$(awk '
+    $1 == "GROUP" && $2 == "TOPIC" {
+      for (i = 1; i <= NF; i++) if ($i == "LAG") col = i
+      next
+    }
+    col > 0 && $col ~ /^-?[0-9]+$/ { sum += $col }
+    END {
+      if (col == 0) exit 1
+      printf "%d", sum + 0
+    }
+  ' <<<"$out")"; then
+    printf 'could not parse a LAG column from kafka-consumer-groups output\n' >&2
+    return 1
+  fi
+  printf '%s' "$lag"
 }
 
 wait_for_lag_zero() {
-  local deadline=$((SECONDS + LAG_WAIT_TIMEOUT)) lag=""
+  local phase="$1" deadline=$((SECONDS + LAG_WAIT_TIMEOUT)) lag="" last_err=""
+  local errfile="$BIN_DIR/kafka-lag.err"
   while (( SECONDS < deadline )); do
-    lag="$(kafka_group_lag)"
-    if [[ "$lag" == "0" ]]; then
-      return 0
+    if lag="$(kafka_group_lag 2>"$errfile")"; then
+      last_err=""
+      if [[ "$lag" == "0" ]]; then
+        return 0
+      fi
+    else
+      lag="unknown"
+      last_err="$(tail -n 1 "$errfile" 2>/dev/null || true)"
     fi
     sleep 2
   done
+
+  local hint="inspect with: docker compose -f $COMPOSE_FILE exec ${KAFKA_CONTAINER_OK:-${KAFKA_CONTAINER:-kafka}} ${KAFKA_CLI_OK:-kafka-consumer-groups} --bootstrap-server ${KAFKA_BOOTSTRAP_OK:-${KAFKA_BOOTSTRAP:-kafka:19092}} --describe --group $AGENT_EVENTS_GROUP"
+  local detail="last lag=${lag:-unknown}"
+  [[ -n "$last_err" ]] && detail="$detail; last error: $last_err"
   if [[ "$REQUIRE_LAG_ZERO" == "1" ]]; then
-    fail "Kafka consumer lag for $AGENT_EVENTS_GROUP is $lag after ${LAG_WAIT_TIMEOUT}s"
+    fail "Kafka consumer lag for $AGENT_EVENTS_GROUP did not reach 0 (${phase}) within ${LAG_WAIT_TIMEOUT}s: $detail. $hint"
   fi
-  echo "warning: Kafka consumer lag is $lag after ${LAG_WAIT_TIMEOUT}s; continuing" >&2
+  warn "Kafka consumer lag for $AGENT_EVENTS_GROUP is ${lag:-unknown} (${phase}) after ${LAG_WAIT_TIMEOUT}s: $detail; continuing"
+}
+
+# Prints queued|running|waiting_approval|oldest_active_age_seconds.
+agent_queue_stats() {
+  local out
+  if ! out="$("${COMPOSE[@]}" exec -T postgres psql -U nonoka -d nonoka -tA -F '|' -c "
+SELECT count(*) FILTER (WHERE status = 'queued'),
+       count(*) FILTER (WHERE status = 'running'),
+       count(*) FILTER (WHERE status = 'waiting_approval'),
+       round(COALESCE(EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE status IN ('queued','running'))), 0)::numeric, 3)
+FROM agent_runs" 2>/dev/null)"; then
+    printf 'agent_queue_stats: psql query failed\n' >&2
+    return 1
+  fi
+  printf '%s\n' "$out" | tail -n 1 | tr -d '[:space:]'
+}
+
+wait_for_agent_queue_idle() {
+  local phase="$1" deadline=$((SECONDS + QUEUE_DRAIN_TIMEOUT))
+  local stats q=0 r=0 w=0 age=0 stats_ok=0
+  while (( SECONDS < deadline )); do
+    if stats="$(agent_queue_stats 2>/dev/null)"; then
+      stats_ok=1
+      IFS='|' read -r q r w age <<<"$stats"
+      q="${q:-0}"; r="${r:-0}"; w="${w:-0}"; age="${age:-0}"
+      if (( q + r == 0 )); then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+
+  local detail="queued=$q running=$r waiting_approval=$w oldest_active_age=${age}s"
+  if (( stats_ok == 0 )); then
+    detail="could not read agent_runs (is the postgres container healthy?)"
+  fi
+  local hint="inspect with: docker compose -f $COMPOSE_FILE exec postgres psql -U nonoka -d nonoka -c \"SELECT id, status, created_at, attempts FROM agent_runs WHERE status IN ('queued','running','waiting_approval') ORDER BY created_at LIMIT 20;\""
+  if [[ "$REQUIRE_QUEUE_IDLE" == "1" ]]; then
+    fail "agent_runs did not drain (${phase}) within ${QUEUE_DRAIN_TIMEOUT}s: $detail. $hint. Increase QUEUE_DRAIN_TIMEOUT or clear stale runs; set REQUIRE_QUEUE_IDLE=0 to continue with a warning."
+  fi
+  warn "agent_runs still active (${phase}) after ${QUEUE_DRAIN_TIMEOUT}s: $detail. $hint; continuing"
+}
+
+capture_queue_stats() {
+  local prefix="$1" phase="$2" stats q r w age active
+  if ! stats="$(agent_queue_stats)"; then
+    printf 'error=agent_queue_stats failed during %s\n' "$phase" >"$prefix-queue-$phase.txt"
+    return 1
+  fi
+  IFS='|' read -r q r w age <<<"$stats"
+  q="${q:-0}"; r="${r:-0}"; w="${w:-0}"; age="${age:-0}"
+  active=$(( q + r ))
+  {
+    printf 'phase=%s\n' "$phase"
+    printf 'queued=%s\n' "$q"
+    printf 'running=%s\n' "$r"
+    printf 'waiting_approval=%s\n' "$w"
+    printf 'active=%s\n' "$active"
+    printf 'oldest_active_age_seconds=%s\n' "$age"
+    printf 'captured_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } >"$prefix-queue-$phase.txt"
 }
 
 run_generator() {
@@ -248,34 +419,175 @@ run_generator() {
   fi
 }
 
-scrape_worker_metrics() {
-  local prefix="$1"
-  mapfile -t ids < <("${COMPOSE[@]}" ps -q agent-worker 2>/dev/null || true)
+scrape_service_metrics() {
+  local service="$1" port="$2" phase="$3" prefix="$4"
+  local -a ids=()
+  mapfile -t ids < <("${COMPOSE[@]}" ps -q "$service" 2>/dev/null || true)
   if (( ${#ids[@]} == 0 )); then
-    echo "no agent-worker containers found" >"$prefix-metrics.txt"
+    echo "no $service containers found" >"$prefix-metrics-$phase-$service.txt"
     return 0
   fi
-  local id name ip out
+  local id name out ip
   for id in "${ids[@]}"; do
-    name="$(docker inspect -f '{{.Name}}' "$id" 2>/dev/null | sed 's#^/##')"
+    name="$(docker inspect -f '{{.Name}}' "$id" 2>/dev/null | sed 's#^/##' || true)"
     [[ -n "$name" ]] || name="$id"
-    out="$prefix-metrics-$name.txt"
-    if docker exec "$id" wget -qO- http://127.0.0.1:8091/metrics >"$out" 2>/dev/null && [[ -s "$out" ]]; then
+    out="$prefix-metrics-$phase-$name.txt"
+    if docker exec "$id" wget -qO- "http://127.0.0.1:$port/metrics" >"$out" 2>/dev/null && [[ -s "$out" ]]; then
       continue
     fi
     ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$id" 2>/dev/null || true)"
-    if [[ -n "$ip" ]] && curl -fsS --max-time 5 "http://$ip:8091/metrics" >"$out" 2>/dev/null; then
+    if [[ -n "$ip" ]] && curl -fsS --max-time 5 "http://$ip:$port/metrics" >"$out" 2>/dev/null; then
       continue
     fi
-    echo "metrics endpoint unreachable for $name" >"$out"
+    echo "metrics endpoint unreachable for $name (port $port)" >"$out"
   done
 }
 
+scrape_combo_metrics() {
+  local prefix="$1" phase="$2"
+  scrape_service_metrics agent-worker 8091 "$phase" "$prefix"
+  scrape_service_metrics msgworker 9001 "$phase" "$prefix"
+}
+
 capture_consumer_group() {
+  local prefix="$1" out rc=0
+  out="$(kafka_describe_group 2>&1)" || rc=$?
+  if (( rc == 2 )); then
+    out="consumer group $AGENT_EVENTS_GROUP does not exist yet (no committed traffic)"
+  fi
+  printf '%s\n' "$out" >"$prefix-consumer-group.txt"
+}
+
+# write_metrics_delta computes after-before for every nonoka_* series and a small
+# summary consumed by write_summary. Cumulative process counters are never
+# reported as a single combination's result.
+write_metrics_delta() {
   local prefix="$1"
-  "${COMPOSE[@]}" exec -T kafka kafka-consumer-groups \
-    --bootstrap-server kafka:19092 --describe --group "$AGENT_EVENTS_GROUP" \
-    >"$prefix-consumer-group.txt" 2>&1 || true
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 is required to compute before/after metric deltas; raw scrapes are kept" \
+      >"$prefix-metrics-delta.txt"
+    return 0
+  fi
+  python3 - "$prefix" <<'PY'
+import glob
+import json
+import os
+import sys
+
+prefix = sys.argv[1]
+
+
+def load(pattern):
+    samples = {}
+    files = glob.glob(pattern)
+    for path in files:
+        try:
+            handle = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                try:
+                    key, raw = line.rsplit(" ", 1)
+                    value = float(raw)
+                except ValueError:
+                    continue
+                if not key.startswith("nonoka_"):
+                    continue
+                samples[key] = samples.get(key, 0.0) + value
+    return samples, files
+
+
+def load_service(phase, service):
+    return load(os.path.join(os.path.dirname(prefix), f"{os.path.basename(prefix)}-metrics-{phase}-*{service}*.txt"))
+
+
+before_agent, before_agent_files = load_service("before", "agent-worker")
+after_agent, after_agent_files = load_service("after", "agent-worker")
+before_msg, before_msg_files = load_service("before", "msgworker")
+after_msg, after_msg_files = load_service("after", "msgworker")
+
+before = {}
+for source in (before_agent, before_msg):
+    for key, value in source.items():
+        before[key] = before.get(key, 0.0) + value
+after = {}
+for source in (after_agent, after_msg):
+    for key, value in source.items():
+        after[key] = after.get(key, 0.0) + value
+
+series = {}
+negative = 0
+for key in set(before) | set(after):
+    value = after.get(key, 0.0) - before.get(key, 0.0)
+    series[key] = value
+    if value < -1e-9:
+        negative += 1
+
+
+def metric_name(key):
+    return key.split("{", 1)[0]
+
+
+def total(name):
+    return sum(value for key, value in series.items() if metric_name(key) == name)
+
+
+def label_total(name, fragment):
+    return sum(value for key, value in series.items() if metric_name(key) == name and fragment in key)
+
+
+def mean_ms(seconds, count):
+    if count <= 0:
+        return None
+    return max(seconds, 0.0) / count * 1000.0
+
+
+runs_executed = total("nonoka_agent_worker_runs_total")
+claim_batches = total("nonoka_agent_worker_claim_batch_size_count")
+claim_seconds = total("nonoka_agent_worker_claim_batch_duration_seconds_sum")
+run_count = total("nonoka_agent_worker_run_duration_seconds_count")
+run_seconds = total("nonoka_agent_worker_run_duration_seconds_sum")
+queue_wait_count = total("nonoka_agent_queue_wait_seconds_count")
+queue_wait_seconds = total("nonoka_agent_queue_wait_seconds_sum")
+dispatch_age_count = total("nonoka_agent_worker_dispatch_event_age_seconds_count")
+dispatch_age_seconds = total("nonoka_agent_worker_dispatch_event_age_seconds_sum")
+outbox_age_count = total("nonoka_agent_outbox_publish_age_seconds_count")
+outbox_age_seconds = total("nonoka_agent_outbox_publish_age_seconds_sum")
+
+summary = {
+    "runs_executed": runs_executed,
+    "run_duration_mean_ms": mean_ms(run_seconds, run_count),
+    "claim_batches": claim_batches,
+    "claim_batch_mean": (total("nonoka_agent_worker_claim_batch_size_sum") / claim_batches) if claim_batches > 0 else None,
+    "claim_duration_mean_ms": mean_ms(claim_seconds, claim_batches),
+    "queue_wait_mean_ms": mean_ms(queue_wait_seconds, queue_wait_count),
+    "dispatch_success": label_total("nonoka_agent_worker_dispatch_total", 'result="success"'),
+    "dispatch_failure": label_total("nonoka_agent_worker_dispatch_total", 'result="failure"'),
+    "dispatch_event_age_count": dispatch_age_count,
+    "dispatch_event_age_mean_ms": mean_ms(dispatch_age_seconds, dispatch_age_count),
+    "outbox_publish_age_count": outbox_age_count,
+    "outbox_publish_age_mean_ms": mean_ms(outbox_age_seconds, outbox_age_count),
+}
+
+payload = {
+    "worker_files": {
+        "agent_worker_before": len(before_agent_files),
+        "agent_worker_after": len(after_agent_files),
+        "msgworker_before": len(before_msg_files),
+        "msgworker_after": len(after_msg_files),
+    },
+    "negative_series": negative,
+    "summary": summary,
+    "series": {key: value for key, value in series.items() if abs(value) > 1e-12},
+}
+
+with open(prefix + "-metrics-delta.json", "w", encoding="utf-8") as handle:
+    json.dump(payload, handle, indent=2, sort_keys=True)
+PY
 }
 
 write_environment() {
@@ -294,7 +606,14 @@ fake_runtime=1
 fake_runtime_delay=$AGENT_FAKE_RUNTIME_DELAY
 base_url=$BASE_URL
 gateways=$GATEWAYS
+msg_workers=$MSG_WORKERS
 agent_events_group=$AGENT_EVENTS_GROUP
+lag_wait_timeout=$LAG_WAIT_TIMEOUT
+queue_drain_timeout=$QUEUE_DRAIN_TIMEOUT
+require_lag_zero=$REQUIRE_LAG_ZERO
+require_queue_idle=$REQUIRE_QUEUE_IDLE
+kafka_container=${KAFKA_CONTAINER:-auto}
+kafka_bootstrap=${KAFKA_BOOTSTRAP:-auto}
 started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 }
@@ -312,6 +631,9 @@ write_summary() {
 - Agent topology: \`-hot-agents $HOT_AGENTS -agents $AGENTS\`
 - Gateways: \`$GATEWAYS\`
 - Base URL: \`$BASE_URL\`
+- Isolation: pre- and post-window gates wait for Kafka lag 0 and \`agent_runs\`
+  to drain. Worker counters below are after-before deltas, not cumulative
+  process totals.
 
 > **These are local lab numbers, not a production SLA.** The fake runtime,
 > Docker Desktop/CE networking, a shared host CPU, and a single load-generator
@@ -363,16 +685,95 @@ for partitions, replicas, report in sorted(rows):
         f"{lat.get('p50', 0):.1f}/{lat.get('p95', 0):.1f}/{lat.get('p99', 0):.1f} |"
     )
 
+
+def parse_kv(path):
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    data[key] = value
+    except OSError:
+        pass
+    return data
+
+
+def load_delta(partitions, replicas):
+    path = os.path.join(out, f"replicas-{replicas}-partitions-{partitions}-metrics-delta.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def fmt(value, spec="{:.0f}"):
+    if value is None:
+        return "?"
+    try:
+        return spec.format(value)
+    except (TypeError, ValueError):
+        return "?"
+
+
+def queue_cell(data):
+    return f"{data.get('queued', '?')}/{data.get('running', '?')}/{data.get('waiting_approval', '?')}"
+
+
 print()
-print("Metrics and consumer-group dumps are stored next to each JSON report:")
+print("## Server-side deltas (after - before)")
 print()
+print("Counters and histograms are deltas between the pre- and post-window scrapes.")
+print("The raw after scrape is kept for debugging and is never treated as this")
+print("combination's work.")
+print()
+print("| replicas | partitions | queue before q/r/w | queue at end q/r/w | oldest at end s | queue after drain q/r | runs executed | dispatch ok | claim batches | claim mean ms | run mean ms | queue wait mean ms | event age mean ms | outbox age mean ms |")
+print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+missing_deltas = []
+resets = []
 for partitions, replicas, _ in sorted(rows):
-    print(f"- \`replicas-{replicas}-partitions-{partitions}.log\`")
-    print(f"- \`replicas-{replicas}-partitions-{partitions}-metrics-*.txt\` (raw \`/metrics\` per worker)")
-    print(f"- \`replicas-{replicas}-partitions-{partitions}-consumer-group.txt\`")
+    stem = os.path.join(out, f"replicas-{replicas}-partitions-{partitions}")
+    before = parse_kv(f"{stem}-queue-before.txt")
+    at_end = parse_kv(f"{stem}-queue-at-end.txt")
+    after = parse_kv(f"{stem}-queue-after.txt")
+    delta = load_delta(partitions, replicas)
+    summary = delta.get("summary", {})
+    if not delta:
+        missing_deltas.append((replicas, partitions))
+    if delta.get("negative_series", 0) > 0:
+        resets.append((replicas, partitions))
+    print(
+        f"| {replicas} | {partitions} | {queue_cell(before)} | {queue_cell(at_end)} | "
+        f"{at_end.get('oldest_active_age_seconds', '?')} | {queue_cell(after)} | "
+        f"{fmt(summary.get('runs_executed'))} | "
+        f"{fmt(summary.get('dispatch_success'))} | "
+        f"{fmt(summary.get('claim_batches'))} | "
+        f"{fmt(summary.get('claim_duration_mean_ms'), '{:.2f}')} | "
+        f"{fmt(summary.get('run_duration_mean_ms'), '{:.2f}')} | "
+        f"{fmt(summary.get('queue_wait_mean_ms'), '{:.2f}')} | "
+        f"{fmt(summary.get('dispatch_event_age_mean_ms'), '{:.2f}')} | "
+        f"{fmt(summary.get('outbox_publish_age_mean_ms'), '{:.2f}')} |"
+    )
+
+for replicas, partitions in missing_deltas:
+    print()
+    print(f"_No metrics delta for replicas={replicas} partitions={partitions}; python3 may be unavailable._")
+for replicas, partitions in resets:
+    print()
+    print(f"_Counter reset detected for replicas={replicas} partitions={partitions} (a worker restarted mid-combination); treat its delta as contaminated._")
+
+print()
+print("Metrics scrapes are split before/after for agent-worker and msgworker;")
+print("the deltas are in `replicas-<n>-partitions-<p>-metrics-delta.json`.")
+print("Queue snapshots are in `...-queue-before.txt`, `...-queue-at-end.txt` and")
+print("`...-queue-after.txt`; the post-window gate only succeeds when queued and")
+print("running both reach zero.")
+print("The Kafka consumer-group dump is captured after the post-window drain.")
 PY
   else
-    echo "_python3 is not installed; see the per-combo JSON files instead._" >>"$summary"
+    echo "_python3 is not installed; see the per-combo JSON and raw metrics files instead._" >>"$summary"
   fi
 }
 
@@ -402,10 +803,25 @@ for partitions in $PARTITIONS; do
     if (( SETTLE_SECS > 0 )); then
       sleep "$SETTLE_SECS"
     fi
-    wait_for_lag_zero
+
+    # Pre-window gate: nothing from the previous combination (or a prior
+    # stack) may still be executing while this combination is measured.
+    wait_for_lag_zero "pre"
+    wait_for_agent_queue_idle "pre"
+    capture_queue_stats "$prefix" before || fail "failed to capture pre-window queue stats for replicas=$replicas partitions=$partitions"
+    scrape_combo_metrics "$prefix" before
+
     run_generator "$replicas" "$partitions" "$prefix"
-    scrape_worker_metrics "$prefix"
+    capture_queue_stats "$prefix" at-end || fail "failed to capture queue stats at generator end for replicas=$replicas partitions=$partitions"
+
+    # Post-window gate: let the dispatcher consume every trigger and let every
+    # queued/running run finish before scraping the final state.
+    wait_for_lag_zero "post"
+    wait_for_agent_queue_idle "post"
+    scrape_combo_metrics "$prefix" after
+    capture_queue_stats "$prefix" after || fail "failed to capture post-window queue stats for replicas=$replicas partitions=$partitions"
     capture_consumer_group "$prefix"
+    write_metrics_delta "$prefix"
     info "combo done: replicas=$replicas partitions=$partitions -> $prefix.json"
   done
 done

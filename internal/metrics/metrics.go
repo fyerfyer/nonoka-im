@@ -73,6 +73,7 @@ type Metrics struct {
 	AgentOutboxPublishFailed prometheus.Counter
 	AgentOutboxDuplicate     prometheus.Counter
 	AgentOutboxClaimLatency  prometheus.Histogram
+	AgentOutboxPublishAge    prometheus.Histogram
 
 	// Optional Meilisearch index outbox metrics.
 	SearchIndexPending   prometheus.Gauge
@@ -356,6 +357,11 @@ func NewMetrics() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "claim_latency_seconds",
 			Help: "Time spent claiming one due agent outbox row.", Buckets: prometheus.ExponentialBuckets(0.0001, 2, 14),
 		}),
+		AgentOutboxPublishAge: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent_outbox", Name: "publish_age_seconds",
+			Help:    "Age from agent trigger outbox row creation to successful Kafka publish.",
+			Buckets: prometheus.ExponentialBuckets(0.001, 2, 16),
+		}),
 		SearchIndexPending: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "nonoka", Subsystem: "search_index", Name: "pending",
 			Help: "Search index tasks waiting to be applied.",
@@ -424,6 +430,7 @@ func NewMetrics() *Metrics {
 		m.AgentOutboxPublishFailed,
 		m.AgentOutboxDuplicate,
 		m.AgentOutboxClaimLatency,
+		m.AgentOutboxPublishAge,
 		m.SearchIndexPending,
 		m.SearchIndexFailed,
 		m.SearchIndexOldestAge,
@@ -747,6 +754,14 @@ func (m *Metrics) IncAgentOutboxDuplicate() {
 func (m *Metrics) ObserveAgentOutboxClaim(seconds float64) {
 	if m != nil && m.AgentOutboxClaimLatency != nil {
 		m.AgentOutboxClaimLatency.Observe(seconds)
+	}
+}
+
+// ObserveAgentOutboxPublishAge records the created_at to Kafka-publish delay of
+// one agent trigger outbox row.
+func (m *Metrics) ObserveAgentOutboxPublishAge(seconds float64) {
+	if m != nil && m.AgentOutboxPublishAge != nil {
+		m.AgentOutboxPublishAge.Observe(seconds)
 	}
 }
 

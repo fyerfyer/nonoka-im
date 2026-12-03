@@ -8,6 +8,7 @@ import (
 
 	"github.com/fyerfyer/nonoka-im/internal/agent/app"
 	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
 	"github.com/fyerfyer/nonoka-im/internal/authz"
 	"github.com/fyerfyer/nonoka-im/internal/messaging"
 	"github.com/fyerfyer/nonoka-im/internal/topic"
@@ -24,6 +25,7 @@ type Dispatcher struct {
 	Reader     app.MessageReader
 	Quota      *app.QuotaService
 	Notifier   *app.QuotaNotifier
+	Metrics    *agentmetrics.Metrics
 	Log        *log.Helper
 }
 
@@ -82,6 +84,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, ev messaging.MessageEvent) er
 			if _, err := d.Store.EnqueueRun(ctx, candidate); err != nil {
 				return fmt.Errorf("enqueue run for agent %d: %w", candidate.AgentID, err)
 			}
+			d.observeRunCreated(candidate, ev)
 		}
 		return nil
 	}
@@ -115,8 +118,23 @@ func (d *Dispatcher) Dispatch(ctx context.Context, ev messaging.MessageEvent) er
 		if !result.Created {
 			continue
 		}
+		d.observeRunCreated(run, ev)
 	}
 	return nil
+}
+
+// observeRunCreated records the event-to-run-creation delay. The helper skips
+// missing or future event timestamps so clock skew cannot produce a negative
+// latency sample.
+func (d *Dispatcher) observeRunCreated(run *domain.AgentRun, ev messaging.MessageEvent) {
+	if d.Metrics == nil || run == nil {
+		return
+	}
+	age, ok := triggerEventAge(ev, time.Now())
+	if !ok {
+		return
+	}
+	d.Metrics.ObserveDispatchEventAge(run.RunClass, age.Seconds())
 }
 
 func (d *Dispatcher) notify(ctx context.Context, agent domain.Agent, run *domain.AgentRun, ev messaging.MessageEvent, message string) {
