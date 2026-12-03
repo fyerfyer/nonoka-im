@@ -1,0 +1,142 @@
+# Local host-binary quickstart against the demo infrastructure containers.
+#
+#   docker compose -f docker-compose.yml up -d postgres redis mongodb zookeeper kafka \
+#     openfga-postgres openfga-migrate openfga
+#   OPENFGA_API_TOKEN=nonoka-openfga-dev-key ./bin/nonoka-im -conf configs/config.local-infra.yaml
+#
+# Ports match deploy/compose/base/infra-single.yml (PostgreSQL 5432,
+# Redis 6380, MongoDB 27017, Kafka 9092, OpenFGA 8080). Search uses MongoDB,
+# so Meilisearch is not required.
+server:
+  http:
+    addr: 0.0.0.0:8000
+    timeout: 30s
+  grpc:
+    addr: 0.0.0.0:9002
+    timeout: 30s
+data:
+  database:
+    driver: postgres
+    source: host=127.0.0.1 user=nonoka password=nonoka dbname=nonoka port=5432
+      sslmode=disable TimeZone=Asia/Shanghai
+    max_open_conns: 50
+    max_idle_conns: 10
+    conn_max_lifetime: 1800s
+  redis:
+    mode: single
+    addr: 127.0.0.1:6380
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  mongodb:
+    uri: "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true"
+    database: nonoka_im
+    write_concern: majority
+  kafka:
+    brokers:
+    - 127.0.0.1:9092
+    topic: im-messages
+    partitions: 3
+    dlq_topic: im-messages-dlq
+    consumer_group: msgworker-group
+    batch_size: 500
+    batch_timeout: 0.02s
+    compression: lz4
+    required_acks: all
+    async: false
+    max_attempts: 3
+    write_timeout: 10s
+    read_timeout: 10s
+    worker_count: 0
+    min_bytes: 1
+    max_bytes: 10485760
+    max_wait: 0.05s
+    commit_interval: 0s
+    max_retries: 3
+    # Dependency outages retry until recovery; poison messages still go to
+    # the DLQ after max_retries. DLQ replay only handles transient failures.
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
+    commit_batch_size: 20
+    commit_flush_interval: 1s
+dispatch:
+  gateways:
+  - node_id: default
+    gateway_url: ws://127.0.0.1:8000/ws
+    gateway_grpc_addr: 127.0.0.1:9002
+  strategy: consistent_hash
+  heartbeat_interval: 10s
+  node_ttl: 30s
+gateway:
+  heartbeat_interval: 30s
+  heartbeat_timeout: 90s
+  read_timeout: 60s
+  write_timeout: 10s
+  recall_window: 120s
+  # Per-connection WebSocket publish rate limit (token bucket). Excess
+  # publishes are rejected with an error packet; the connection stays open.
+  msg_rate_limit:
+    msg_per_sec: 10
+    burst: 20
+  # Admission controls. The defaults keep a laptop demo comfortable while
+  # still bounding resource use; production deployments should tune these.
+  max_connections: 10000
+  max_devices_per_user: 8
+  auth_timeout: 10s
+  # ACK/READ_RECEIPT/PULL bucket, separate from publish. 200/s supports
+  # per-message ACKs plus batch ACKs, read receipts and pulls.
+  ack_rate_limit:
+    msg_per_sec: 200
+    burst: 1000
+  allowed_origins:
+    - http://localhost:3001
+    - http://127.0.0.1:3001
+    - http://localhost:5173
+    - http://127.0.0.1:5173
+  cors_origins:
+    - "*"
+auth:
+  jwt_secret: change-me-in-production-use-random-string
+  # Access token TTL. Kept short on purpose: clients obtain a new pair via
+  # POST /v1/auth/refresh before the access token expires.
+  # google.protobuf.Duration uses the seconds suffix; Go duration strings
+  # such as 24h are not valid in this YAML parser.
+  token_ttl: 86400s
+  # Refresh token TTL (30 days). Opaque random tokens stored hashed in Redis
+  # (im:refresh:{user_id}:{device_id}), rotated on every refresh and revoked
+  # on logout.
+  refresh_token_ttl: 2592000s
+  # Fixed-window limits for public auth endpoints (requests per minute).
+  # Keep these tight in production; raise them only for controlled load tests.
+  rate_limit:
+    login_ip_per_minute: 10
+    login_user_per_minute: 5
+    register_ip_per_minute: 5
+    refresh_ip_per_minute: 10
+    http_send_user_per_minute: 300
+msgworker:
+  session_cache_ttl: 5s
+  receipt_batch_size: 32
+  receipt_batch_timeout: 0.01s
+  group_batch_size: 16
+  consumer_workers: 16
+  consumer_inflight_per_worker: 256
+  group_fanout_lanes: 4
+  group_fanout_min_users: 250
+  conversation_flush_interval: 0.1s
+  conversation_queue_size: 100000
+  conversation_workers: 4
+
+# Optional Meilisearch-backed message search. Leave url empty to disable.
+search:
+  enabled: true
+  backend: mongo
+  # The local quickstart uses the MongoDB fallback and does not start Meilisearch.
+  url: ""
+  index: "messages"
+  timeout: 5s
+  max_content_bytes: 16384
+  relay_interval: 1s
+  relay_batch_size: 1000

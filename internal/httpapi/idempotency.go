@@ -5,37 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 )
-
-// IdempotencyRecord is the persisted state of one key.
-type IdempotencyRecord struct {
-	Status       string // in_progress | completed
-	Fingerprint  string
-	ResponseCode int
-	ResponseBody []byte
-	LockedUntil  time.Time
-}
-
-// IdempotencyStore persists keys scoped to (userID, key).
-type IdempotencyStore interface {
-	// Begin inserts or takes over a key. acquired=false means another request
-	// owns the key or a completed response is available in the record.
-	Begin(ctx context.Context, userID int64, key, fingerprint string, lockUntil time.Time) (record IdempotencyRecord, acquired bool, err error)
-	// Complete stores the response of the winning request.
-	Complete(ctx context.Context, userID int64, key, fingerprint string, code int, body []byte) error
-	// Refresh extends the in-progress lock while a long handler is running.
-	Refresh(ctx context.Context, userID int64, key, fingerprint string, lockUntil time.Time) error
-}
-
-var ErrIdempotencyMismatch = errors.New("idempotency key reused with a different request")
 
 // Idempotency executes an HTTP handler at most once per key.
 type Idempotency struct {
-	Store   IdempotencyStore
+	Store   biz.IdempotencyStore
 	LockTTL time.Duration
 }
 
@@ -78,7 +57,7 @@ func (m *Idempotency) Execute(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	if !acquired {
 		if record.Fingerprint != "" && record.Fingerprint != fingerprint {
-			Write(w, ctx, Conflict("IDEMPOTENCY_MISMATCH", ErrIdempotencyMismatch.Error()))
+			Write(w, ctx, Conflict("IDEMPOTENCY_MISMATCH", biz.ErrIdempotencyMismatch.Error()))
 			return
 		}
 		if record.Status == "completed" {

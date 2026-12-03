@@ -1,4 +1,6 @@
-# Nonoka IM 压力测试报告
+# Nonoka IM 压力测试报告（2026-06，历史存档）
+
+> 本报告已从 `test/loadtest/` 移入 `docs/history/`；数据仅代表 2026-06 的单节点实验，当前基线见 `test/loadtest/PERFORMANCE_REPORT_2026-11.md`。
 
 > 测试时间：2026-06-15  
 > 测试环境：Docker Compose（`docker-compose.test.yml`）单节点  
@@ -169,4 +171,4 @@ Redis 8.7% 的 CPU 占比最高，与 MsgWorker 路由（`HGetAll`、`SMembers`�
 - 压测工具：`test/loadtest/main.go`
 - 测试配置：`configs/loadtest/config.yaml`
 - 指标与 profile：`test/loadtest/reports/`
-- 测试报告：`test/loadtest/PERFORMANCE_REPORT.md`
+- 测试报告：`docs/history/performance-report-2026-06.md`

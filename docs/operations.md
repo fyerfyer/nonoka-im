@@ -62,7 +62,7 @@ repository does not currently ship Helm or Kubernetes manifests.
 docker compose -f docker-compose.yml ps
 docker compose -f docker-compose.yml logs --tail=200 msgworker
 curl -fsS http://127.0.0.1:8000/healthz >/dev/null
-curl -fsS http://127.0.0.1:9001/readyz
+docker compose -f docker-compose.yml exec msgworker wget -qO- http://127.0.0.1:18001/readyz
 ```
 
 Prometheus alert rules are in `deploy/observability/alerts.yml`; the shipped

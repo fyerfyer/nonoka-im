@@ -15,6 +15,12 @@ test/loadtest/reports
 /msgworker
 /agent-worker
 /bot-worker
+/agent-bench
+/agent-load
+/mongo-bench
+/loadtest
+# `go build ./cmd/nonoka-im` without -o writes the binary into the package dir.
+/cmd/nonoka-im/nonoka-im
 # Profiling / coverage output from local runs.
 *.prof
 *.pprof

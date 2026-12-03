@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
 FROM golang:1.25-alpine AS builder
 
-# Module proxy is a build arg so regions without access to proxy.golang.org
-# can override it (default suits the maintainer's network).
-ARG GOPROXY=https://goproxy.cn,direct
+# Module proxy is a build arg so networks that cannot reach the official
+# proxy can override it (for example a regional mirror).
+ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
 
 WORKDIR /src
@@ -12,8 +12,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
 COPY . .
-# Build all four commands in one layer so they share the Go build cache and
-# linker work. Keep symbols (no -s -w): /debug/pprof profiles stay useful.
+# Build all five production binaries in one layer so they share the Go build
+# cache and linker work. Keep symbols (no -s -w): /debug/pprof profiles stay
+# useful.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -ldflags "-X main.Version=docker" -o /src/bin/nonoka-im ./cmd/nonoka-im && \
@@ -24,11 +25,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -S app \
+    && adduser -S -G app app
 
 COPY --from=builder /src/bin/nonoka-im /src/bin/msgworker /src/bin/agent-worker /src/bin/bot-worker /src/bin/nonoka-migrate /app/
 
 WORKDIR /app
+USER app
 
 EXPOSE 8000
 EXPOSE 9002

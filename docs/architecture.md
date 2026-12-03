@@ -13,7 +13,7 @@ Module path: `github.com/fyerfyer/nonoka-im`.
 | IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group,search}` | message persistence, sequencing, delivery, receipts, conversations, groups, search indexing, agent trigger outbox |
 | LLM | `internal/llm`, `internal/data/platform` | Direct OpenAI-compatible model catalog, provider key_ref resolution, runtime endpoint resolution |
 | Agent | `internal/agent/{domain,port,app,app/admin,adapters,bootstrap,context,credential,eino,executor,fakeruntime,maintenance,mcp,metrics,ratelimit,runtimecache,skills,skillspec,store,sweeper,tools,worker}` | agent configuration, run state machine, Eino runtime, capability presets/tool policies, approvals, MCP/Skill adapters |
-| Platform | `internal/data/{platform,bot}`, `internal/httpapi` | model/MCP/skill/bot registries, idempotency, admin contracts |
+| Platform | `internal/data/{platform,bot}`, `internal/httpapi`, `internal/biz` | model/MCP/skill/bot registries, admin contracts; idempotency port in `biz` with HTTP middleware in `httpapi` |
 | Gateway | `internal/gateway`, `internal/gatewayregistry`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport adapters only |
 | Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics`, `internal/httpx`, `internal/alert`, `internal/logging`, `internal/topic` | Kafka, realtime push, IM integration ports, OpenFGA, metrics, HTTP clients, alerts, topic naming |
 
@@ -61,16 +61,34 @@ adapters:
   internal/messaging/*      -> contracts + adapters
 ```
 
-Forbidden dependencies are enforced by `test/architecture/architecture_test.go`:
+Forbidden dependencies are enforced by the declarative matrix in
+`test/architecture/architecture_test.go`. Rules are transitive unless marked
+direct; violations name the rule and the offending import path.
 
-- `service` -> `data/*`, `im/storage`
-- `agent/app` -> `agent/eino`, `data/*`, `im/storage`
-- `agent/domain`, `im/domain` -> gorm, mongo, eino, `net/http`, generated API
-- `internal/llm` -> `agent/eino`, transport packages
-- `im/app` -> storage/consumer/push adapters, `data`
-- `gateway` -> `data/*`, `im/storage`
+- `service` -> `data/*`, `im/{storage,consumer,push}`, `gateway`, agent runtime
+  adapters (`agent/eino`, `agent/mcp`, `agent/tools/builtin`), bot
+  delivery/stream adapters. Generated `api/*` protos are the service DTO layer
+  and are allowed.
+- `agent/app` (including `app/admin`) -> `agent/eino`, `data/*`, `im/storage`,
+  agent adapters (`agent/adapters`, `bootstrap`, `executor`, `worker`, `store`,
+  `runtimecache`), `agent/tools/builtin`, `agent/mcp`, `service`, `gateway`,
+  `httpapi`; generated API is forbidden as a direct import. The shared
+  `internal/realtime` RunEvent contract is allowed.
+- `im/app` -> `im/{storage,consumer,push}`, `data/*`, `authz`, `service`,
+  `gateway`, `httpapi`
+- `gateway` -> `data/*`, `im/storage`, `service`
+- `data/*` -> `httpapi`, `service`, `gateway`, generated `api/*`
+- `agent/domain`, `im/domain`, `bot/domain` -> gorm, MongoDB driver, Eino,
+  `net/http`, generated API, `data`, `service`, `gateway`, agent app/eino,
+  `im/storage`, `realtime`
+- `agent/port` -> gorm, MongoDB driver, Eino, `net/http`, generated API,
+  `data`, `agent/eino`, `service`
+- `realtime` shared contract -> `data/*`, `im/storage`, `service`, `gateway`
 - `internal/messaging` root -> storage/data adapters
-- `data/*` -> `service`, `api/im/v1`
+- `bot/app` -> data, bot adapters/delivery/stream, service, gorm, MongoDB driver
+- `internal/llm` -> `agent/eino`, `data`, `service`
+- `agent/skillspec` -> `agent/eino`, `data`, gorm, MongoDB driver, `net/http`
+- `agent/bootstrap` -> `data`; `data/agent` -> `data/im`
 
 ## 3.1 Topic authorization
 
