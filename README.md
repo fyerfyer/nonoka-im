@@ -232,7 +232,7 @@ docker compose -f docker-compose.scale.yml ps
 docker compose -f docker-compose.scale.yml logs -f msgworker
 ```
 
-该演示同时启动两个 gateway（nginx 负载均衡在 `http://localhost:18000`）与 Web 前端（`http://localhost:3001`），可直接注册两个账号互发消息验证跨网关节点投递。演示环境仍使用单 Kafka broker + 12 分区（`KAFKA_IM_PARTITIONS`）以降低资源占用；生产环境应扩展 broker 数量并将副本因子提高到 3。停止任一 worker 后，Kafka 会触发再均衡，其分区会被其他 worker 接管；消息并发还受 `msgworker.persist_workers` 等 keyed worker 参数控制，不再与 partition 数一一对应。
+该演示同时启动两个 gateway（nginx 负载均衡在 `http://localhost:18000`）与 Web 前端（`http://localhost:3001`），可直接注册两个账号互发消息验证跨网关节点投递。演示环境仍使用单 Kafka broker + 12 分区（`KAFKA_IM_PARTITIONS`）以降低资源占用；生产环境应扩展 broker 数量并将副本因子提高到 3。停止任一 worker 后，Kafka 会触发再均衡，其分区会被其他 worker 接管；消息并发还受 `msgworker.consumer_workers` 等 keyed worker 参数控制，不再与 partition 数一一对应。
 
 ## 已知限制
 
@@ -442,8 +442,8 @@ docker run --rm -p 8000:8000 -p 9002:9002 -v $(pwd)/configs:/data/conf nonoka-im
 - 一键 scale 栈：`make demo-scale`（2 Gateway + N MsgWorker + 3 节点 Mongo RS + Nginx）。
 - 部署拓扑、Kafka 分区、MongoDB 分片 key、PostgreSQL 连接预算和 PgBouncer 说明见
   [`deploy/compose/README.md`](deploy/compose/README.md)。
-- MsgWorker 的消费并发不再受 Kafka partition 数限制：`msgworker.persist_workers`、
-  `mailbox_queue_size`、`group_fanout_lanes` / `group_fanout_min_users` 和
+- MsgWorker 的消费并发不再受 Kafka partition 数限制：`msgworker.consumer_workers`、
+  `consumer_inflight_per_worker`、`group_fanout_lanes` / `group_fanout_min_users` 和
   `conversation_workers` 控制持久化、群推送有序 lane 与 conversation 合并的并发；
   按 CPU/Mongo/PG 余量调整。
 - 群消息推送使用 `CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`：一个 batch 对每个用户只发一个
@@ -490,6 +490,9 @@ cd cmd/nonoka-im && wire
 
 ## 相关文档
 
+- [架构与包边界](docs/architecture.md)
+- [API 契约](docs/api-contract.md)
+- [External Bot 协议](docs/bot-protocol.md)
 - [运维、健康检查与已知限制](docs/operations.md)
 - [Benchmark 方法与报告索引](docs/benchmarks.md)
 - [群消息 fan-out 设计](docs/hot-group-fanout.md)

@@ -51,7 +51,7 @@ repository does not currently ship Helm or Kubernetes manifests.
 
 | Process | Endpoints |
 | --- | --- |
-| `nonoka-im` gateway | HTTP `:8000` (`/metrics`), gRPC `:9002`, WebSocket `/ws`. Compose healthcheck uses `/metrics`. |
+| `nonoka-im` gateway | HTTP `:8000` (`/healthz`, `/readyz`, `/metrics`), gRPC `:9002`, WebSocket `/ws`. Compose healthcheck uses `/healthz`. |
 | `msgworker` | Probe port `9001` in scale/perf, `18001` by default: `/healthz`, `/readyz`, `/metrics`. Readiness checks Kafka, PostgreSQL and MongoDB. |
 | `agent-worker` | Health `:8090` (`/healthz`, `/readyz`), metrics `:8091`. |
 | `bot-worker` | Health `:8092` (`/healthz`, `/readyz`), metrics `:8093`. |
@@ -61,7 +61,7 @@ repository does not currently ship Helm or Kubernetes manifests.
 ```bash
 docker compose -f docker-compose.yml ps
 docker compose -f docker-compose.yml logs --tail=200 msgworker
-curl -fsS http://127.0.0.1:8000/metrics >/dev/null
+curl -fsS http://127.0.0.1:8000/healthz >/dev/null
 curl -fsS http://127.0.0.1:9001/readyz
 ```
 
@@ -69,7 +69,10 @@ Prometheus alert rules are in `deploy/observability/alerts.yml`; they cover the
 Agent outbox, search index backlog, DLQ and pool/queue health. `/debug/pprof/*`
 is served by the gateway HTTP server and should be protected with
 `OBSERVABILITY_PPROF_TOKEN` or disabled with `OBSERVABILITY_PPROF_DISABLED=1`
-outside local development.
+outside local development. `/metrics` can be protected independently with
+`OBSERVABILITY_METRICS_TOKEN`; Prometheus must send it as a Bearer token or
+`X-Observability-Token` header. The gateway `/healthz` and `/readyz` endpoints
+are intentionally cheap and do not require the metrics token.
 
 ## Configuration and secrets
 

@@ -355,8 +355,8 @@ Partition guidance:
   jump to 100 "for scale".
 - After the keyed worker-pool change, a msgworker can process keys concurrently
   within a partition while preserving per-topic ordering, so partitions are no
-  longer the only concurrency knob. `msgworker.persist_workers` (16 in
-  `configs/config.scale.yaml`) and `msgworker.mailbox_queue_size` (256) control
+  longer the only concurrency knob. `msgworker.consumer_workers` (16 in
+  `configs/config.scale.yaml`) and `msgworker.consumer_inflight_per_worker` (256) control
   that pool and its backpressure; `conversation_workers` and
   `conversation_queue_size` bound the PostgreSQL conversation coalescer. Raising
   them without CPU and MongoDB headroom only moves queueing elsewhere. Size the

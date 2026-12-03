@@ -38,7 +38,7 @@ nonoka-im 是一个 Go 实现的即时通讯（IM）系统，使用 Kratos v2 �
 
 ### 其他
 
-- `pkg/sdk/` — Go SDK（三层：HTTP Service → RealtimeClient WebSocket → ConversationManager），有自己的 README 和 DESIGN.md。`pkg/botsdk/` — External Bot 参考 SDK（HTTP client、Webhook 验签/去重、stream helper），协议说明见 `pkg/botsdk/README.md`。
+- `pkg/sdk/` — Go SDK（三层：HTTP Service → RealtimeClient WebSocket → ConversationManager），有自己的 README 和 DESIGN.md。`pkg/botsdk/` — External Bot 参考 SDK（HTTP client、Webhook 验签/去重、stream helper），协议见 `docs/bot-protocol.md`，参考实现见 `pkg/botsdk/README.md`。
 - `web/app/` — 官方前端：`/developer` 是 External Bot Developer Console；Next.js 16 + React 19 + TypeScript + Tailwind v4 + shadcn/ui + zustand，pnpm 管理。**注意 Next.js 16 与训练数据中的旧版本有破坏性差异，改前端前必读 `web/app/AGENTS.md`。**
 - `examples/chatapp/` — SDK 示例聊天应用。
 - `api/im/v1/*.proto` — API 定义，同时生成 gRPC 与 HTTP 接口；`third_party/` 放第三方 proto。

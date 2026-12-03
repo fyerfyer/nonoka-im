@@ -1,0 +1,192 @@
+# nonoka-im Architecture
+
+> Status: current. This document describes the enforced package boundaries,
+> application types and lifecycle conventions. The code and architecture tests
+> are authoritative when this document drifts.
+
+## 1. Bounded contexts
+
+| Context | Packages | Responsibility |
+| --- | --- | --- |
+| IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group}` | message persistence, sequencing, delivery, receipts, conversations, groups, agent trigger outbox |
+| LLM | `internal/llm`, `internal/data/platform` | Direct OpenAI-compatible model catalog, provider key_ref resolution, runtime endpoint resolution |
+| Agent | `internal/agent/{domain,port,app,app/admin,eino,tools,mcp,skills,store,worker,executor,sweeper}` | agent configuration, run state machine, Eino runtime, capability presets/tool policies, approvals |
+| Platform | `internal/data/platform`, `internal/httpapi` | model/MCP/skill registries, idempotency, admin contracts |
+| Gateway | `internal/gateway`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport adapters only |
+| Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics` | Kafka, realtime push, IM integration ports, OpenFGA, metrics |
+
+## 2. Application types
+
+| Binary | Kratos type | Transport | Registry |
+| --- | --- | --- | --- |
+| `cmd/nonoka-im` | `interface` / `service` | HTTP + gRPC + WebSocket | yes |
+| `cmd/msgworker` | `job` | Kafka consumer + probe server | no |
+| `cmd/agent-worker` | `job` | Kafka consumer + run pool + probe servers | no |
+| `cmd/nonoka-migrate` / `authz-migrate` | `task` | in-process one-shot | no |
+
+Both job binaries are started with `kratos.New` and implement
+`transport.Server`:
+
+- `internal/im/consumer.Worker` — Kafka consumer, delivery pool, outbox relay.
+- `internal/agent/worker.Worker` — Kafka consumer, queued-run replay, executor
+  pool, sweeper.
+- `internal/server.ProbeServer` — `/healthz`, `/readyz`, `/metrics`.
+
+Kafka consumer groups provide partition assignment and load balancing. Job
+applications do not register with a service registry.
+
+## 3. Dependency direction
+
+```text
+cmd/*                  composition only
+  -> internal/service  DTO <-> app usecases
+  -> internal/gateway  WebSocket protocol/session/dispatch
+  -> internal/im/app   IM usecases + ports
+  -> internal/agent/app Agent usecases + ports
+  -> internal/agent/app/admin  agent management usecases
+  -> internal/llm      direct provider catalog + endpoint resolution
+  -> internal/*/domain pure entities
+
+adapters:
+  internal/im/storage/mongo -> internal/im/domain + app ports
+  internal/im/consumer      -> internal/im/app + internal/kafka
+  internal/im/push          -> internal/im/app + internal/realtime
+  internal/data/*           -> domain/ports
+  internal/agent/eino       -> internal/agent/port + tools
+  internal/messaging/*      -> contracts + adapters
+```
+
+Forbidden dependencies are enforced by `test/architecture/architecture_test.go`:
+
+- `service` -> `data/*`, `msgworker`, `filestore`
+- `agent/app` -> `agent/eino`, `data/*`, `msgworker`, `filestore`
+- `agent/domain`, `im/domain` -> gorm, mongo, eino, `net/http`, generated API
+- `internal/llm` -> `agent/eino`, transport packages
+- `im/app` -> storage/consumer/push adapters, `data`, `msgworker`
+- `gateway` -> `data/*`, `im/storage`
+- `internal/messaging` root -> storage/data adapters
+- `data/*` -> `service`, `api/im/v1`, `msgworker`
+
+## 3.1 Topic authorization
+
+P2P and system topics have deterministic ACLs encoded in the topic name:
+
+- `p2p_<uid1>_<uid2>`: either participant may read/write.
+- `sys_<uid>`: only that user may read/write.
+
+`internal/topic.AuthorizeDirect` is the shared rule; `internal/authz` applies it
+before consulting OpenFGA. Group topics still use OpenFGA as the single source
+of truth for membership. Positive OpenFGA checks are cached briefly; writes
+through the application clear the cache. This keeps OpenFGA out of the P2P hot
+path without creating a second group ACL.
+
+## 4. IM message flow
+
+```text
+WS/HTTP -> im/app.MessageService.Send -> Kafka im-messages
+Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
+                              -> im/storage/mongo (message + agent outbox)
+                              -> conversations (PostgreSQL)
+                              -> im/app.PushService -> gateway gRPC
+                              -> im/app.OutboxService -> Kafka agent-events
+```
+
+- Mongo collection names and document shapes are unchanged from the previous
+  `internal/msgworker` implementation.
+- `domain.Message` is the boundary type; protobuf mapping happens in
+  `internal/im/consumer`, BSON mapping in `internal/im/storage/mongo`.
+- `messaging.MessageEvent` is the cross-service agent trigger contract.
+- `im/app` owns sequencing decisions, bot-trigger policy and conversation
+  fan-out; storage adapters only persist.
+- Kafka producer keys use `Murmur2Balancer`. FNV hashing of `p2p_*` keys
+  clustered most traffic onto a few partitions; Murmur2 distributes evenly
+  across the configured 12 partitions in demo/scale.
+- The Kafka consumer uses `FetchMessage` plus an explicit commit only after
+  the handler succeeds or the message is safely in the DLQ. A failed commit
+  keeps the offsets pending; later batches must never implicitly skip them.
+- Topic sequence allocation uses Redis ranges, but every range refill is
+  guarded by a durable MongoDB high-water mark. Losing Redis therefore cannot
+  restart a topic at seq 1 and collide with persisted messages.
+- Gateway receipt/read/recall packets use the Redis peer bus (`im:gateway:fanout`)
+  so a user connected to another gateway still receives them. Push worker
+  queues are sharded by topic to preserve per-conversation order.
+- Same-topic group messages can be drained into one internal
+  `PushService/BatchPushMessages` RPC. The gateway applies the message slice to
+  each recipient in order, so per-user `topic_seq` order is preserved without a
+  client protocol change. Pushers/gateways without the RPC fall back to
+  per-message `BatchPushToUsers`.
+- Group fan-out defaults to one recipient bucket: the gateway already
+  parallelizes inside one batch call, and N buckets multiply gRPC/routing calls
+  for a hot group. `group_batch_timeout` is deprecated; batching is
+  opportunistic (drain what is queued, no fill-wait).
+- Group ACKs are aggregated: they do not write one `delivery_status` row per
+  recipient/message, and at most one delivery receipt is emitted per
+  `(topic, topic_seq)` per gateway. P2P/system ACKs still update inbox rows.
+  Without this collapse, Web/SDK auto-ack turns a 1000-member group into O(N²)
+  receipt traffic and a log storm when the receipt worker pool saturates.
+- The agent trigger outbox is transactional with the message. The search
+  index outbox is derived data and is enqueued best-effort after commit; a
+  lost task can be rebuilt with `cmd/search-index`.
+
+## 4.1 Hardening invariants (2026-12)
+
+- Duplicate `client_msg_id` writes are read-repaired to one canonical
+  `msg_id/topic_seq`; a changed payload is a conflict, not an idempotent retry.
+  Duplicates emit a receipt-only repair, never a second recipient fan-out.
+- Conversation unread is a count of stored messages, not a sequence
+  subtraction. Read receipts use a CAS read cursor shared by HTTP and WS.
+- Kafka transient dependency errors retry until recovery; only poison messages
+  are dead-lettered. A DLQ replayer handles transient entries and parks entries
+  that exceed its replay budget.
+- Agent-outbox publishing is per-topic FIFO via a head row/state document; claim
+  is a single indexed update, not a per-row `$lookup`.
+- Snowflake ID generation fails closed before the Redis node lease can expire.
+- Gateway WebSocket connections, msgworker background loops and job processes
+  have bounded shutdown paths.
+
+## 5. Messaging seam
+
+```text
+internal/messaging/            DTOs + ports only
+internal/messaging/im/         adapters over IM application services
+internal/messaging/mongo/      attachment adapter over the IM file store
+internal/messaging/httpclient/ internal HTTP reply sender
+internal/messaging/kafka/      agent-event publisher
+```
+
+Agent tools depend on `messaging.Reader`, `messaging.FileReader` and
+`messaging.OutboxAdmin`, never on the IM storage implementation.
+
+## 6. Configuration and lifecycle
+
+- Both jobs use Kratos `config` with a `-conf` flag and `internal/conf`.
+- `configs/agent-worker.yaml` uses the same `Bootstrap` schema as the gateway.
+- Environment variables only override YAML values and inject secrets.
+  `LOG_LEVEL` defaults to `info`; debug logging at gateway/msgworker fan-out
+  rates is intentionally opt-in.
+- Compose topologies run a one-shot `migrate` service before any app process
+  and set `DB_MIGRATE=off` on application replicas. This prevents concurrent
+  goose/`CREATE INDEX CONCURRENTLY` races during cold starts and rollouts.
+- `/healthz` is liveness; `/readyz` checks the Kafka consumer's first read and
+  PostgreSQL/MongoDB ping; `/metrics` exposes Prometheus.
+- All Gateway `PushService` gRPC methods require `INTERNAL_PUSH_TOKEN` (sent by
+  MsgWorker/AgentWorker). The gRPC port is an internal control-plane surface
+  and must not be exposed publicly; an empty token is allowed only for local
+  development and logs a warning at startup.
+
+## 7. Current state
+
+- IM code lives under `internal/im/...`; the old `internal/msgworker` package is gone.
+- Agent code is split into `domain`, `port`, `app`, `eino`, `tools/{catalog,builtin}`,
+  `mcp`, `skills`, `store`, `worker`, `executor` and `sweeper`.
+- The platform uses a flat, curated `model_catalog` with direct OpenAI-compatible
+  endpoints; there is no separate LLM gateway in the repository.
+- Self-service MCP (Streamable HTTP discovery, per-user credentials, SSRF guard,
+  health checks, shared review) and versioned Skills are implemented. OAuth is
+  intentionally deferred.
+- Agent run events use the stream lane and a bounded Redis replay buffer;
+  non-delta events are persisted in `agent_run_steps`.
+- External bots use the signed webhook protocol in `docs/bot-protocol.md` and the
+  reference SDK in `pkg/botsdk`.
+- New API/storage code must follow the dependency rules above; do not reintroduce
+  transport -> storage shortcuts.

@@ -5,6 +5,9 @@ context only and **may not match the current code, schema or deployment**.
 
 Current design and operations documentation lives in the parent directory:
 
+- [`docs/architecture.md`](../architecture.md) — enforced package boundaries and application types.
+- [`docs/api-contract.md`](../api-contract.md) — error, pagination and idempotency contracts.
+- [`docs/bot-protocol.md`](../bot-protocol.md) — External Bot Protocol v1.
 - [`docs/operations.md`](../operations.md) — deployment, health, benchmarks and
   known limits.
 - [`docs/benchmarks.md`](../benchmarks.md) — benchmark methodology and report
