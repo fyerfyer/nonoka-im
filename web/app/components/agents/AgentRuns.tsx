@@ -190,6 +190,15 @@ export function AgentRuns({ agentId }: { agentId: number }) {
         <div className="rounded-xl border bg-card p-4">
           {detail.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          ) : detail.isError ? (
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">Run details are restricted</p>
+              <p className="text-muted-foreground">
+                Only the user who triggered this run, the agent owner, or a platform
+                administrator can inspect its prompts, tool output and events.
+              </p>
+              <p className="text-xs text-muted-foreground">{errorText(detail.error)}</p>
+            </div>
           ) : detail.data ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
