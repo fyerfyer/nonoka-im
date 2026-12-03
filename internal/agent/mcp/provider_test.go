@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
 )
 
 type fakeStore struct {
@@ -59,6 +61,12 @@ type guardRecorder struct{ calls []string }
 func (g *guardRecorder) CanExecuteTool(_ context.Context, _, _ int64, tool, _, _, _ string) error {
 	g.calls = append(g.calls, tool)
 	return nil
+}
+
+type denyGuard struct{}
+
+func (denyGuard) CanExecuteTool(context.Context, int64, int64, string, string, string, string) error {
+	return authz.ErrDenied
 }
 
 func newFixtureServer(t *testing.T) *httptest.Server {
@@ -217,6 +225,75 @@ func TestProviderFailsWithoutGuard(t *testing.T) {
 	})
 	if _, err := inner.InvokableRun(ctx, `{"text":"x"}`); err == nil {
 		t.Fatalf("invoke without guard allowed")
+	}
+}
+
+func TestProviderPrivateServerRequiresOwningActor(t *testing.T) {
+	srv := newFixtureServer(t)
+	store := fixtureStore(t, srv)
+	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: &guardRecorder{}, Timeout: 5 * time.Second}
+
+	if _, err := p.Tools(context.Background(), []port.MCPTool{{ServerID: 1, Tool: "echo"}}); err == nil {
+		t.Fatal("private server served without a run context")
+	}
+	other := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 8, AgentID: 9})
+	if _, err := p.Tools(other, []port.MCPTool{{ServerID: 1, Tool: "echo"}}); err == nil {
+		t.Fatal("private server served another user")
+	}
+	owner := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9})
+	if _, err := p.Tools(owner, []port.MCPTool{{ServerID: 1, Tool: "echo"}}); err != nil {
+		t.Fatalf("owner denied private server: %v", err)
+	}
+}
+
+func TestProviderRevalidatesURLBeforeCachedConnect(t *testing.T) {
+	srv := newFixtureServer(t)
+	store := fixtureStore(t, srv)
+	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: &guardRecorder{}, Timeout: 5 * time.Second}
+	ctx := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9})
+	if _, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo"}}); err != nil {
+		t.Fatal(err)
+	}
+	// The server was approved and cached while safe; a later URL change must
+	// still be blocked by the runtime guard before the cached client is reused.
+	store.server.URL = "http://169.254.169.254/mcp"
+	p.Guard = &Guard{AllowInsecure: true}
+	if _, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo"}}); !errors.Is(err, domain.ErrInvalidMCPTarget) {
+		t.Fatalf("unsafe runtime target error = %v", err)
+	}
+}
+
+func TestProviderRejectsInvalidExposedName(t *testing.T) {
+	srv := newFixtureServer(t)
+	store := fixtureStore(t, srv)
+	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: &guardRecorder{}, Timeout: 5 * time.Second}
+	ctx := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9})
+	if _, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo", Exposed: "bad name"}}); err == nil {
+		t.Fatal("unsafe exposed name accepted")
+	}
+}
+
+func TestAuthorizationDenialIsTypedNonInfra(t *testing.T) {
+	srv := newFixtureServer(t)
+	store := fixtureStore(t, srv)
+	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: denyGuard{}, Timeout: 5 * time.Second, CircuitFailures: 1}
+	ctx := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9})
+	ts, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := ts[0].(interface {
+		InvokableRun(ctx context.Context, argumentsInJSON string, opts ...einotool.Option) (string, error)
+	})
+	_, err = inner.InvokableRun(ctx, `{"text":"x"}`)
+	if err == nil {
+		t.Fatal("denied call succeeded")
+	}
+	if class, retryable := port.Classify(err); class != port.ClassAuthDenied || retryable {
+		t.Fatalf("denial class = %s retryable=%v", class, retryable)
+	}
+	if mcpFailureIsInfra(err) {
+		t.Fatal("authorization denial classified as infrastructure failure")
 	}
 }
 

@@ -196,6 +196,13 @@ func TestAgentMCPAndSkillSelfService(t *testing.T) {
 	if review.StatusCode != http.StatusOK {
 		t.Fatalf("review mcp: %d", review.StatusCode)
 	}
+	// Approval makes the server eligible, but it stays disabled until the owner
+	// explicitly enables it.
+	enable := httpPostAuth(t, testBaseURL+"/v1/mcp/servers/"+int64Str(shared.ID)+"/status", tokenOwner, map[string]any{"enabled": true})
+	enable.Body.Close()
+	if enable.StatusCode != http.StatusOK {
+		t.Fatalf("enable approved shared mcp: %d", enable.StatusCode)
+	}
 	// A different user can now see the approved shared server.
 	list := httpGet(t, testBaseURL+"/v1/mcp/servers", tokenOther)
 	listBody, _ := io.ReadAll(list.Body)

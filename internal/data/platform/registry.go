@@ -102,24 +102,27 @@ func (s *Store) ListAllServers(ctx context.Context, enabledOnly bool) ([]domain.
 
 func (s *Store) UpdateServer(ctx context.Context, server domain.MCPServer) error {
 	updates := map[string]interface{}{
-		"display_name":  server.DisplayName,
-		"description":   server.Description,
-		"transport":     server.Transport,
-		"url":           server.URL,
-		"auth_type":     server.AuthType,
-		"visibility":    server.Visibility,
-		"enabled":       server.Enabled,
-		"review_status": server.ReviewStatus,
-		"review_reason": server.ReviewReason,
-		"review_by":     server.ReviewBy,
-		"review_at":     server.ReviewAt,
-		"updated_at":    time.Now(),
-	}
-	if server.CredentialEnc != "" {
-		updates["credential_enc"] = server.CredentialEnc
+		"name":           server.Name,
+		"display_name":   server.DisplayName,
+		"description":    server.Description,
+		"transport":      server.Transport,
+		"url":            server.URL,
+		"auth_type":      server.AuthType,
+		"credential_enc": server.CredentialEnc,
+		"visibility":     server.Visibility,
+		"enabled":        server.Enabled,
+		"review_status":  server.ReviewStatus,
+		"review_reason":  server.ReviewReason,
+		"review_by":      server.ReviewBy,
+		"review_at":      server.ReviewAt,
+		"updated_at":     time.Now(),
 	}
 	result := s.db.WithContext(ctx).Model(&MCPServerRow{}).Where("id = ?", server.ID).Updates(updates)
 	if result.Error != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(result.Error, &pgErr) && pgErr.Code == "23505" {
+			return domain.ErrMCPConflict
+		}
 		return transient(result.Error)
 	}
 	if result.RowsAffected == 0 {
@@ -162,13 +165,32 @@ func (s *Store) SetServerHealth(ctx context.Context, id uint64, status, lastErr 
 	}).Error)
 }
 
+// DeleteServer removes a server together with its discovered tools and every
+// per-user connection/credential. The explicit child deletes do not rely on the
+// database cascade so the adapter also cleans legacy schemas without a foreign
+// key.
 func (s *Store) DeleteServer(ctx context.Context, id uint64) error {
-	result := s.db.WithContext(ctx).Delete(&MCPServerRow{}, id)
-	if result.Error != nil {
-		return transient(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return domain.ErrMCPNotFound
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("server_id = ?", id).Delete(&MCPToolRow{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("server_id = ?", id).Delete(&MCPConnectionRow{}).Error; err != nil {
+			return err
+		}
+		result := tx.Delete(&MCPServerRow{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return domain.ErrMCPNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrMCPNotFound) {
+			return err
+		}
+		return transient(err)
 	}
 	return nil
 }
@@ -421,13 +443,29 @@ func (s *Store) SetSkillReview(ctx context.Context, id uint64, status string) er
 	return nil
 }
 
+// DeleteSkill removes the skill and every immutable version in one
+// transaction. Runtime loads the parent first, so deleting the parent already
+// fails closed; deleting versions also prevents stale version rows from being
+// resurrected by a later operation.
 func (s *Store) DeleteSkill(ctx context.Context, id uint64) error {
-	result := s.db.WithContext(ctx).Delete(&SkillRow{}, id)
-	if result.Error != nil {
-		return transient(result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return domain.ErrSkillNotFound
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("skill_id = ?", id).Delete(&SkillVersionRow{}).Error; err != nil {
+			return err
+		}
+		result := tx.Delete(&SkillRow{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return domain.ErrSkillNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrSkillNotFound) {
+			return err
+		}
+		return transient(err)
 	}
 	return nil
 }

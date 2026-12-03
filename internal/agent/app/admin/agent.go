@@ -153,7 +153,7 @@ func (s *AgentService) UpdateDraft(ctx context.Context, userID, agentID int64, i
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	mcpJSON, skillsJSON, err := s.validateExtensions(ctx, agent.OwnerUserID, input)
+	mcpJSON, skillsJSON, err := s.validateExtensions(ctx, userID, input)
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +450,7 @@ func (s *AgentService) requireOwner(ctx context.Context, userID, agentID int64) 
 	return nil
 }
 
-func (s *AgentService) validateExtensions(ctx context.Context, ownerID int64, input Input) (string, string, error) {
+func (s *AgentService) validateExtensions(ctx context.Context, callerID int64, input Input) (string, string, error) {
 	mcpBindings := make([]domain.MCPBinding, 0, len(input.MCPBindings))
 	seen := map[string]bool{}
 	for _, binding := range input.MCPBindings {
@@ -466,7 +466,7 @@ func (s *AgentService) validateExtensions(ctx context.Context, ownerID int64, in
 		if err != nil || !server.Enabled {
 			return "", "", fmt.Errorf("%w: mcp server %d is not available", ErrInvalidInput, binding.ServerID)
 		}
-		if server.OwnerUserID != ownerID && server.Visibility == domain.VisibilityPrivate {
+		if server.OwnerUserID != callerID && server.Visibility == domain.VisibilityPrivate {
 			return "", "", fmt.Errorf("%w: mcp server %d is private", ErrInvalidInput, binding.ServerID)
 		}
 		if server.Visibility != domain.VisibilityPrivate && server.ReviewStatus != domain.ReviewApproved {
@@ -506,15 +506,18 @@ func (s *AgentService) validateExtensions(ctx context.Context, ownerID int64, in
 		if err != nil {
 			return "", "", fmt.Errorf("%w: skill %d not found", ErrInvalidInput, binding.SkillID)
 		}
-		if skill.OwnerUserID != ownerID && skill.Visibility == domain.VisibilityPrivate {
+		if skill.OwnerUserID != callerID && skill.Visibility == domain.VisibilityPrivate {
 			return "", "", fmt.Errorf("%w: skill %d is private", ErrInvalidInput, binding.SkillID)
 		}
 		sv, err := s.Platform.GetSkillVersion(ctx, binding.SkillID, binding.Version)
 		if err != nil {
 			return "", "", fmt.Errorf("%w: skill %d version %d not found", ErrInvalidInput, binding.SkillID, binding.Version)
 		}
-		if skill.Visibility != domain.VisibilityPrivate &&
-			(skill.ReviewStatus != domain.ReviewApproved || sv.ReviewStatus != domain.ReviewApproved) {
+		if sv.Status != domain.SkillVersionPublished && sv.Status != domain.SkillVersionDeprecated {
+			return "", "", fmt.Errorf("%w: skill %d version %d is not published", ErrInvalidInput, binding.SkillID, binding.Version)
+		}
+		if sv.ReviewStatus != domain.ReviewApproved ||
+			(skill.Visibility != domain.VisibilityPrivate && skill.ReviewStatus != domain.ReviewApproved) {
 			return "", "", fmt.Errorf("%w: skill %d version %d is not approved", ErrInvalidInput, binding.SkillID, binding.Version)
 		}
 		skills = append(skills, domain.SkillBinding{
@@ -573,8 +576,11 @@ func (s *AgentService) validateFrozenExtensions(ctx context.Context, version *do
 		if err != nil {
 			return fmt.Errorf("%w: skill %d version %d is not available", ErrInvalidInput, binding.SkillID, binding.Version)
 		}
-		if skill.Visibility != domain.VisibilityPrivate &&
-			(skill.ReviewStatus != domain.ReviewApproved || sv.ReviewStatus != domain.ReviewApproved) {
+		if sv.Status != domain.SkillVersionPublished && sv.Status != domain.SkillVersionDeprecated {
+			return fmt.Errorf("%w: skill %d version %d is not published", ErrInvalidInput, binding.SkillID, binding.Version)
+		}
+		if sv.ReviewStatus != domain.ReviewApproved ||
+			(skill.Visibility != domain.VisibilityPrivate && skill.ReviewStatus != domain.ReviewApproved) {
 			return fmt.Errorf("%w: skill %d version %d is not approved", ErrInvalidInput, binding.SkillID, binding.Version)
 		}
 		if binding.Checksum != "" && sv.Checksum != binding.Checksum {

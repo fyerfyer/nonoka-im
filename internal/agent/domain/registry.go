@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"time"
 )
@@ -74,10 +76,63 @@ type MCPTool struct {
 	UpdatedAt    time.Time
 }
 
+// MCPExposedNameMaxLen is the provider limit for a model-facing tool name.
+const MCPExposedNameMaxLen = 64
+
 // MCPExposedName is the model-facing name of one MCP tool. The server ID makes
-// it stable across owners with identical server names.
+// it stable across owners with identical server names. Provider tool names may
+// only contain [A-Za-z0-9_-] and are capped at 64 characters, so invalid runes
+// are replaced deterministically. Names that had to be rewritten or shortened
+// carry a short hash suffix to keep distinct remote tools distinct.
 func MCPExposedName(serverID uint64, tool string) string {
-	return fmt.Sprintf("mcp_%d_%s", serverID, tool)
+	prefix := fmt.Sprintf("mcp_%d_", serverID)
+	cleaned := make([]byte, 0, len(tool))
+	rewritten := false
+	for i := 0; i < len(tool); i++ {
+		c := tool[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			cleaned = append(cleaned, c)
+			continue
+		}
+		cleaned = append(cleaned, '_')
+		rewritten = true
+	}
+	if len(cleaned) == 0 {
+		cleaned = []byte("tool")
+	}
+	maxToolLen := MCPExposedNameMaxLen - len(prefix)
+	if maxToolLen < 1 {
+		maxToolLen = 1
+	}
+	if !rewritten && len(cleaned) <= maxToolLen {
+		return prefix + string(cleaned)
+	}
+	sum := sha256.Sum256([]byte(tool))
+	suffix := "_" + hex.EncodeToString(sum[:4])
+	keep := maxToolLen - len(suffix)
+	if keep < 0 {
+		keep = 0
+	}
+	if len(cleaned) > keep {
+		cleaned = cleaned[:keep]
+	}
+	return prefix + string(cleaned) + suffix
+}
+
+// ValidMCPExposedName reports whether a model-facing MCP tool name satisfies
+// the provider constraints.
+func ValidMCPExposedName(name string) bool {
+	if len(name) == 0 || len(name) > MCPExposedNameMaxLen {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // EffectiveMCPToolRisk applies the platform trust policy. Annotations on shared

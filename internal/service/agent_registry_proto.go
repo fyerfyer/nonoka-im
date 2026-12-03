@@ -106,15 +106,11 @@ func (s *AgentHTTP) RegisterMCPServer(ctx context.Context, req *agentv1.Register
 	if err != nil {
 		return nil, err
 	}
-	enabled := true
-	if req.Enabled != nil {
-		enabled = req.GetEnabled()
-	}
 	server, err := s.mcp.Register(ctx, uid, admin.MCPInput{
 		Name: req.GetName(), DisplayName: req.GetDisplayName(), Description: req.GetDescription(),
 		URL: req.GetUrl(), Transport: req.GetTransport(), AuthType: req.GetAuthType(),
 		HeaderName: req.GetHeaderName(), Credential: req.GetCredential(),
-		Visibility: req.GetVisibility(), Enabled: enabled,
+		Visibility: req.GetVisibility(), Enabled: req.Enabled,
 	})
 	if err != nil {
 		return nil, agentRPCError(err)
@@ -144,15 +140,11 @@ func (s *AgentHTTP) UpdateMCPServer(ctx context.Context, req *agentv1.UpdateMCPS
 	if err != nil {
 		return nil, err
 	}
-	enabled := true
-	if req.Enabled != nil {
-		enabled = req.GetEnabled()
-	}
 	server, err := s.mcp.Update(ctx, uid, req.GetId(), admin.MCPInput{
 		Name: req.GetName(), DisplayName: req.GetDisplayName(), Description: req.GetDescription(),
 		URL: req.GetUrl(), Transport: req.GetTransport(), AuthType: req.GetAuthType(),
 		HeaderName: req.GetHeaderName(), Credential: req.GetCredential(),
-		Visibility: req.GetVisibility(), Enabled: enabled,
+		Visibility: req.GetVisibility(), Enabled: req.Enabled,
 	})
 	if err != nil {
 		return nil, agentRPCError(err)
