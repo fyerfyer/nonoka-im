@@ -167,6 +167,10 @@ scale_agent_workers() {
     "${COMPOSE[@]}" up -d "${build_args[@]}" \
       --scale msgworker="$MSG_WORKERS" \
       --scale agent-worker="$replicas"
+    # Even when the stack was reused, start every agent-worker fresh so its
+    # per-process counters are zero at the pre-window scrape.
+    "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate \
+      --scale agent-worker="$replicas" agent-worker
   else
     info "scaling agent-worker to $replicas (force-recreate for clean per-process deltas)"
     "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate \
