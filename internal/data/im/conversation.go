@@ -177,7 +177,10 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	//   - unread only increases when this flush is strictly newer than both the
 	//     stored tail and the stored read cursor. A duplicate flush of the same
 	//     seq therefore adds nothing, and a delayed coalescer write cannot
-	//     resurrect unread after a read receipt.
+	//     resurrect unread after a read receipt. The delta is additionally
+	//     clamped to the sequence range above the stored read cursor: a flush
+	//     that spans seqs 41..51 after the user read through 50 contributes
+	//     only seq 51, not all eleven messages in the coalesced batch.
 	//   - last_read_seq never moves backwards: the read-through array carries
 	//     each sender's own highest seq (0 for non-senders), and GREATEST keeps
 	//     the current value. A sender with unread messages from other senders
@@ -210,7 +213,10 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 			unread_count = GREATEST(0, conversations.unread_count +
 				CASE WHEN EXCLUDED.last_seq > conversations.last_seq
 				          AND EXCLUDED.last_seq > conversations.last_read_seq
-				     THEN EXCLUDED.unread_count ELSE 0 END),
+				     THEN LEAST(
+				          EXCLUDED.unread_count,
+				          GREATEST(0, EXCLUDED.last_seq - conversations.last_read_seq))
+				     ELSE 0 END),
 			updated_at = CASE WHEN EXCLUDED.last_seq >= conversations.last_seq THEN EXCLUDED.updated_at ELSE conversations.updated_at END
 	`
 	if err := r.execRaw(ctx, upsertConversationsSQL,

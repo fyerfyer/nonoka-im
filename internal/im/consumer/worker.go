@@ -394,11 +394,16 @@ func (w *Worker) HandleBatch(ctx context.Context, msgs []segkafka.Message) (err 
 		attribute.Int("messaging.count", len(domainMsgs)))
 	defer span.End()
 	results, err := w.Messages.HandleIncomingGroupBatch(ctx, domainMsgs)
+	if len(results) > 0 {
+		// A partial batch insert returns both the committed subset and an
+		// error. Push the committed rows before Kafka retries the batch; the
+		// retry sees them as duplicates and suppresses a second fan-out.
+		w.enqueuePushBatch(results)
+	}
 	if err != nil {
 		span.RecordError(err)
 		return err
 	}
-	w.enqueuePushBatch(results)
 	w.Log.Debugf("group batch persisted: topic=%s count=%d elapsed=%s",
 		string(msgs[0].Key), len(msgs), time.Since(start))
 	return nil

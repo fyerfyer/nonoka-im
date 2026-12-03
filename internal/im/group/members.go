@@ -25,6 +25,13 @@ type memberCacheEntry struct {
 	expires time.Time
 }
 
+// defaultSharedCacheTTL bounds the leak when a Redis invalidation cannot be
+// completed. The local L1 cache is 5s; the shared set is intentionally short so
+// a removed member stops receiving fan-out shortly even if every invalidation
+// retry (or the whole gateway) fails. A longer-lived generation key still
+// prevents a concurrent reader from writing a pre-invalidation snapshot back.
+const defaultSharedCacheTTL = 15 * time.Second
+
 // Service resolves group membership through an in-process L1 cache backed by
 // a Redis L2 cache and PostgreSQL. Group messages hit this path once per
 // message; avoiding a Redis round-trip here matters for large groups.
@@ -36,6 +43,7 @@ type Service struct {
 	cacheMu   sync.RWMutex
 	cache     map[string]memberCacheEntry
 	cacheTTL  time.Duration
+	sharedTTL time.Duration
 	lastPrune time.Time
 }
 
@@ -43,6 +51,7 @@ func NewService(repo MemberRepository, redis redis.UniversalClient, logger log.L
 	return &Service{
 		repo: repo, redis: redis, log: log.NewHelper(logger),
 		cache: make(map[string]memberCacheEntry), cacheTTL: 5 * time.Second,
+		sharedTTL: defaultSharedCacheTTL,
 	}
 }
 
@@ -51,6 +60,14 @@ func NewService(repo MemberRepository, redis redis.UniversalClient, logger log.L
 func (s *Service) SetCacheTTL(ttl time.Duration) {
 	if ttl > 0 {
 		s.cacheTTL = ttl
+	}
+}
+
+// SetSharedCacheTTL overrides the Redis membership set TTL. It bounds how long
+// a failed invalidation can keep delivering to a removed member.
+func (s *Service) SetSharedCacheTTL(ttl time.Duration) {
+	if ttl > 0 {
+		s.sharedTTL = ttl
 	}
 }
 
@@ -63,7 +80,7 @@ func (s *Service) versionKey(groupID string) string {
 // storeMembersScript writes a snapshot only if no membership invalidation
 // happened since the caller read the version. It fixes the classic cache-aside
 // race where a reader that started before a remove writes the old set back
-// with a fresh 24h TTL after InvalidateGroupMembers deleted it.
+// with a fresh TTL after InvalidateGroupMembers deleted it.
 const storeMembersScript = `
 local current = redis.call('get', KEYS[2]) or '0'
 if current ~= ARGV[1] then
@@ -166,8 +183,12 @@ func (s *Service) GetGroupMembers(ctx context.Context, groupID string) ([]int64,
 	}
 	cacheSafe := s.redis == nil || versionBefore == ""
 	if s.redis != nil && versionBefore != "" && len(ids) > 0 {
+		ttlSeconds := int64(s.sharedTTL / time.Second)
+		if ttlSeconds < 1 {
+			ttlSeconds = 1
+		}
 		args := make([]interface{}, 0, len(ids)+2)
-		args = append(args, versionBefore, int64(24*time.Hour/time.Second))
+		args = append(args, versionBefore, ttlSeconds)
 		for _, id := range ids {
 			args = append(args, id)
 		}
@@ -251,6 +272,22 @@ func (s *Service) RemoveGroupMember(ctx context.Context, groupID string, userID 
 		return fmt.Errorf("remove group member: %w", err)
 	}
 	return s.InvalidateGroupMembers(ctx, groupID)
+}
+
+// IsGroupMember reports membership through the same L1/L2 cache used by
+// fan-out. It is a read/authz fallback: a failed invalidation is bounded by the
+// short shared TTL instead of causing a PostgreSQL query on every pull.
+func (s *Service) IsGroupMember(ctx context.Context, groupID string, userID int64) (bool, error) {
+	ids, err := s.GetGroupMembers(ctx, groupID)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if id == userID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func parseMemberIDs(members []string, groupID string, logger *log.Helper) []int64 {

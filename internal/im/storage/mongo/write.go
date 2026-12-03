@@ -78,9 +78,9 @@ func normalizeFromStored(msg *domain.Message, row *storedMessageRow) error {
 // saveP2P persists both participant copies of a P2P message.
 //
 // The happy path is one unordered InsertMany: no pre-read and no Mongo
-// transaction. The unique (user_id, client_msg_id) index makes retries safe.
-// Only a duplicate/partial-write path does the read-repair work and reuses the
-// canonical msg_id/topic_seq.
+// transaction. The unique (user_id, topic, client_msg_id) index makes retries
+// safe. Only a duplicate/partial-write path does the read-repair work and
+// reuses the canonical msg_id/topic_seq.
 func (s *Store) saveP2P(ctx context.Context, msg *domain.Message) ([]int64, bool, error) {
 	return s.saveP2PWithPrecheck(ctx, msg, false)
 }
@@ -512,7 +512,10 @@ func (s *Store) saveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]i
 				}
 			}
 			if err := s.canonicalizeGroupBatchDuplicates(ctx, msgs, duplicateIndexes); err != nil {
-				return nil, false, err
+				// Rows before the duplicate failure were already inserted.
+				// Return them so the caller can still fan out the committed
+				// subset before retrying the rest.
+				return inserted, false, err
 			}
 			if allDuplicate {
 				s.log.Debugf("group message batch duplicates: count=%d inserted=%d", len(msgs), len(inserted))

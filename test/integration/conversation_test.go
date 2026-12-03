@@ -133,6 +133,66 @@ func TestConversationUnreadDoesNotCountSequenceGaps(t *testing.T) {
 	}
 }
 
+// TestConversationUnreadClampedToReadCursor covers a coalesced batch that
+// spans already-read sequences. The user read through seq 50 before the
+// summary flush for batch 41..51 lands; only seq 51 may remain unread even
+// though the coalescer counted eleven new messages.
+func TestConversationUnreadClampedToReadCursor(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+	repo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	unreadRepo, ok := repo.(interface {
+		UpsertConversationsWithUnread(context.Context, []int64, *domain.Message, uint64, map[int64]int32) error
+	})
+	if !ok {
+		t.Fatal("conversation repo does not expose the unread-delta path")
+	}
+	query := &imapp.QueryService{Reader: ts.storage, Conversations: repo}
+	topic := "p2p_8601_8602"
+
+	seed := &domain.Message{
+		ID: 8601, Topic: topic, SenderID: 8601, Type: domain.MessageTypeText,
+		Content: []byte("before cursor"), TopicSeq: 40, ClientMsgID: "clamp-seed",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, seed, nil); err != nil {
+		t.Fatalf("save seed: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8601, 8602}, seed, 40, map[int64]int32{8602: 1}); err != nil {
+		t.Fatalf("seed summary: %v", err)
+	}
+	if err := query.MarkRead(ctx, 8602, topic, 50); err != nil {
+		t.Fatalf("mark read through 50: %v", err)
+	}
+
+	latest := &domain.Message{
+		ID: 8651, Topic: topic, SenderID: 8601, Type: domain.MessageTypeText,
+		Content: []byte("tail"), TopicSeq: 51, ClientMsgID: "clamp-tail",
+		Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, latest, nil); err != nil {
+		t.Fatalf("save latest: %v", err)
+	}
+	// The coalescer saw all of 41..51 before the read receipt was persisted and
+	// asks the repo to add eleven unread messages in one update.
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{8601, 8602}, latest, 51, map[int64]int32{8602: 11}); err != nil {
+		t.Fatalf("flush batch: %v", err)
+	}
+
+	rows, err := repo.ListConversations(ctx, 8602, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("conversations=%d want 1", len(rows))
+	}
+	got := rows[0]
+	if got.LastSeq != 51 || got.LastReadSeq != 50 || got.UnreadCount != 1 {
+		t.Fatalf("summary=%+v want last_seq=51 last_read_seq=50 unread=1", got)
+	}
+}
+
 // TestMarkConversationReadExactUnread covers the gap between allocated topic
 // sequences: reading everything must clear the badge even when seq jumps
 // 10 -> 110, and a partial read must only consume covered messages.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -92,6 +93,9 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 	if req.ClientMsgID == "" {
 		return SendResult{}, ErrClientMsgIDReq
 	}
+	if err := validateClientMsgID(req.ClientMsgID); err != nil {
+		return SendResult{}, err
+	}
 	if !req.Type.IsValid() {
 		return SendResult{}, fmt.Errorf("%w: %d", ErrUnsupportedMessageType, req.Type)
 	}
@@ -103,6 +107,9 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 	normalized, err := domain.NormalizeTopic(req.Topic)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("%w: %v", ErrInvalidTopic, err)
+	}
+	if err := validateTopicBounds(normalized); err != nil {
+		return SendResult{}, err
 	}
 	if len(req.Content) > maxContentSize {
 		return SendResult{}, ErrMessageTooLarge
@@ -357,10 +364,7 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 		msgs[i] = msg
 	}
 
-	inserted, duplicate, err := s.Writer.SaveGroupBatch(ctx, msgs)
-	if err != nil {
-		return nil, fmt.Errorf("save group message batch: %w", err)
-	}
+	inserted, duplicate, saveErr := s.Writer.SaveGroupBatch(ctx, msgs)
 	insertedSet := make(map[int]struct{}, len(inserted))
 	for _, idx := range inserted {
 		if idx >= 0 && idx < len(msgs) {
@@ -370,31 +374,58 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 	if duplicate && len(insertedSet) != 0 {
 		return nil, fmt.Errorf("group batch reported duplicate with inserted rows")
 	}
-	if !duplicate && len(inserted) == 0 {
+	// A partial write is not a duplicate-only batch: storage returns the
+	// indexes that were actually inserted together with the failure. Fan those
+	// rows out now; returning immediately would make the Kafka retry see them
+	// as duplicates and suppress live delivery forever.
+	partial := saveErr != nil
+	if partial && len(insertedSet) == 0 {
+		return nil, fmt.Errorf("save group message batch: %w", saveErr)
+	}
+	if !partial && !duplicate && len(insertedSet) == 0 {
 		return nil, fmt.Errorf("group batch was not inserted")
 	}
 
-	// Fold the whole batch into one summary update. Membership is already
-	// resolved above, so the coalescer does not rebuild the same recipient set
-	// for every message in the batch. Enqueue before the best-effort mention
-	// writes: the messages are already durable, and a retry of this batch is
-	// marked duplicate so it cannot double-count unread.
+	// Fold the whole batch into one summary update when it is fully accounted
+	// for. On a partial write only the committed subset may advance summary
+	// cursors/unread; failed rows are retried individually by the consumer.
+	indexes := make([]int, 0, len(msgs))
+	if partial {
+		indexes = append(indexes, inserted...)
+	} else {
+		for i := range msgs {
+			indexes = append(indexes, i)
+		}
+	}
 	conversationBatch := ConversationBatchUpdate{
-		Messages:     make([]domain.Message, len(msgs)),
-		Inserted:     make([]bool, len(msgs)),
+		Messages:     make([]domain.Message, 0, len(indexes)),
+		Inserted:     make([]bool, 0, len(indexes)),
 		RecipientIDs: members,
 		IsGroup:      true,
 		GroupMembers: members,
 	}
-	for i, msg := range msgs {
+	for _, i := range indexes {
+		if i < 0 || i >= len(msgs) {
+			continue
+		}
+		msg := msgs[i]
 		_, isNew := insertedSet[i]
-		conversationBatch.Messages[i] = *msg
-		conversationBatch.Inserted[i] = isNew
+		conversationBatch.Messages = append(conversationBatch.Messages, *msg)
+		conversationBatch.Inserted = append(conversationBatch.Inserted, isNew)
 	}
+	// Membership is already resolved above, so the coalescer does not rebuild
+	// the same recipient set for every message in the batch. Enqueue before
+	// the best-effort mention writes: the messages are already durable, and a
+	// retry of this batch is marked duplicate so it cannot double-count unread.
 	s.upsertConversationsBatch(ctx, conversationBatch)
 
-	results := make([]HandleResult, len(msgs))
-	for i, msg := range msgs {
+	results := make([]HandleResult, 0, len(indexes))
+	var sideErr error
+	for _, i := range indexes {
+		if i < 0 || i >= len(msgs) {
+			continue
+		}
+		msg := msgs[i]
 		_, isNew := insertedSet[i]
 		// Duplicates are canonicalized in storage. Re-running the idempotent
 		// side effects repairs a share/mention/summary lost between the
@@ -405,7 +436,10 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 		}
 		if len(msg.MentionedUserIDs) > 0 {
 			if err := s.Writer.SaveMentionInbox(ctx, msg, msg.MentionedUserIDs); err != nil {
-				return nil, fmt.Errorf("save mention inbox: %w", err)
+				// The message itself is durable and still needs live fan-out.
+				// Report the mention failure so the batch is retried; the retry
+				// sees the message as a duplicate and only repairs the mention.
+				sideErr = errors.Join(sideErr, fmt.Errorf("save mention inbox: %w", err))
 			}
 		}
 		if isNew {
@@ -419,14 +453,20 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 				s.Metrics.IncMessagesProcessed()
 				s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
 			}
-			results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true}
+			results = append(results, HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true})
 			continue
 		}
 		if s.Metrics != nil {
 			s.Metrics.IncMessagesDuplicate()
 			s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
 		}
-		results[i] = HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true, ReceiptOnly: true}
+		results = append(results, HandleResult{Message: *msg, RecipientIDs: members, IsGroup: true, Duplicate: true, ReceiptOnly: true})
+	}
+	if partial {
+		return results, errors.Join(fmt.Errorf("save group message batch: %w", saveErr), sideErr)
+	}
+	if sideErr != nil {
+		return results, sideErr
 	}
 	return results, nil
 }

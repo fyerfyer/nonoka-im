@@ -222,14 +222,17 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	}
 
 	fileStore := mongostore.NewFileStore(mongoDB)
-	fileApp := &imapp.FileService{Store: fileStore, Authorizer: fgaAuthorizer, MaxUpload: service.DefaultMaxUploadBytes}
+	fileApp := &imapp.FileService{
+		Store: fileStore, Authorizer: fgaAuthorizer, MaxUpload: service.DefaultMaxUploadBytes,
+		ShareClaims: imdata.NewFileShareClaims(d.Redis),
+	}
 	messageApp := &imapp.MessageService{
 		Writer: storage, IDs: seq.NewIDs(1), Seqs: seq.New(d.Redis, testLogger),
 		Conversations: conversationRepo, GroupMembers: groupMembers, Bots: botIndex,
 		Authorizer: fgaAuthorizer, Producer: gateway.NewDomainProducer(msgProducer),
 		Attachments: fileApp, Metrics: testMetrics, Log: log.NewHelper(testLogger),
 	}
-	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, Log: log.NewHelper(testLogger)}
+	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, MemberChecker: groupMembers, Log: log.NewHelper(testLogger)}
 
 	gwHandler := gateway.NewHandler(gwManager, gwSessionMgr, messageApp, query, []byte(authConf.JwtSecret), gateway.HeartbeatConfig{
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,
@@ -240,7 +243,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	msgSvc := service.NewMessageService(messageApp, query, testLogger)
 	userSvc := service.NewUserService(authUC)
 	conversationSvc := service.NewConversationService(&imapp.ConversationService{Repo: conversationRepo, Query: query})
-	groupSvc := service.NewGroupService(&imapp.GroupService{Repo: groupRepo, Authorizer: fgaAuthorizer, Invalidator: groupMembers})
+	groupSvc := service.NewGroupService(&imapp.GroupService{Repo: groupRepo, Authorizer: fgaAuthorizer, Invalidator: groupMembers, MemberChecker: groupRepo})
 	agentStore := agentdata.NewStore(d.DB())
 	platformStore := platformdata.NewStore(d.DB())
 	t.Setenv("AGENT_SECRET_KEY", strings.Repeat("s", 32))

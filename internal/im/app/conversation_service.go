@@ -30,6 +30,9 @@ func (s *ConversationService) MarkRead(ctx context.Context, userID int64, topic 
 	if err != nil {
 		return ErrInvalidTopic
 	}
+	if err := validateTopicBounds(normalized); err != nil {
+		return err
+	}
 	if s.Query != nil {
 		return s.Query.MarkRead(ctx, userID, normalized, upToSeq)
 	}

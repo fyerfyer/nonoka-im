@@ -161,17 +161,18 @@ func (s *countingSeqStub) NextSeqBatch(_ context.Context, _ string, count int) (
 
 type batchWriterStub struct {
 	MessageWriter
-	batches   [][]*domain.Message
-	mentions  [][]int64
-	backups   int
-	inserted  int
-	duplicate bool
-	batchErr  error
+	batches         [][]*domain.Message
+	mentions        [][]int64
+	backups         int
+	inserted        int
+	partialInserted []int
+	duplicate       bool
+	batchErr        error
 }
 
 func (w *batchWriterStub) SaveGroupBatch(_ context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	if w.batchErr != nil {
-		return nil, false, w.batchErr
+		return append([]int(nil), w.partialInserted...), false, w.batchErr
 	}
 	cp := make([]*domain.Message, len(msgs))
 	copy(cp, msgs)
@@ -328,6 +329,42 @@ func TestHandleIncomingGroupBatchKeepsInsertedSubsetOfMixedBatch(t *testing.T) {
 	}
 	if !results[1].Duplicate {
 		t.Fatal("second message was a duplicate and must not be pushed")
+	}
+}
+
+func TestHandleIncomingGroupBatchFansOutInsertedSubsetOnPartialFailure(t *testing.T) {
+	writer := &batchWriterStub{
+		partialInserted: []int{0},
+		batchErr:        errors.New("insert row 1 failed"),
+	}
+	queue := &recordingConversationQueue{}
+	svc := &MessageService{
+		Writer: writer, IDs: &countingIDStub{}, Seqs: &countingSeqStub{},
+		GroupMembers: memberReaderStub{members: []int64{1, 2}}, ConversationQueue: queue,
+	}
+	results, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a", MentionedUserIDs: []int64{2}},
+		{Topic: "grp_7", SenderID: 2, Type: domain.MessageTypeText, ClientMsgID: "b"},
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "c"},
+	})
+	if err == nil {
+		t.Fatal("partial batch failure must still be reported for retry")
+	}
+	if len(results) != 1 {
+		t.Fatalf("results=%d want only the inserted row", len(results))
+	}
+	if results[0].Duplicate || results[0].ReceiptOnly || results[0].Message.ClientMsgID != "a" {
+		t.Fatalf("inserted result = %+v, want live fan-out for client id a", results[0])
+	}
+	if len(queue.batches) != 1 {
+		t.Fatalf("conversation batches=%d want 1", len(queue.batches))
+	}
+	batch := queue.batches[0]
+	if len(batch.Messages) != 1 || len(batch.Inserted) != 1 || !batch.Inserted[0] {
+		t.Fatalf("conversation batch=%+v want only the inserted message", batch)
+	}
+	if len(writer.mentions) != 1 || len(writer.mentions[0]) != 1 || writer.mentions[0][0] != 2 {
+		t.Fatalf("mention inbox=%v want only filtered inserted mention [2]", writer.mentions)
 	}
 }
 

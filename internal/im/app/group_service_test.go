@@ -127,3 +127,198 @@ func TestGroupRemoveMemberInvalidatesCache(t *testing.T) {
 		t.Fatalf("cache invalidation not called: %+v", invalidator)
 	}
 }
+
+type orderedGroupRepo struct {
+	GroupRepository
+	group     *domain.Group
+	events    *[]string
+	removeErr error
+	member    bool
+}
+
+func (r *orderedGroupRepo) GetGroup(context.Context, string) (*domain.Group, error) {
+	return r.group, nil
+}
+
+func (r *orderedGroupRepo) RemoveMember(context.Context, string, int64) error {
+	if r.removeErr != nil {
+		*r.events = append(*r.events, "pg:remove:failed")
+		return r.removeErr
+	}
+	*r.events = append(*r.events, "pg:remove")
+	return nil
+}
+
+func (r *orderedGroupRepo) IsGroupMember(context.Context, string, int64) (bool, error) {
+	return r.member, nil
+}
+
+type orderedAuthz struct {
+	GroupAuthorizer
+	events     *[]string
+	revokeErr  error
+	denyAccess bool
+}
+
+func (a *orderedAuthz) CanManageGroup(context.Context, int64, string) error { return nil }
+
+func (a *orderedAuthz) CanAccessTopic(context.Context, int64, string) error {
+	if a.denyAccess {
+		return errors.New("denied")
+	}
+	return nil
+}
+
+func (a *orderedAuthz) SetGroupMember(_ context.Context, _ string, _ int64, enabled bool) error {
+	if !enabled {
+		*a.events = append(*a.events, "fga:revoke")
+	}
+	return a.revokeErr
+}
+
+type orderedInvalidator struct {
+	events    *[]string
+	failFirst int
+	calls     int
+	err       error
+}
+
+func (i *orderedInvalidator) InvalidateGroupMembers(context.Context, string) error {
+	*i.events = append(*i.events, "cache:invalidate")
+	i.calls++
+	if i.calls <= i.failFirst {
+		return i.err
+	}
+	return nil
+}
+
+func TestGroupRemoveMemberPersistsBeforeCacheAndACL(t *testing.T) {
+	events := []string{}
+	repo := &orderedGroupRepo{
+		group:  &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7},
+		events: &events,
+	}
+	authz := &orderedAuthz{events: &events}
+	invalidator := &orderedInvalidator{events: &events}
+	svc := &GroupService{Repo: repo, Authorizer: authz, Invalidator: invalidator}
+
+	if err := svc.RemoveMember(context.Background(), 7, "g1", 8); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	want := []string{"pg:remove", "cache:invalidate", "fga:revoke"}
+	if len(events) != len(want) {
+		t.Fatalf("events=%v want %v", events, want)
+	}
+	for i := range want {
+		if events[i] != want[i] {
+			t.Fatalf("events=%v want %v", events, want)
+		}
+	}
+}
+
+func TestGroupRemoveMemberStopsWhenPersistenceFails(t *testing.T) {
+	events := []string{}
+	repo := &orderedGroupRepo{
+		group:     &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7},
+		events:    &events,
+		removeErr: errors.New("postgres unavailable"),
+	}
+	authz := &orderedAuthz{events: &events}
+	invalidator := &orderedInvalidator{events: &events}
+	svc := &GroupService{Repo: repo, Authorizer: authz, Invalidator: invalidator}
+
+	if err := svc.RemoveMember(context.Background(), 7, "g1", 8); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	if len(events) != 1 || events[0] != "pg:remove:failed" {
+		t.Fatalf("events=%v want only the failed PostgreSQL removal", events)
+	}
+}
+
+func TestGroupRemoveMemberRetriesCacheInvalidation(t *testing.T) {
+	events := []string{}
+	repo := &orderedGroupRepo{
+		group:  &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7},
+		events: &events,
+	}
+	authz := &orderedAuthz{events: &events}
+	invalidator := &orderedInvalidator{events: &events, failFirst: 1, err: errors.New("redis timeout")}
+	svc := &GroupService{Repo: repo, Authorizer: authz, Invalidator: invalidator}
+
+	if err := svc.RemoveMember(context.Background(), 7, "g1", 8); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if invalidator.calls != 2 {
+		t.Fatalf("cache invalidations=%d want 2", invalidator.calls)
+	}
+	if events[len(events)-1] != "fga:revoke" {
+		t.Fatalf("ACL revoke did not run after cache retry: %v", events)
+	}
+}
+
+func TestGroupRemoveMemberReportsAuthzFailureAfterMembershipGone(t *testing.T) {
+	events := []string{}
+	repo := &orderedGroupRepo{
+		group:  &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7},
+		events: &events,
+	}
+	authz := &orderedAuthz{events: &events, revokeErr: errors.New("openfga unavailable")}
+	svc := &GroupService{Repo: repo, Authorizer: authz, Invalidator: &orderedInvalidator{events: &events}}
+
+	err := svc.RemoveMember(context.Background(), 7, "g1", 8)
+	if err == nil {
+		t.Fatal("expected the failed ACL revoke to be reported")
+	}
+	if events[0] != "pg:remove" {
+		t.Fatalf("events=%v want PostgreSQL removal first", events)
+	}
+	if countEvent(events, "cache:invalidate") != 1 {
+		t.Fatalf("cache was not invalidated exactly once: %v", events)
+	}
+	if countEvent(events, "fga:revoke") != groupMutationAttempts {
+		t.Fatalf("ACL revoke retries=%d want %d: %v", countEvent(events, "fga:revoke"), groupMutationAttempts, events)
+	}
+}
+
+func TestGroupRemoveMemberRejectsOwnerLeave(t *testing.T) {
+	events := []string{}
+	repo := &orderedGroupRepo{
+		group:  &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7},
+		events: &events,
+	}
+	svc := &GroupService{Repo: repo, Authorizer: &orderedAuthz{events: &events}, Invalidator: &orderedInvalidator{events: &events}}
+
+	if err := svc.RemoveMember(context.Background(), 7, "g1", 7); !errors.Is(err, ErrGroupOwnerCannotLeave) {
+		t.Fatalf("owner leave error = %v, want ErrGroupOwnerCannotLeave", err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("owner leave mutated state: %v", events)
+	}
+}
+
+func TestGroupRequireMemberUsesDurableFallback(t *testing.T) {
+	group := &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7}
+	repo := &orderedGroupRepo{group: group, events: new([]string), member: false}
+	svc := &GroupService{
+		Repo: repo, Authorizer: &orderedAuthz{events: new([]string)},
+		MemberChecker: repo,
+	}
+	if err := svc.requireMember(context.Background(), 8, group); !errors.Is(err, ErrGroupForbidden) {
+		t.Fatalf("removed member passed the ACL fallback: %v", err)
+	}
+
+	repo.member = true
+	if err := svc.requireMember(context.Background(), 8, group); err != nil {
+		t.Fatalf("durable member rejected: %v", err)
+	}
+}
+
+func countEvent(events []string, want string) int {
+	count := 0
+	for _, event := range events {
+		if event == want {
+			count++
+		}
+	}
+	return count
+}

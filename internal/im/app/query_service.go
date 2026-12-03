@@ -35,6 +35,10 @@ type QueryService struct {
 	Search        SearchIndex
 	Authorizer    TopicAuthorizer
 	Conversations ConversationRepository
+	// MemberChecker is the durable group-membership fallback. OpenFGA remains
+	// the primary ACL, but a failed revoke must not leave a removed member
+	// able to pull the group's history.
+	MemberChecker GroupMembershipChecker
 	Log           *log.Helper
 }
 
@@ -53,6 +57,9 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 	if err != nil {
 		return "", ErrInvalidTopic
 	}
+	if err := validateTopicBounds(normalized); err != nil {
+		return "", err
+	}
 	if allowed, handled := domain.AuthorizeTopicDirect(userID, normalized); handled {
 		if !allowed {
 			return "", ErrTopicDenied
@@ -64,6 +71,19 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 	}
 	if err := s.Authorizer.CanAccessTopic(ctx, userID, normalized); err != nil {
 		return "", ErrTopicDenied
+	}
+	// Authorizer caches positive checks and its revoke can fail independently
+	// of PostgreSQL. Re-check durable membership for group reads so a removed
+	// member cannot keep pulling messages until the ACL write is repaired.
+	if s.MemberChecker != nil && domain.ParseTopicType(normalized) == domain.TopicTypeGroup {
+		groupID, err := domain.ExtractGroupID(normalized)
+		if err != nil {
+			return "", ErrInvalidTopic
+		}
+		member, err := s.MemberChecker.IsGroupMember(ctx, groupID, userID)
+		if err != nil || !member {
+			return "", ErrTopicDenied
+		}
 	}
 	return normalized, nil
 }

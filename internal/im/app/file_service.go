@@ -18,6 +18,10 @@ type FileService struct {
 	Store      FileStore
 	Authorizer FileAuthorizer
 	MaxUpload  int64
+	// ShareClaims, when set, suppresses repeated OpenFGA shared_topic writes
+	// for the same (file, topic) pair. Every such write clears the global
+	// authorization cache, so re-sending one image must not keep doing it.
+	ShareClaims ShareClaimer
 }
 
 var (
@@ -181,5 +185,23 @@ func (s *FileService) ShareToTopic(ctx context.Context, userID int64, msgType do
 			return
 		}
 	}
-	_ = s.Authorizer.SetFileSharedTopic(ctx, fileID, topic, true)
+	if s.ShareClaims != nil {
+		claimed, err := s.ShareClaims.ClaimShare(ctx, fileID, topic)
+		if err == nil && !claimed {
+			return
+		}
+		// A claim-store failure must not drop the authorization write; the
+		// write is idempotent, only the repeated cache clears are expensive.
+	}
+	if err := s.Authorizer.SetFileSharedTopic(ctx, fileID, topic, true); err != nil {
+		if s.ShareClaims != nil {
+			s.ShareClaims.ReleaseShare(ctx, fileID, topic)
+		}
+		return
+	}
+	if s.ShareClaims != nil {
+		// Turn the short crash-safe lease into a long-lived dedup marker only
+		// after the tuple is durable.
+		s.ShareClaims.ConfirmShare(ctx, fileID, topic)
+	}
 }
