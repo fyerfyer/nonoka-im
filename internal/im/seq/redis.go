@@ -66,6 +66,10 @@ func (g *Generator) SetAllocator(allocator RangeAllocator) {
 	g.allocator = allocator
 }
 
+// Durable reports whether this generator uses the Mongo allocator. The Redis
+// fallback still needs the coarse topic_seqs backup for recovery.
+func (g *Generator) Durable() bool { return g != nil && g.allocator != nil }
+
 func (g *Generator) NextSeq(ctx context.Context, topic string) (uint64, error) {
 	seqs, err := g.NextSeqBatch(ctx, topic, 1)
 	if err != nil {

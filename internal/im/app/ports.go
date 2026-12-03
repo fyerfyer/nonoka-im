@@ -59,6 +59,9 @@ type MessageWriter interface {
 	SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (inserted []int, duplicate bool, err error)
 	SaveSystem(ctx context.Context, msg *domain.Message) (recipients []int64, duplicate bool, err error)
 	SaveMentionInbox(ctx context.Context, msg *domain.Message, mentionedUserIDs []int64) error
+	// BackupTopicSeq is used only by the Redis-fallback sequence allocator. The
+	// production Mongo allocator already owns the durable high-water document.
+	BackupTopicSeq(ctx context.Context, topic string, seq uint64) error
 }
 
 // SearchIndex is the optional keyword-search backend. Implementations receive

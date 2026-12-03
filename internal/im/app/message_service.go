@@ -82,6 +82,15 @@ type MessageService struct {
 	Log           *log.Helper
 }
 
+// shouldBackupTopicSeq is true only for the Redis fallback. The Mongo
+// allocator updates topic_seqs atomically as part of allocation.
+func (s *MessageService) shouldBackupTopicSeq() bool {
+	if durable, ok := s.Seqs.(interface{ Durable() bool }); ok {
+		return !durable.Durable()
+	}
+	return true
+}
+
 func (s *MessageService) log() *log.Helper {
 	if s.Log != nil {
 		return s.Log
@@ -309,6 +318,11 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		return result, nil
 	}
 
+	if s.shouldBackupTopicSeq() && (in.TopicSeq <= 1 || in.TopicSeq%100 == 0) {
+		if err := s.Writer.BackupTopicSeq(ctx, in.Topic, in.TopicSeq); err != nil {
+			s.log().Warnf("backup topic seq failed: %v", err)
+		}
+	}
 	if s.Metrics != nil {
 		s.Metrics.IncMessagesProcessed()
 		s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
@@ -470,6 +484,11 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 			}
 		}
 		if isNew {
+			if s.shouldBackupTopicSeq() && (msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0) {
+				if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
+					s.log().Warnf("backup topic seq failed: %v", err)
+				}
+			}
 			if s.Metrics != nil {
 				s.Metrics.IncMessagesConsumed()
 				s.Metrics.IncMessagesProcessed()
