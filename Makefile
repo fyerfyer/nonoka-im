@@ -91,9 +91,15 @@ db-budget:
 	@./scripts/db-budget.sh $(ARGS)
 
 .PHONY: test-deps-up test-deps-down
-# start test dependencies (postgres, redis, kafka, openfga) and wait for health
+# start test dependencies (postgres, redis, kafka, openfga) and wait for health.
+# The openfga readiness barrier is one-shot; Docker Compose --wait treats an
+# exited one-shot as a failure when it has no dependent service, so wait for
+# the long-running dependencies first and run the barrier explicitly.
+TEST_DEPS_SERVICES := postgres-test redis-test mongodb-test kafka-test meilisearch-test openfga-test
+
 test-deps-up:
-	@docker compose -f docker-compose.test.yml up -d --wait --wait-timeout $(TEST_DEPS_WAIT_TIMEOUT)
+	@docker compose -f docker-compose.test.yml up -d --wait --wait-timeout $(TEST_DEPS_WAIT_TIMEOUT) $(TEST_DEPS_SERVICES)
+	@docker compose -f docker-compose.test.yml run --rm --no-deps openfga-ready-test
 
 # stop test dependencies
 test-deps-down:
