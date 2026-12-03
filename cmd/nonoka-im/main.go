@@ -176,6 +176,29 @@ func productionConfigViolations(bc *conf.Bootstrap, getenv func(string) string) 
 	return issues
 }
 
+// gatewayNodeConfigIssue detects a gateway whose node id is absent from a
+// non-empty static dispatch list. Without an explicit WS/gRPC address such a
+// node would advertise another gateway's URL and receive no routed pushes.
+func gatewayNodeConfigIssue(bc *conf.Bootstrap) string {
+	dispatchConf := bc.GetDispatch()
+	if dispatchConf == nil || len(dispatchConf.GetGateways()) == 0 {
+		return ""
+	}
+	node := strings.TrimSpace(os.Getenv("GATEWAY_NODE_ID"))
+	if node == "" {
+		node = id
+	}
+	for _, gw := range dispatchConf.GetGateways() {
+		if gw.GetNodeId() == node {
+			return ""
+		}
+	}
+	if strings.TrimSpace(os.Getenv("GATEWAY_WS_ADDR")) == "" || strings.TrimSpace(os.Getenv("GATEWAY_GRPC_ADDR")) == "" {
+		return "GATEWAY_NODE_ID " + strconv.Quote(node) + " is not in dispatch.gateways; set GATEWAY_WS_ADDR and GATEWAY_GRPC_ADDR"
+	}
+	return ""
+}
+
 // validateRuntimeConfig rejects unsafe settings in the production profile.
 // Local demos keep working with a loud warning for the same findings.
 func validateRuntimeConfig(bc *conf.Bootstrap, logger log.Logger) {
@@ -224,6 +247,12 @@ func main() {
 		panic(err)
 	}
 	validateRuntimeConfig(&bc, logger)
+	if issue := gatewayNodeConfigIssue(&bc); issue != "" {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("NONOKA_ENV")), "production") {
+			log.NewHelper(logger).Fatalf("unsafe gateway node configuration: %s", issue)
+		}
+		log.NewHelper(logger).Warnf("gateway node configuration: %s", issue)
+	}
 
 	app, cleanup, err := wireApp(bc.Server, bc.Data, bc.Auth, bc.Dispatch, bc.Gateway, bc.Search, logger)
 	if err != nil {

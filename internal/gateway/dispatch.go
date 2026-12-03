@@ -215,7 +215,7 @@ func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 		nodeID = "gateway-0"
 	}
 
-	// Check if this node is configured statically
+	// Check if this node is configured statically.
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == nodeID && gw.GatewayUrl != "" {
@@ -225,17 +225,15 @@ func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 				}
 			}
 		}
-		// If static config exists but no match, use the first one as fallback
-		if len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
-			return &GatewayNode{
-				NodeID: nodeID,
-				URL:    dispatchConf.Gateways[0].GatewayUrl,
-			}
-		}
 	}
 
-	// Default: derive from HTTP addr or env
+	// A node missing from the static list must supply its own address; see
+	// validateGatewayNodeConfig in main. Falling back to gateways[0] here would
+	// advertise another node's URL.
 	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
+	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+		wsAddr = dispatchConf.Gateways[0].GatewayUrl
+	}
 	if wsAddr == "" {
 		wsAddr = "ws://localhost:8000/ws"
 	}

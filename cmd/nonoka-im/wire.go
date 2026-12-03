@@ -124,19 +124,20 @@ type GatewayURL string
 // provideGatewayURL derives the WebSocket URL from environment or config.
 func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID NodeID) GatewayURL {
 	id := string(nodeID)
-	// Check static config first
+	// Check static config first.
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id && gw.GatewayUrl != "" {
 				return GatewayURL(gw.GatewayUrl)
 			}
 		}
-		if len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
-			return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
-		}
 	}
-	// Fallback to env or default
+	// A node missing from the static list must supply its own address. Falling
+	// back to gateways[0] makes gateway-3 silently advertise gateway-1's URL.
 	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
+	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+		return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
+	}
 	if wsAddr == "" {
 		wsAddr = "ws://localhost:8000/ws"
 	}
@@ -149,19 +150,19 @@ type GatewayGrpcAddr string
 // provideGatewayGrpcAddr derives the gRPC address from environment or config.
 func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server, nodeID NodeID) GatewayGrpcAddr {
 	id := string(nodeID)
-	// Check static config first
+	// Check static config first.
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id && gw.GetGatewayGrpcAddr() != "" {
 				return GatewayGrpcAddr(gw.GetGatewayGrpcAddr())
 			}
 		}
-		if len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
-			return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
-		}
 	}
-	// Fallback to env, then server config, then default
+	// A node missing from the static list must supply its own address.
 	grpcAddr := os.Getenv("GATEWAY_GRPC_ADDR")
+	if grpcAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
+		return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
+	}
 	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil && serverConf.Grpc.Addr != "" {
 		grpcAddr = serverConf.Grpc.Addr
 	}
