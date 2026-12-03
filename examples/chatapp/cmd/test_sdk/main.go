@@ -3,15 +3,17 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 func main() {
-	baseURL := "http://127.0.0.1:18000"
+	baseURL := envOr("CHAT_BASE_URL", "http://127.0.0.1:8000")
+	gatewayURL := envOr("CHAT_GATEWAY_WS", "ws://127.0.0.1:8000/ws")
 	realtime := sdk.DefaultRealtimeConfig()
-	realtime.GatewayURLs = []string{"ws://127.0.0.1:18000/ws"}
+	realtime.GatewayURLs = []string{gatewayURL}
 	realtime.DeviceID = "test-device"
 
 	client, err := sdk.New(sdk.Config{
@@ -62,4 +64,11 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

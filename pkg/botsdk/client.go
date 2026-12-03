@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,6 +32,7 @@ const (
 	defaultTLSHandshakeTimeout = 10 * time.Second
 	defaultRetryBaseDelay      = 200 * time.Millisecond
 	defaultRetryMaxDelay       = 10 * time.Second
+	maxServerRetryAfter        = 30 * time.Second
 )
 
 // PoolConfig tunes the HTTP connection pool the SDK creates when
@@ -68,7 +71,8 @@ type Config struct {
 	BaseURL string
 	Token   string
 	// HTTPClient is optional. The SDK uses a 30s client with a tuned
-	// connection pool by default.
+	// connection pool by default. A caller-supplied client is used as-is:
+	// its Timeout and pool settings are not changed.
 	HTTPClient *http.Client
 	// Transport optionally supplies the RoundTripper used by the client the
 	// SDK builds when HTTPClient is nil. When HTTPClient is set, Transport is
@@ -102,6 +106,8 @@ type Client struct {
 	maxAttempts    int
 	retryBaseDelay time.Duration
 	retryMaxDelay  time.Duration
+
+	closeOnce sync.Once
 }
 
 func New(cfg Config) (*Client, error) {
@@ -150,6 +156,30 @@ func New(cfg Config) (*Client, error) {
 		userAgent: agent, receiptTimeout: cfg.ReceiptTimeout,
 		maxAttempts: maxAttempts, retryBaseDelay: retryBase, retryMaxDelay: retryMax,
 	}, nil
+}
+
+// Close releases idle HTTP sockets and is idempotent and safe to call from
+// multiple goroutines. It never closes a caller-owned transport: in-flight
+// requests continue, and the client may still make new requests afterwards.
+// Use CloseIdleConnections for an explicit one-off release without the
+// idempotent Close bookkeeping.
+func (c *Client) Close() error {
+	if c == nil {
+		return nil
+	}
+	c.closeOnce.Do(func() {
+		c.CloseIdleConnections()
+	})
+	return nil
+}
+
+// CloseIdleConnections releases idle connections held by the underlying HTTP
+// client. It does not interrupt active requests and is safe for concurrent use.
+func (c *Client) CloseIdleConnections() {
+	if c == nil || c.http == nil {
+		return
+	}
+	c.http.CloseIdleConnections()
 }
 
 // newPooledTransport clones the standard transport so proxy, dialer and HTTP/2
@@ -247,7 +277,11 @@ func (c *Client) Send(ctx context.Context, req SendRequest) (SendResult, error) 
 		return SendResult{}, fmt.Errorf("botsdk: topic and content are required")
 	}
 	if strings.TrimSpace(req.ClientMsgID) == "" {
-		req.ClientMsgID = newClientMsgID()
+		clientMsgID, err := newClientMsgID()
+		if err != nil {
+			return SendResult{}, err
+		}
+		req.ClientMsgID = clientMsgID
 	}
 	var accepted struct {
 		ClientMsgID string `json:"client_msg_id"`
@@ -293,7 +327,11 @@ func (c *Client) SendText(ctx context.Context, topic, text string, opts ...SendO
 
 func (c *Client) sendAndWait(ctx context.Context, req SendRequest, wait time.Duration) (SendResult, error) {
 	if req.ClientMsgID == "" {
-		req.ClientMsgID = newClientMsgID()
+		clientMsgID, err := newClientMsgID()
+		if err != nil {
+			return SendResult{}, err
+		}
+		req.ClientMsgID = clientMsgID
 	}
 	var accepted struct {
 		ClientMsgID string `json:"client_msg_id"`
@@ -510,7 +548,7 @@ func decodeAPIError(resp *http.Response) error {
 	return &APIError{
 		StatusCode: resp.StatusCode, Code: body.Code, Message: body.Message,
 		Retryable: body.Retryable, RequestID: body.RequestID,
-		RetryAfter: time.Duration(body.RetryAfter) * time.Millisecond,
+		RetryAfter: retryAfterFromMillis(body.RetryAfter),
 	}
 }
 
@@ -520,17 +558,42 @@ func parseRetryAfter(raw string) time.Duration {
 		return 0
 	}
 	if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
-		return time.Duration(seconds) * time.Second
+		return capServerRetryAfter(time.Duration(seconds) * time.Second)
 	}
 	if when, err := http.ParseTime(raw); err == nil {
 		if d := time.Until(when); d > 0 {
-			return d
+			return capServerRetryAfter(d)
 		}
 	}
 	return 0
 }
 
+// capServerRetryAfter prevents a server-provided Retry-After from stalling a
+// caller indefinitely. RetryMaxDelay may impose a smaller limit later.
+func capServerRetryAfter(delay time.Duration) time.Duration {
+	switch {
+	case delay <= 0:
+		return 0
+	case delay > maxServerRetryAfter:
+		return maxServerRetryAfter
+	default:
+		return delay
+	}
+}
+
+func retryAfterFromMillis(ms int64) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	if ms > int64(maxServerRetryAfter/time.Millisecond) {
+		return maxServerRetryAfter
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // retryDelay returns the exponential backoff for a zero-based retry attempt.
+// The exponential delay gets up to 50% jitter so clients that failed together
+// do not retry in lockstep; RetryMaxDelay remains the hard upper bound.
 func (c *Client) retryDelay(attempt int) time.Duration {
 	delay := c.retryBaseDelay
 	for i := 0; i < attempt && delay < c.retryMaxDelay; i++ {
@@ -539,6 +602,12 @@ func (c *Client) retryDelay(attempt int) time.Duration {
 			break
 		}
 		delay *= 2
+	}
+	if delay > c.retryMaxDelay {
+		delay = c.retryMaxDelay
+	}
+	if delay > 0 {
+		delay += time.Duration(rand.Int64N(int64(delay/2) + 1))
 	}
 	if delay > c.retryMaxDelay {
 		delay = c.retryMaxDelay
@@ -567,6 +636,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func newClientMsgID() string {
-	return "bot-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + randHex(6)
+func newClientMsgID() (string, error) {
+	suffix, err := randHex(6)
+	if err != nil {
+		return "", fmt.Errorf("botsdk: generate client message id: %w", err)
+	}
+	return "bot-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + suffix, nil
 }

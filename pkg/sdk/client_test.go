@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMessagesSendReusesClientMessageID(t *testing.T) {
@@ -51,6 +52,32 @@ func TestMessagesSendReusesClientMessageID(t *testing.T) {
 	}
 	if len(ids) != 2 || ids[0] != ids[1] {
 		t.Fatalf("client message ID was not reused: %v", ids)
+	}
+}
+
+func TestCustomHTTPClientKeepsItsTimeout(t *testing.T) {
+	custom := &http.Client{Timeout: time.Second}
+	client, err := New(Config{
+		BaseURL: "http://example.invalid", HTTPClient: custom, Timeout: 9 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if client.http.HTTPClient != custom {
+		t.Fatal("custom HTTPClient was replaced")
+	}
+	if custom.Timeout != time.Second {
+		t.Fatalf("custom HTTPClient timeout = %v, want it left untouched", custom.Timeout)
+	}
+
+	owned, err := New(Config{BaseURL: "http://example.invalid", Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owned.Close()
+	if owned.http.HTTPClient.Timeout != 3*time.Second {
+		t.Fatalf("SDK-owned client timeout = %v, want 3s", owned.http.HTTPClient.Timeout)
 	}
 }
 

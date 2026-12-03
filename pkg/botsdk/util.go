@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 )
 
-func randHex(n int) string {
+// randHex returns n cryptographically random bytes as hex. Callers propagate
+// the error instead of falling back to a predictable identifier.
+func randHex(n int) (string, error) {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {
-		return "000000000000"
+		return "", err
 	}
-	return hex.EncodeToString(buf)
+	return hex.EncodeToString(buf), nil
 }

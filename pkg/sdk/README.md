@@ -47,10 +47,11 @@ configures `allowed_origins`; browser clients provide it automatically.
 
 `Client.Close` is idempotent and safe to call from multiple goroutines. It
 closes the WebSocket, stops reconnect/heartbeat work and the callback
-dispatcher, and waits (bounded at 2 seconds) for the realtime pump, dispatch
-loop and callback workers to exit. A user callback or realtime hook that blocks
-cannot make `Close` hang forever, but its goroutine may outlive the client;
-callbacks and hooks must stay short. A closed client cannot be reused.
+dispatcher, releases idle HTTP sockets, and waits (bounded at 2 seconds) for
+the realtime pump, dispatch loop and callback workers to exit. A user callback
+or realtime hook that blocks cannot make `Close` hang forever, but its
+goroutine may outlive the client; callbacks and hooks must stay short. A closed
+client cannot be reused.
 
 Messages with attachments use `MediaContent` (not a bare URL):
 
@@ -362,6 +363,17 @@ All HTTP resources, including generated proto endpoints, share
 `pkg/sdk/internal/transport` for token injection, one-shot 401 refresh,
 bounded GET/DELETE/PUT retries and typed `APIError` decoding. The WebSocket
 state machine lives in `pkg/sdk/internal/realtime`.
+
+Request context cancellation is preserved: a canceled or deadline-exceeded
+call returns `context.Canceled` / `context.DeadlineExceeded` (usable with
+`errors.Is`) rather than a synthetic `API_UNREACHABLE` error. Connection
+failures without a canceled context still return a retryable `*APIError` with
+code `API_UNREACHABLE`. Retries honor the server's `Retry-After` up to 30s and
+add jitter to the exponential backoff.
+
+`Config.Timeout` / `WithTimeout` apply only when the SDK creates its own HTTP
+client (`Config.HTTPClient == nil`). A caller-supplied `HTTPClient` is used
+as-is, so set that client's `Timeout` yourself.
 
 `test/loadtest` can exercise the public SDK instead of a bare WebSocket:
 

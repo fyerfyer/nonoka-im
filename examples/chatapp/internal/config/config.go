@@ -37,11 +37,13 @@ type Config struct {
 }
 
 // Load loads configuration from environment variables with defaults.
+// The defaults target `make demo` (single gateway on :8000). For
+// `make demo-scale`, override the CHAT_* URLs with the nginx address :18000.
 func Load() *Config {
 	return &Config{
-		HTTPServerAddr:            getEnv("CHAT_HTTP_ADDR", "http://127.0.0.1:18000"),
-		GatewayWSURL:              getEnv("CHAT_GATEWAY_WS", "ws://127.0.0.1:18000/ws"),
-		BaseURL:                   getEnv("CHAT_BASE_URL", "http://127.0.0.1:18000"),
+		HTTPServerAddr:            getEnv("CHAT_HTTP_ADDR", "http://127.0.0.1:8000"),
+		GatewayWSURL:              getEnv("CHAT_GATEWAY_WS", "ws://127.0.0.1:8000/ws"),
+		BaseURL:                   getEnv("CHAT_BASE_URL", "http://127.0.0.1:8000"),
 		Username:                  getEnv("CHAT_USERNAME", "demo-user"),
 		Password:                  getEnv("CHAT_PASSWORD", "pass123456"),
 		DeviceID:                  getEnv("CHAT_DEVICE_ID", "demo-device"),
