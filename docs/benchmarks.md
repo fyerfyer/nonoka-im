@@ -58,7 +58,7 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | [`test/loadtest/reports/agent-matrix-20261202-190945/summary.md`](../test/loadtest/reports/agent-matrix-20261202-190945/summary.md) | **Historical, contaminated**: the 2/4/8 runs did not drain the previous combination and used cumulative metrics. Use `scripts/agent-replica-matrix.sh` with the current pre/post queue gates; do not cite this table as replica scaling evidence. |
 | [`test/loadtest/reports/cluster-final/`](../test/loadtest/reports/cluster-final/) | Raw cluster-benchmark JSON for P2P and group scenarios. Check each file's embedded environment before comparing. |
 | [`test/loadtest/reports/perf-gates-20261130-155442/`](../test/loadtest/reports/perf-gates-20261130-155442/) and `perf-gates-20261201-002136/` | Raw perf-gate snapshots. |
-| [`docs/perf-gates-2026-12.md`](perf-gates-2026-12.md) | Current gate runbook. Some result tables are intentionally left as placeholders; do not cite a `<...>` entry as a measurement. |
+| [`docs/perf-gates-2026-12.md`](perf-gates-2026-12.md) | Current gate runbook with the measured 2026-12-01 `ack-50k`/`ack-100k` reference run; unmeasured drills are marked `not measured`. |
 | [`docs/history/agent-concurrency-2026-12.md`](history/agent-concurrency-2026-12.md) | Historical Agent queue/concurrency probe notes. |
 
 Older unstructured JSON and `pprof` files under `test/loadtest/reports/` are

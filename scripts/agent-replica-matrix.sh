@@ -152,6 +152,11 @@ scale_agent_workers() {
   export AGENT_WORKER_REPLICAS="$replicas"
   export MSG_WORKERS
   export AGENT_EVENTS_GROUP
+  # Direct pools at 8 agent workers are 520 connections: 2 gateways x 50 +
+  # 3 msgworkers x 50 + 8 agent workers x 30 + bot-worker x 30. The default
+  # scale Postgres max_connections=500 would make the 8-replica row fail for
+  # reasons unrelated to agent scaling. Keep the matrix rows comparable.
+  export POSTGRES_MAX_CONNECTIONS="${POSTGRES_MAX_CONNECTIONS:-800}"
 
   if [[ "$first" == "1" ]]; then
     local build_args=(--build)

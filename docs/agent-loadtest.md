@@ -28,6 +28,13 @@ report and raw per-worker metrics per combination.
   with a clear "model catalog is empty" error.
 - Go 1.25 for `go run` / `go build`.
 
+The scale Postgres must allow the replica pools. At 8 agent workers the direct
+pools total 520 connections (2 gateways x 50, 3 msgworkers x 50, 8 agent
+workers x 30, bot-worker x 30), so the matrix script raises
+`POSTGRES_MAX_CONNECTIONS` to 800 by default. If you use `REUSE_STACK=1`, start
+that stack with the same value or use PgBouncer; otherwise the 8-replica row
+will stall at the database connection limit rather than on Agent throughput.
+
 Scale-stack ports (from `deploy/compose/scale.yml`):
 
 | Endpoint | Address |
@@ -280,10 +287,10 @@ Environment knobs: `REPLICAS`, `PARTITIONS`, `USERS`, `RATE`, `DURATION`,
 `BASE_URL`, `GATEWAYS`, `MSG_WORKERS`, `AGENT_EVENTS_GROUP`, `KAFKA_CONTAINER`,
 `KAFKA_BOOTSTRAP`, `SETUP_CONCURRENCY`, `LAG_WAIT_TIMEOUT`,
 `QUEUE_DRAIN_TIMEOUT`, `REQUIRE_LAG_ZERO`, `REQUIRE_QUEUE_IDLE`, `SETTLE_SECS`,
-`OUT_DIR`, `KEEP`, `REUSE_STACK`, `BUILD`.
+`OUT_DIR`, `KEEP`, `REUSE_STACK`, `BUILD`, `POSTGRES_MAX_CONNECTIONS`.
 
 Reports are written to
-`test/loadtest/reports/agent-matrix-<timestamp>/`:
+`test/loadtest/reports/agent-matrix-YYYYMMDD-HHMMSS/`:
 
 - `replicas-<n>-partitions-<p>.json` — one generator report per combination.
 - `replicas-<n>-partitions-<p>.log` — generator stderr/stdout.

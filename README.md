@@ -364,6 +364,9 @@ make test-deps-up
 make test
 make test-sdk-import   # 外部 module 导入 SDK 的 smoke test
 
+# 若宿主机 8081 已被占用，可换 OpenFGA 测试端口
+OPENFGA_TEST_PORT=18081 NONOKA_TEST_OPENFGA_URL=http://127.0.0.1:18081 make test
+
 # 单独运行分组测试
 make test-auth
 make test-gateway
