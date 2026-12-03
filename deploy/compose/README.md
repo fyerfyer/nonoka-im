@@ -411,20 +411,22 @@ Recommended shard keys:
 | `inboxes` | `{user_id: "hashed"}` | Per-user inbox reads/writes are the dominant access path. |
 | `topic_seqs` | `{topic: "hashed"}` | One counter document per topic; hashing spreads the hot counters. |
 | `mention_inboxes` | `{user_id: "hashed"}` | Same access pattern as inboxes. |
-| `delivery_status` | `{user_id: "hashed"}` | ACK lookups are per user. |
 
 **Unique-index constraint:** MongoDB requires every unique index on a sharded
-collection to include the shard key. The application now creates the messages
+collection to include the shard key. The application creates the messages
 dedup index as `(topic, sender_id, client_msg_id)` and drops the legacy
 `(sender_id, client_msg_id)` index at startup. The other unique indexes already
 include their proposed shard key (`inboxes`/`mention_inboxes` include
-`user_id`; `delivery_status` includes `user_id`; `topic_seqs` includes
-`topic`). The dev sharded template shards these collections; verify
-`EnsureIndexes` succeeds in your environment before enabling it for production
-data.
+`user_id`; `topic_seqs` includes `topic`). The dev sharded template shards
+these collections; verify `EnsureIndexes` succeeds in your environment before
+enabling it for production data.
 
-Example production commands (run after the index change and before writing
-production data):
+`delivery_status` is not part of the current schema: P2P delivery receipts
+update `inboxes`/`mention_inboxes` in place and group ACKs are handled by the
+gateway without per-recipient rows.
+
+Example production commands (run after the application has created its indexes
+and before writing production data):
 
 ```javascript
 sh.enableSharding("nonoka_im")
@@ -432,7 +434,6 @@ sh.shardCollection("nonoka_im.messages", {topic: "hashed"})
 sh.shardCollection("nonoka_im.inboxes", {user_id: "hashed"})
 sh.shardCollection("nonoka_im.topic_seqs", {topic: "hashed"})
 sh.shardCollection("nonoka_im.mention_inboxes", {user_id: "hashed"})
-sh.shardCollection("nonoka_im.delivery_status", {user_id: "hashed"})
 ```
 
 Production topology: 3 config servers (replica set), 2+ shards with 3 members
@@ -449,9 +450,10 @@ docker compose -f deploy/compose/mongo-sharded.yml down -v
 
 It runs one config server and two single-node shards on one host. Every
 replica set has one member, so any container loss takes the cluster down. The
-init script adds the shards and enables sharding on `nonoka_im`, but leaves
-collections unsharded until the index change above is applied. Treat it as a
-local mongos/shard-key sandbox, not an HA or benchmark topology.
+init script adds the shards and shards the four collections above; run it only
+against a fresh database, because the shard key is fixed at `shardCollection`
+time. Treat it as a local mongos/shard-key sandbox, not an HA or benchmark
+topology.
 
 ## Redis
 

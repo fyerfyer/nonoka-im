@@ -1,6 +1,7 @@
 # Agent 调度隔离与公平性
 
-Status: implemented (Phase 3, 2026-12)  
+Status: implemented (2026-12)
+
 Scope: `internal/agent/worker`、`internal/data/agent`、`cmd/agent-worker`
 
 ## 问题

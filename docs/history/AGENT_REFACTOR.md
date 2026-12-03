@@ -1,5 +1,8 @@
 # AGENT_REFACTOR — Agent 高并发与横向扩展
 
+> Historical document. It records a past refactor plan and may not match the
+> current code. See [`docs/history/README.md`](README.md).
+
 Status: living document  
 Last updated: 2026-12-02  
 Scope: `cmd/agent-worker`、`internal/agent`、`internal/realtime`、`internal/gateway`、`internal/llm`、`pkg/sdk`、`pkg/botsdk`、Kafka / PostgreSQL / Redis / OpenFGA / MCP 相关部署
