@@ -60,6 +60,7 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | [`test/loadtest/reports/cluster-final/`](../test/loadtest/reports/cluster-final/) | Raw cluster-benchmark JSON for P2P and group scenarios. Check each file's embedded environment before comparing. |
 | [`test/loadtest/reports/perf-gates-20261130-155442/`](../test/loadtest/reports/perf-gates-20261130-155442/) and `perf-gates-20261201-002136/` | Raw perf-gate snapshots. |
 | [`test/loadtest/reports/perf-gates-20261203-153404/`](../test/loadtest/reports/perf-gates-20261203-153404/) | Current-release revalidation: `ack-50k` and `ack-100k` passed with zero drops/DLQ/lag; no profiling or cgroup snapshot. |
+| [`test/loadtest/reports/multiworker-20261203/`](../test/loadtest/reports/multiworker-20261203/) | 2 gateways + 3 msgworkers: 200-member group fan-out/ACK, P2P multi-topic distribution, and msgworker stop/rebalance during load. |
 | [`docs/perf-gates-2026-12.md`](perf-gates-2026-12.md) | Current gate runbook with the measured 2026-12-01 `ack-50k`/`ack-100k` reference run; unmeasured drills are marked `not measured`. |
 | [`docs/history/agent-concurrency-2026-12.md`](history/agent-concurrency-2026-12.md) | Historical Agent queue/concurrency probe notes. |
 
