@@ -90,8 +90,14 @@ func (s *RunService) GetByReply(ctx context.Context, userID, msgID int64, client
 	if err != nil || run == nil {
 		return nil, nil, ErrNotFound
 	}
+	// Citations are source messages in the conversation that produced the
+	// reply. A member who can read that topic may resolve them even if they are
+	// not the run actor; tool outputs, steps and live events remain restricted
+	// to the actor/owner/admin via canAccessRunContent.
 	if !s.canAccessRunContent(ctx, userID, run) {
-		return nil, nil, ErrForbidden
+		if s.Authz == nil || s.Authz.CanAccessTopic(ctx, userID, run.Topic) != nil {
+			return nil, nil, ErrForbidden
+		}
 	}
 	citations, err := s.Store.ListRunCitations(ctx, run.ID)
 	if err != nil {

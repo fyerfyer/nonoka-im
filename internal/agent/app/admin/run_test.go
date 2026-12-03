@@ -38,6 +38,22 @@ func (s *runServiceStoreStub) ListRunCitations(context.Context, uint64) ([]domai
 	return s.citations, nil
 }
 
+func (s *runServiceStoreStub) GetRunByReplyMsgID(context.Context, int64) (*domain.AgentRun, error) {
+	if s.run == nil {
+		return nil, errors.New("not found")
+	}
+	copied := *s.run
+	return &copied, nil
+}
+
+func (s *runServiceStoreStub) GetRunByReplyClientMsgID(context.Context, string) (*domain.AgentRun, error) {
+	if s.run == nil {
+		return nil, errors.New("not found")
+	}
+	copied := *s.run
+	return &copied, nil
+}
+
 func (s *runServiceStoreStub) SetRunAction(_ context.Context, _ uint64, action string, _ bool) error {
 	s.acted = action
 	return nil
@@ -52,6 +68,7 @@ type runServiceAuthzStub struct {
 	managePlatform bool
 	manageAgent    bool
 	ownAgent       bool
+	topicAccess    bool
 }
 
 func (a *runServiceAuthzStub) CanManagePlatform(context.Context, int64) error {
@@ -70,6 +87,13 @@ func (a *runServiceAuthzStub) CanManageAgent(context.Context, int64, int64) erro
 
 func (a *runServiceAuthzStub) CanOwnAgent(context.Context, int64, int64) error {
 	if a.ownAgent {
+		return nil
+	}
+	return errors.New("denied")
+}
+
+func (a *runServiceAuthzStub) CanAccessTopic(context.Context, int64, string) error {
+	if a.topicAccess {
 		return nil
 	}
 	return errors.New("denied")
@@ -129,6 +153,23 @@ func TestRunContentAccessPolicy(t *testing.T) {
 				t.Fatalf("denied Act reached the store: %q", store.acted)
 			}
 		})
+	}
+}
+
+func TestRunCitationsAvailableToTopicMembers(t *testing.T) {
+	run := &domain.AgentRun{ID: 9, AgentID: 7, ActorUserID: 42, Topic: "grp_1", Status: domain.RunCompleted}
+	// A group member who is not the actor and does not manage the agent can
+	// resolve citations for the reply they can already read, but still cannot
+	// open the run detail or events.
+	svc, _ := newRunServiceForTest(run, &runServiceAuthzStub{topicAccess: true})
+	if _, _, err := svc.GetByReply(context.Background(), 7, 100, ""); err != nil {
+		t.Fatalf("topic member citation lookup denied: %v", err)
+	}
+	if _, _, _, _, err := svc.Get(context.Background(), 7, run.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("topic member run detail err = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.Events(context.Background(), 7, run.ID, 0); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("topic member events err = %v, want ErrForbidden", err)
 	}
 }
 
