@@ -168,8 +168,8 @@ scale_agent_workers() {
       --scale msgworker="$MSG_WORKERS" \
       --scale agent-worker="$replicas"
   else
-    info "scaling agent-worker to $replicas"
-    "${COMPOSE[@]}" up -d --no-build --no-deps \
+    info "scaling agent-worker to $replicas (force-recreate for clean per-process deltas)"
+    "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate \
       --scale agent-worker="$replicas" agent-worker
   fi
 }
@@ -526,11 +526,25 @@ for source in (after_agent, after_msg):
 
 series = {}
 negative = 0
+non_counter_decreases = 0
+
+
+def is_counter(key):
+    name = key.split("{", 1)[0]
+    return name.endswith(("_total", "_count", "_sum", "_bucket"))
+
+
 for key in set(before) | set(after):
     value = after.get(key, 0.0) - before.get(key, 0.0)
     series[key] = value
     if value < -1e-9:
-        negative += 1
+        # Gauges and timestamp series legitimately move down (leader changes,
+        # last-success timestamps). Only cumulative counters indicate a
+        # process restart during the measured window.
+        if is_counter(key):
+            negative += 1
+        else:
+            non_counter_decreases += 1
 
 
 def metric_name(key):
@@ -586,6 +600,7 @@ payload = {
         "msgworker_after": len(after_msg_files),
     },
     "negative_series": negative,
+    "non_counter_decreases": non_counter_decreases,
     "summary": summary,
     "series": {key: value for key, value in series.items() if abs(value) > 1e-12},
 }

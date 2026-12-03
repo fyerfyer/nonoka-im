@@ -252,7 +252,11 @@ Each combination is now isolated end to end:
    the drain), then wait for lag 0 and for `agent_runs` to drain (post-window
    gate).
 5. Scrape metrics and queue stats again, dump the consumer group, and compute
-   `after - before` for every `nonoka_*` series.
+   `after - before` for every `nonoka_*` series. Each replica row force-recreates
+   all agent workers before the pre-window scrape, so per-process counters start
+   from zero for that row. Only decreasing counters (`_total`, histogram
+   `_count`/`_sum`/`_bucket`) are treated as a restart; gauges and timestamp
+   series may legitimately move down.
 
 ```bash
 # Default: replicas "2 4 8", 64 partitions, 32 users @ 0.5 msg/s, 30 s
