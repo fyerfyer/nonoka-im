@@ -129,7 +129,8 @@ PgBouncer sizing are documented in [`docs/pgbouncer-sizing.md`](pgbouncer-sizing
   `cmd/im-retention` creates the `created_at` retention indexes on the first
   non-dry-run pass and is bounded by `RETENTION_ARGS` such as
   `-batch 5000 -max-batches 1000`. Dry-run performs no writes (and may scan
-  until those indexes exist).
+  until those indexes exist). It does not delete `im_files` metadata or object
+  storage blobs; apply a bucket lifecycle policy for those.
 
 ## Benchmarks and load
 

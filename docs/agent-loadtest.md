@@ -229,15 +229,33 @@ latency close to the configured `AGENT_FAKE_RUNTIME_DELAY` plus queueing.
 > `agent_runs` to drain or for consumer lag to reach zero, so the raw counters
 > were cumulative and runs from one row were still queued/running while the
 > next row was measured. The numbers mixed the current row's admission latency
-> with the previous row's backlog. Treat those numbers as **pending** and do not
-> use them for capacity decisions. No clean 2/4/8 result is recorded in this
-> document yet.
+> with the previous row's backlog. Treat those numbers as **historical and
+> contaminated**; the clean 2026-12-03 matrix below supersedes them.
 
-A single-combination harness smoke on 2026-12-03 (`REPLICAS=2`, 64 partitions,
-8 users, 15 s window) completed 60/60 runs with `send_errors=0`,
-`timed_out=0`, zero lag and an empty `agent_runs` queue after the window; the
-before/after metric deltas contained no negative series. That validates the
-drain gates and delta arithmetic only, not replica scaling.
+### Clean 2/4/8 matrix (2026-12-03)
+
+Measured with the corrected isolation gates: 64 partitions, 32 users at
+0.5 msg/s (16 offered/s), 30 s window, 150 ms fake runtime, 64 agent-event
+partitions, 12 vCPU host. Raw report:
+[`test/loadtest/reports/agent-matrix-20261203-060930/summary.md`](../test/loadtest/reports/agent-matrix-20261203-060930/summary.md).
+
+| replicas | sent | completed | timed out | throughput/s | send p50/p95 ms | e2e p50/p95/p99 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 480 | 480 | 0 | 16.00 | 41.6/138.8 | 370.0/785.6/925.6 |
+| 4 | 480 | 480 | 0 | 16.00 | 36.2/139.5 | 370.3/575.3/873.2 |
+| 8 | 480 | 480 | 0 | 15.87 | 48.8/166.6 | 352.9/579.6/682.1 |
+
+All rows passed the pre/post Kafka-lag and `agent_runs` drain gates with an
+empty queue; metric deltas had zero negative counters (only gauge/timestamp
+series moved down). The 8-replica row force-recreated every agent worker and
+ran the scale Postgres with `POSTGRES_MAX_CONNECTIONS=800`; its direct pool
+budget would otherwise exceed the default 500.
+
+This is a latency/isolation comparison, not a saturation curve: 2 replicas
+already kept up with 16 offered/s, so 2 and 4 are flat and the 8-row tail is
+within run-to-run host noise. To measure scaling capacity, raise `USERS` or
+`RATE` until the post-window queue/lag gate starts to fail, and compare rows
+only from that same run.
 
 Each combination is now isolated end to end:
 

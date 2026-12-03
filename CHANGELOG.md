@@ -42,7 +42,10 @@ First public release. The Go module path is
   lanes while preserving per-user `topic_seq` order.
 - The agent replica matrix drains Kafka lag and `agent_runs` between
   combinations and reports pre/post metric deltas; the earlier 2/4/8 matrix is
-  marked historical and contaminated.
+  marked historical and contaminated. A clean 2026-12-03 matrix is recorded in
+  `docs/agent-loadtest.md`; it force-recreates workers, raises the scale
+  Postgres connection budget for 8 replicas and treats only counter decreases
+  as process resets.
 - CI now checks Go formatting, runs the frontend linter and verifies the SDK
   import path; it also runs the race-detector subset and release-gate scenarios.
 - SDK `Close` is deterministic and bounded; conversation and topic-sequence
