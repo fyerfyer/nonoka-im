@@ -6,6 +6,40 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Release hardening (2026-12)
+
+- Snowflake message IDs are now strings end-to-end in Web/Agent JSON; Web no
+  longer converts them through `Number()`, Go SDK accepts both strings and
+  numbers, and P2P/system ACKs resolve canonical messages by `topic_seq`
+  instead of trusting a client-supplied 64-bit `msg_id`.
+- Sending a message no longer advances the sender's `last_read_seq`; only an
+  explicit read receipt may move the cursor, and a stale unread counter is
+  repaired when a receipt covers the durable tail.
+- `topic_seq` is allocated from the durable MongoDB per-topic allocator on
+  every P2P message / group batch; process-local range reuse across Kafka
+  rebalances was removed. The Redis fallback still writes the coarse
+  `topic_seqs` backup.
+- SDK `Sync` uses forward mode from `afterSeq=0`; `SyncAndMark` records the
+  highest applied sequence; `RunStream` terminates on non-retryable 4xx,
+  retries 5xx, and supports bot streams, citations, reconnect cancellation and
+  per-topic send receipt keys.
+- Gateway now has a process-wide queued-byte budget, lower per-connection caps,
+  msgworker push-byte budget, compact conversation previews and cgroup-aware
+  push shard count.
+- Group sends re-check durable membership after OpenFGA; authorization
+  dependency errors are retryable 5xx instead of permanent 403. Same-device
+  reconnects evict the old socket across gateways; session/store failures fail
+  closed.
+- Agent runs re-check status/attempt before execution and reply, route terminal
+  state/events through one finalizer, reconcile ambiguous `CompleteRun`
+  commits, drain unstarted claims on shutdown, key `agent-events` by topic,
+  and use a semantic tool-invocation ledger identity. Skill/MCP runtime policy
+  revalidates visibility/review/targets and MCP CRUD cleans child rows.
+- `make test` now runs the full integration suite once; quickstart uses
+  `configs/config.local-infra.yaml`; architecture tests are a declarative
+  dependency matrix; CI checks `go mod tidy`, generated frontend proto, exact
+  Go version and non-root Docker runtime.
+
 ### Added
 
 - Shared `internal/envguard` production-secret validation used by

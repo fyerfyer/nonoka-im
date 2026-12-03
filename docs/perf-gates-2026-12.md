@@ -261,6 +261,24 @@ After the gateway admission/ACK changes, a short lean-stack smoke was run with
 This is a 30 s smoke to check for a regression from the receipt/admission
 limits, not a replacement for the full reference run above.
 
+#### Post-P0 hardening smoke (2026-12-03 23:22 UTC)
+
+After the durable sequencing, ACK-by-topic-seq, queue-budget and Agent lifecycle
+changes, the lean stack was re-run with
+`DURATION=30s WARMUP=5s COOLDOWN=5s SCENARIOS=ack-50k` plus a short P2P
+baseline (`300 users @ 1 msg/s/user, 20s, 3s cooldown`). Raw report:
+`test/loadtest/reports/perf-gates-20261203-232200/`.
+
+| Scenario | Offered/s | Gateway push/s | ACK | Drops / DLQ | Lag |
+| --- | ---: | ---: | ---: | --- | ---: |
+| `ack-50k` (1000-member group) | 50,000 | 58,450 | 100% | 0 / 0 | 0 |
+| P2P 300 users | 300 msg/s | 2 pushes/msg | 100% after drain | 0 / 0 | 0 |
+
+P2P latency on the same run: ACK P99 23.2 ms, push P99 178.8 ms, receipt P99
+190.9 ms. This is a local lab smoke, not a capacity claim or SLA. The P2P
+numbers confirm that the per-message Mongo sequence allocation did not cause a
+visible regression at this offered rate.
+
 #### Recording a new run
 
 Scenario coverage on the 2026-12-01 profile:

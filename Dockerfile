@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
 FROM golang:1.25-alpine AS builder
 
-# Module proxy is a build arg so networks that cannot reach the official
-# proxy can override it (for example a regional mirror).
-ARG GOPROXY=https://proxy.golang.org,direct
+# Module proxy is a build arg. The default is the regional mirror used by the
+# maintainer/demo environment; CI and other deployments can override it with
+# --build-arg GOPROXY=https://proxy.golang.org,direct.
+ARG GOPROXY=https://goproxy.cn,direct
 ENV GOPROXY=${GOPROXY}
 
 WORKDIR /src
