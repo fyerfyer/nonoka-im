@@ -193,6 +193,10 @@ func (w *Worker) Stop(context.Context) error {
 	if grace <= 0 {
 		grace = 30 * time.Second
 	}
+	// Cancel first so the replay loops stop claiming, then release runs that
+	// were already claimed into pool.work but never started. Without this they
+	// would sit out their lease until the sweeper noticed.
+	w.drainClaimed(grace)
 	done := make(chan struct{})
 	go func() {
 		w.wg.Wait()

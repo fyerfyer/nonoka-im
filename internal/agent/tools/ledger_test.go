@@ -29,27 +29,41 @@ func (t *countingTool) InvokableRun(context.Context, string, ...tool.Option) (st
 
 type ledgerStoreStub struct {
 	rows     map[string]*domain.ToolInvocation
+	argsRows map[string]*domain.ToolInvocation
 	marked   int
 	complete int
 	failed   int
 }
 
 func newLedgerStoreStub() *ledgerStoreStub {
-	return &ledgerStoreStub{rows: map[string]*domain.ToolInvocation{}}
+	return &ledgerStoreStub{rows: map[string]*domain.ToolInvocation{}, argsRows: map[string]*domain.ToolInvocation{}}
 }
 
 func ledgerKey(runID uint64, toolCallID string) string {
 	return fmt.Sprintf("%d\x00%s", runID, toolCallID)
 }
 
+func ledgerArgsKey(runID uint64, tool, argsHash string) string {
+	return fmt.Sprintf("%d\x00%s\x00%s", runID, tool, argsHash)
+}
+
 func (s *ledgerStoreStub) BeginToolInvocation(_ context.Context, row *domain.ToolInvocation) (*domain.ToolInvocation, bool, error) {
 	key := ledgerKey(row.RunID, row.ToolCallID)
 	if existing, ok := s.rows[key]; ok {
+		if existing.ArgsHash != "" && (existing.Tool != row.Tool || existing.ArgsHash != row.ArgsHash) {
+			return nil, false, fmt.Errorf("tool call ID collision with different arguments")
+		}
+		copied := *existing
+		return &copied, false, nil
+	}
+	argsKey := ledgerArgsKey(row.RunID, row.Tool, row.ArgsHash)
+	if existing, ok := s.argsRows[argsKey]; ok {
 		copied := *existing
 		return &copied, false, nil
 	}
 	copied := *row
 	s.rows[key] = &copied
+	s.argsRows[argsKey] = &copied
 	return &copied, true, nil
 }
 
@@ -184,5 +198,44 @@ func TestLedgerToolReplaysCachedFailure(t *testing.T) {
 	}
 	if inner.calls != 0 {
 		t.Fatalf("tool executed %d times, want 0", inner.calls)
+	}
+}
+
+// TestLedgerToolDedupesSemanticArgsAcrossCallIDs verifies the durable key is
+// the semantic call (run, tool, args), so a retry with a new model call ID
+// cannot execute the side effect twice.
+func TestLedgerToolDedupesSemanticArgsAcrossCallIDs(t *testing.T) {
+	store := newLedgerStoreStub()
+	inner := &countingTool{result: `{"accepted":true}`}
+	wrapped := NewLedgerTool(inner, store, nil)
+
+	firstCtx := WithRunContext(context.Background(), RunContext{RunID: 21, ToolCallID: "call-1"})
+	first, err := wrapped.InvokableRun(firstCtx, `{"content":"hello"}`)
+	if err != nil || first != `{"accepted":true}` {
+		t.Fatalf("first run: result=%q err=%v", first, err)
+	}
+	secondCtx := WithRunContext(context.Background(), RunContext{RunID: 21, ToolCallID: "call-2"})
+	second, err := wrapped.InvokableRun(secondCtx, `{"content":"hello"}`)
+	if err != nil || second != first {
+		t.Fatalf("semantic replay: result=%q err=%v", second, err)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("tool executed %d times, want 1", inner.calls)
+	}
+}
+
+func TestLedgerToolFailsClosedWhenCallIDReusedWithDifferentArgs(t *testing.T) {
+	store := newLedgerStoreStub()
+	inner := &countingTool{result: "ok"}
+	wrapped := NewLedgerTool(inner, store, nil)
+	ctx := WithRunContext(context.Background(), RunContext{RunID: 22, ToolCallID: "call-1"})
+	if _, err := wrapped.InvokableRun(ctx, `{"content":"first"}`); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if _, err := wrapped.InvokableRun(ctx, `{"content":"different"}`); err == nil {
+		t.Fatal("reusing a call ID with different arguments must fail closed")
+	}
+	if inner.calls != 1 {
+		t.Fatalf("tool executed %d times, want 1", inner.calls)
 	}
 }

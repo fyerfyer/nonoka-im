@@ -27,6 +27,7 @@ import (
 // RunStore is the persistence surface the harness needs. agentdata.Store
 // implements it; the interface keeps orchestration independent from gorm.
 type RunStore interface {
+	GetRun(ctx context.Context, id uint64) (*domain.AgentRun, error)
 	CompleteRun(ctx context.Context, run *domain.AgentRun, turn *domain.AgentTurn, snapshot *domain.AgentContextSnapshot, values map[string]interface{}) error
 	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) error
 	UpdateRunFenced(ctx context.Context, runID uint64, attemptID string, values map[string]interface{}) error
@@ -158,7 +159,14 @@ func (h *Harness) HandleResolved(ctx context.Context, ev messaging.MessageEvent,
 	}
 	res, err := h.Runtime.Run(ctx, in)
 	if errors.Is(err, port.ErrSummary) {
-		res, err = h.Runtime.Run(ctx, builder.Fallback(in))
+		// The fallback execution restarts cumulative usage at zero. Without
+		// resetting the guard, the old run's last cumulative sample would make
+		// every fallback delta negative and undercount the second execution.
+		in = builder.Fallback(in)
+		if guard, ok := in.Guard.(interface{ ResetUsage() }); ok {
+			guard.ResetUsage()
+		}
+		res, err = h.Runtime.Run(ctx, in)
 	}
 	if err != nil {
 		return h.failRun(ctx, run, err)
@@ -303,9 +311,19 @@ func (h *Harness) HandleResume(ctx context.Context, ev messaging.MessageEvent, a
 	return h.finalize(ctx, ev, agent, run, res)
 }
 
-// failRun records a classified failure on a detached context. The run row
-// carries the attempt fence, so a stale worker cannot overwrite a newer
-// attempt.
+// finalizer returns the single terminal writer for this harness. Terminal
+// events and state transitions must go through it rather than calling Store
+// directly.
+func (h *Harness) finalizer() *RunFinalizer {
+	if h == nil {
+		return nil
+	}
+	return &RunFinalizer{Store: h.Store, Stream: h.Stream, MaxAttempts: h.MaxAttempts, Log: h.Log}
+}
+
+// failRun records a classified failure through the terminal finalizer. The run
+// row carries the attempt fence, so a stale worker cannot overwrite a newer
+// attempt; the finalizer emits the one terminal event for this transition.
 func (h *Harness) failRun(parent context.Context, run *domain.AgentRun, err error) error {
 	if err == nil {
 		return nil
@@ -318,8 +336,6 @@ func (h *Harness) failRun(parent context.Context, run *domain.AgentRun, err erro
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
-	defer cancel()
 	class, retryable := port.Classify(err)
 	if errors.Is(err, domain.ErrTransient) {
 		class, retryable = port.ClassTransientInfra, true
@@ -352,20 +368,19 @@ func (h *Harness) failRun(parent context.Context, run *domain.AgentRun, err erro
 	if h.Metrics != nil {
 		h.Metrics.ObserveRunFailure(string(class), code)
 	}
-	if ferr := h.Store.FailRun(ctx, run, domain.Failure{
+	failure := domain.Failure{
 		Class: string(class), Code: code, Message: err.Error(), Retryable: retryable,
 		RetryAfter: failureRetryAfter(err),
-	}, h.MaxAttempts, nil); ferr != nil {
+	}
+	if ferr := h.finalizer().Fail(parent, run, failure, nil); ferr != nil {
 		if errors.Is(ferr, domain.ErrRunState) {
-			return err
+			// Let the executor reconcile the durable terminal state; wrapping
+			// ErrRunState also suppresses its last-resort failure boundary.
+			return fmt.Errorf("%w: %v", domain.ErrRunState, err)
 		}
 		return fmt.Errorf("%w (record failure: %v)", err, ferr)
 	}
-	h.emitRunEvent(ctx, run, ResolvedAgent{ID: run.AgentID}, realtime.RunEvent{
-		Type: realtime.RunFailed, ErrorCode: code, ErrorClass: string(class),
-		ErrorMessage: PublicFailureMessage(code, err.Error()), RetryAfterAt: failureRetryAt(err), Retryable: retryable, Status: domain.RunFailed,
-	}, false)
-	return err
+	return terminalError(err)
 }
 
 // failAuth distinguishes a real authorization denial from an OpenFGA outage.
@@ -383,17 +398,10 @@ func (h *Harness) cancelRun(ctx context.Context, run *domain.AgentRun, code stri
 	if run == nil || run.AttemptID == "" || h.Store == nil {
 		return nil
 	}
-	err := h.Store.UpdateRunFenced(ctx, run.ID, run.AttemptID, map[string]interface{}{
-		"status": domain.RunCancelled, "error_code": code, "finished_at": time.Now(),
-		"attempt_id": "", "lease_until": nil,
-	})
+	err := h.finalizer().Cancel(ctx, run, code)
 	if errors.Is(err, domain.ErrRunState) {
+		// Another actor already moved the run; do not emit a second event.
 		return nil
-	}
-	if err == nil {
-		h.emitRunEvent(ctx, run, ResolvedAgent{ID: run.AgentID}, realtime.RunEvent{
-			Type: realtime.RunCancelled, ErrorCode: code, Status: domain.RunCancelled,
-		}, false)
 	}
 	return err
 }
@@ -404,8 +412,22 @@ func (h *Harness) cancelRun(ctx context.Context, run *domain.AgentRun, code stri
 func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent ResolvedAgent, run *domain.AgentRun, res port.Result) error {
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer finishCancel()
-	replyMsgID := int64(0)
 	clientID := stableClientID(ev.EventID, agent.ID)
+	// Re-check the fence immediately before sending the visible reply. The
+	// final CompleteRun is still fenced, but a cancelled or reclaimed run must
+	// not post an answer that belongs to a newer attempt.
+	current, err := h.Store.GetRun(finishCtx, run.ID)
+	if err != nil {
+		return err
+	}
+	if current.Status != domain.RunRunning || current.AttemptID != run.AttemptID {
+		if current.Status == domain.RunCompleted || current.Status == domain.RunFailed || current.Status == domain.RunCancelled {
+			_, _ = h.finalizer().ReconcileTerminal(finishCtx, run.ID)
+			return terminalError(domain.ErrRunState)
+		}
+		return fmt.Errorf("%w: run %d is no longer owned by attempt %s", domain.ErrRunState, run.ID, run.AttemptID)
+	}
+
 	sendCtx := tools.WithRunContext(ctx, tools.RunContext{AgentID: agent.ID, BotID: agent.BotID, ActorUserID: ev.SenderID, Topic: ev.Topic, EventID: ev.EventID})
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(sendCtx), 10*time.Second)
 	defer sendCancel()
@@ -414,10 +436,15 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	replySpan.End()
 	if err != nil {
 		class, retryable := port.Classify(err)
-		_ = h.Store.FailRun(finishCtx, run, domain.Failure{
-			Class: string(class), Code: "reply_failed", Message: err.Error(), Retryable: retryable,
-		}, h.MaxAttempts, nil)
-		return err
+		failure := domain.Failure{Class: string(class), Code: "reply_failed", Message: err.Error(), Retryable: retryable}
+		if ferr := h.finalizer().Fail(finishCtx, run, failure, nil); ferr != nil {
+			if errors.Is(ferr, domain.ErrRunState) {
+				_, _ = h.finalizer().ReconcileTerminal(finishCtx, run.ID)
+				return terminalError(err)
+			}
+			return fmt.Errorf("%w (record failure: %v)", err, ferr)
+		}
+		return terminalError(err)
 	}
 
 	var snapshot *domain.AgentContextSnapshot
@@ -430,19 +457,67 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	}
 	// The reply is already delivered at this point; losing the commit would
 	// drop the turn/snapshot and leave the run stuck in "running", so
-	// transient failures are retried with backoff.
+	// transient failures are retried with backoff. ErrRunState is not retried:
+	// it means the fence changed and the durable state must be reconciled.
 	completeErr := withRetry(finishCtx, func(ctx context.Context) error {
 		return h.Store.CompleteRun(ctx, run,
 			&domain.AgentTurn{AgentID: agent.ID, ActorUserID: ev.SenderID, Topic: ev.Topic, SessionID: run.SessionID, RunID: run.ID, TriggerMsgID: ev.MsgID, ReplyMsgID: replyMsgID, Input: ev.Content, Output: res.Text, CreatedAt: time.Now()},
 			snapshot, values)
 	})
 	if completeErr != nil {
-		return completeErr
+		if errors.Is(completeErr, domain.ErrRunState) {
+			// The commit may have succeeded before the connection failed. If
+			// the durable row is completed with our client ID the reply is
+			// committed; otherwise publish the actual terminal state instead of
+			// retrying a committed completion as a failure.
+			row, gerr := h.Store.GetRun(finishCtx, run.ID)
+			if gerr == nil && row.Status == domain.RunCompleted && row.ReplyClientMsgID == clientID {
+				completed := realtime.RunEvent{
+					Type: realtime.RunCompleted, ReplyMsgID: row.ReplyMsgID, Status: domain.RunCompleted,
+					InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens,
+					ClientMessageID: clientID, BotUserID: agent.BotID,
+				}
+				if citations, err := h.Store.ListRunCitations(finishCtx, run.ID); err == nil {
+					completed.Citations = toRunCitations(citations)
+				}
+				if h.Metrics != nil {
+					cost := (float64(res.Usage.InputTokens)*agent.Model.InputPricePerMTok +
+						float64(res.Usage.OutputTokens)*agent.Model.OutputPricePerMTok) / 1_000_000
+					h.Metrics.ObserveUsage(agent.ID, agent.Model.ModelKey, res.Usage.InputTokens, res.Usage.OutputTokens, cost)
+				}
+				h.finalizer().Emit(finishCtx, row, completed)
+				return nil
+			}
+			status, rerr := h.finalizer().ReconcileTerminal(finishCtx, run.ID)
+			if rerr != nil {
+				return completeErr
+			}
+			switch status {
+			case domain.RunCompleted:
+				return nil
+			case domain.RunFailed, domain.RunCancelled:
+				return terminalError(completeErr)
+			default:
+				return completeErr
+			}
+		}
+		failure := domain.Failure{
+			Class: string(port.ClassInternal), Code: "completion_failed",
+			Message: completeErr.Error(), Retryable: false,
+		}
+		if ferr := h.finalizer().Fail(finishCtx, run, failure, nil); ferr != nil {
+			if errors.Is(ferr, domain.ErrRunState) {
+				_, _ = h.finalizer().ReconcileTerminal(finishCtx, run.ID)
+				return terminalError(completeErr)
+			}
+			return completeErr
+		}
+		return terminalError(completeErr)
 	}
 	completed := realtime.RunEvent{
 		Type: realtime.RunCompleted, ReplyMsgID: replyMsgID, Status: domain.RunCompleted,
 		InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens,
-		ClientMessageID: clientID,
+		ClientMessageID: clientID, BotUserID: agent.BotID,
 	}
 	if citations, err := h.Store.ListRunCitations(finishCtx, run.ID); err == nil {
 		completed.Citations = toRunCitations(citations)
@@ -452,7 +527,7 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 			float64(res.Usage.OutputTokens)*agent.Model.OutputPricePerMTok) / 1_000_000
 		h.Metrics.ObserveUsage(agent.ID, agent.Model.ModelKey, res.Usage.InputTokens, res.Usage.OutputTokens, cost)
 	}
-	h.emitRunEvent(ctx, run, agent, completed, false)
+	h.finalizer().Emit(ctx, run, completed)
 	return nil
 }
 
@@ -503,6 +578,11 @@ func withRetry(ctx context.Context, op func(context.Context) error) error {
 	for attempt := 0; attempt < completeRunAttempts; attempt++ {
 		if err = op(ctx); err == nil {
 			return nil
+		}
+		// A fence conflict is not a transient transport failure: retrying the
+		// same fenced write can never succeed and must be reconciled instead.
+		if errors.Is(err, domain.ErrRunState) {
+			return err
 		}
 		if attempt < len(completeRunBackoff) {
 			select {
@@ -571,13 +651,6 @@ func failureRetryAfter(err error) time.Duration {
 		return rateErr.RetryAfter
 	}
 	return 0
-}
-
-func failureRetryAt(err error) string {
-	if d := failureRetryAfter(err); d > 0 {
-		return time.Now().Add(d).UTC().Format(time.RFC3339)
-	}
-	return ""
 }
 
 func toRunCitations(rows []domain.AgentRunCitation) []realtime.RunCitation {

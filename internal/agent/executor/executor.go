@@ -47,32 +47,6 @@ type Executor struct {
 	Log                 *log.Helper
 }
 
-// ExecuteRun claims one queued run and executes it under a heartbeat. It is
-// safe to call concurrently: ClaimRun guarantees a single winner and every
-// state write is fenced by the attempt token.
-func (e *Executor) ExecuteRun(parent context.Context, runID uint64) {
-	if e.Store == nil {
-		return
-	}
-	run, ok, err := e.claim(parent, runID)
-	if err != nil {
-		var budgetErr *domain.BudgetError
-		if errors.As(err, &budgetErr) && run != nil {
-			if agent, aerr := e.Store.GetAgent(context.WithoutCancel(parent), run.AgentID); aerr == nil && e.Notifier != nil {
-				e.Notifier.Notify(context.WithoutCancel(parent), run.AgentID, agent.BotUserID, run.ActorUserID, run.Topic, run.EventID, "budget_exceeded", budgetErr.Error())
-			}
-			e.log().Warnf("run %d blocked by budget: %v", runID, err)
-			return
-		}
-		e.log().Errorf("claim run %d: %v", runID, err)
-		return
-	}
-	if !ok {
-		return
-	}
-	e.ExecuteClaimed(parent, run)
-}
-
 // ExecuteClaimed runs a run that has already been moved to running by a batch
 // claim. The lease and attempt fence are already owned by this worker.
 func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) {
@@ -104,6 +78,32 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 		attribute.String("agent.attempt_id", run.AttemptID),
 	))
 	defer span.End()
+
+	// A run may have been cancelled or reclaimed after the batch claim but
+	// before a worker started it. Load the durable row and require the exact
+	// running attempt before spending model/tool resources.
+	current, err := e.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		e.log().Warnf("load claimed run %d: %v", run.ID, err)
+		return
+	}
+	if current.Status != domain.RunRunning || current.AttemptID != run.AttemptID {
+		e.log().Warnf("dropping stale claimed run %d: status=%s attempt=%q (want running/%q)",
+			run.ID, current.Status, current.AttemptID, run.AttemptID)
+		return
+	}
+	run = current
+	// Heartbeat immediately instead of waiting one interval: this is the first
+	// synchronous lease check and closes the claim-to-execute window.
+	ok, err := e.Store.Heartbeat(ctx, run.ID, run.AttemptID, e.Lease)
+	if err != nil {
+		e.log().Warnf("initial heartbeat for run %d: %v", run.ID, err)
+		return
+	}
+	if !ok {
+		e.log().Warnf("run %d lost its lease before execution", run.ID)
+		return
+	}
 	if sc := span.SpanContext(); sc.IsValid() {
 		run.TraceID = sc.TraceID().String()
 		if err := e.Store.UpdateRunFenced(ctx, run.ID, run.AttemptID, map[string]interface{}{"trace_id": run.TraceID}); err != nil {
@@ -181,17 +181,16 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 			e.Notifier.Notify(context.WithoutCancel(parent), current.AgentID, agent.BotUserID, current.ActorUserID, current.Topic, current.EventID, current.ErrorCode, app.PublicFailureMessage(current.ErrorCode, current.LastError))
 		}
 	}
-	// An explicit cancel clears attempt_id, so the heartbeat cancels the
-	// in-flight context and the harness cannot record a terminal event. Emit
-	// it from the executor after checking the durable state.
-	if current, err := e.Store.GetRun(context.WithoutCancel(parent), run.ID); err == nil && current.Status == domain.RunCancelled && current.ErrorCode == "cancelled" {
-		outcome = "cancelled"
-		if e.Stream != nil {
-			_ = e.Stream.Publish(context.WithoutCancel(parent), realtime.RunEvent{
-				RunID: current.ID, Type: realtime.RunCancelled, Topic: current.Topic,
-				AgentID: current.AgentID, ActorUserID: current.ActorUserID,
-				Status: domain.RunCancelled, ErrorCode: "cancelled", TimestampMs: time.Now().UnixMilli(),
-			}, []int64{current.ActorUserID})
+	// A run may have been cancelled or reclaimed while executing; in that case
+	// the harness cannot record a terminal event (its fenced write fails) and
+	// the deferred boundary deliberately does not fail a lost lease. Reconcile
+	// the durable state through the single finalizer so the actual terminal
+	// transition (including an explicit cancel) emits one event.
+	if execErr != nil && !app.IsTerminal(execErr) {
+		if status, rerr := e.finalizer().ReconcileTerminal(context.WithoutCancel(parent), run.ID); rerr != nil {
+			e.log().Warnf("reconcile terminal state for run %d: %v", run.ID, rerr)
+		} else if status == domain.RunCancelled {
+			outcome = "cancelled"
 		}
 	}
 }
@@ -223,7 +222,8 @@ func (e *Executor) ClaimBatch(ctx context.Context, class string, runs []domain.A
 }
 
 // HandleClaimDenial reports a daily budget denial discovered during a batch
-// claim. The run was never moved to running, so no execution state is lost.
+// claim. The data layer has already written the terminal failed state; publish
+// its one terminal event here because no executor ever received the run.
 func (e *Executor) HandleClaimDenial(ctx context.Context, denial domain.ClaimDenial) {
 	if denial.Err == nil {
 		return
@@ -233,14 +233,10 @@ func (e *Executor) HandleClaimDenial(ctx context.Context, denial domain.ClaimDen
 			e.Notifier.Notify(context.WithoutCancel(ctx), denial.Run.AgentID, agent.BotUserID, denial.Run.ActorUserID, denial.Run.Topic, denial.Run.EventID, "budget_exceeded", denial.Err.Error())
 		}
 	}
-	e.log().Warnf("run %d blocked by budget: %v", denial.Run.ID, denial.Err)
-}
-
-func (e *Executor) claim(ctx context.Context, runID uint64) (*domain.AgentRun, bool, error) {
-	if e.Quota != nil {
-		return e.Quota.ClaimRun(ctx, runID, e.Lease)
+	if _, err := e.finalizer().ReconcileTerminal(ctx, denial.Run.ID); err != nil {
+		e.log().Warnf("publish claim denial event for run %d: %v", denial.Run.ID, err)
 	}
-	return e.Store.ClaimRun(ctx, runID, e.Lease)
+	e.log().Warnf("run %d blocked by budget: %v", denial.Run.ID, denial.Err)
 }
 
 func (e *Executor) heartbeatInterval() time.Duration {
@@ -268,15 +264,20 @@ func (e *Executor) Execute(ctx context.Context, run *domain.AgentRun) (err error
 		if err == nil {
 			return
 		}
-		var recorded recordedError
-		if errors.As(err, &recorded) {
+		if app.IsTerminal(err) {
 			return
 		}
 		if errors.Is(err, domain.ErrRunState) || errors.Is(err, context.Canceled) {
 			return
 		}
 		if ferr := e.recordFailure(ctx, run, err); ferr != nil {
-			e.log().Errorf("record failure for run %d: %v", run.ID, ferr)
+			if !errors.Is(ferr, domain.ErrRunState) {
+				e.log().Errorf("record failure for run %d: %v", run.ID, ferr)
+			}
+		} else {
+			// recordFailure wrote the terminal state and its event, so the
+			// post-execution reconciler must not emit a second one.
+			err = app.TerminalError{Err: err}
 		}
 	}()
 
@@ -425,16 +426,16 @@ func (e *Executor) failAfterResume(parent context.Context, run *domain.AgentRun,
 	if run.CheckpointID != "" {
 		_ = e.Store.DeleteCheckpoint(ctx, run.CheckpointID)
 	}
-	ferr := e.Store.FailRun(ctx, run, domain.Failure{
+	ferr := e.finalizer().Fail(ctx, run, domain.Failure{
 		Class: string(port.ClassInvalidConfig), Code: "resume_failed", Message: cause.Error(), Retryable: false,
-	}, e.MaxAttempts, map[string]interface{}{"checkpoint_id": ""})
+	}, map[string]interface{}{"checkpoint_id": ""})
 	if errors.Is(ferr, domain.ErrRunState) {
-		return recordedError{err: cause}
+		return fmt.Errorf("%w: %v", domain.ErrRunState, cause)
 	}
 	if ferr != nil {
-		return recordedError{err: fmt.Errorf("%w (record failure: %v)", cause, ferr)}
+		return fmt.Errorf("%w (record failure: %v)", cause, ferr)
 	}
-	return recordedError{err: cause}
+	return app.TerminalError{Err: cause}
 }
 
 func (e *Executor) resolve(ctx context.Context, agent *domain.Agent, version *domain.AgentVersion) (app.ResolvedAgent, error) {
@@ -580,49 +581,41 @@ func (e *Executor) resolve(ctx context.Context, agent *domain.Agent, version *do
 	}, nil
 }
 
-// recordedError marks an error whose run state has already been written. The
-// deferred failure boundary must not try to record it again.
-type recordedError struct{ err error }
+// finalizer returns the single terminal writer for this executor.
+func (e *Executor) finalizer() *app.RunFinalizer {
+	return &app.RunFinalizer{Store: e.Store, Stream: e.Stream, MaxAttempts: e.MaxAttempts, Log: e.Log}
+}
 
-func (e recordedError) Error() string { return e.err.Error() }
-func (e recordedError) Unwrap() error { return e.err }
-
-// fail records a classified failure. clearCheckpoint is used when a consumed
-// approval must not be replayed by an automatic retry.
+// fail records a classified failure through the terminal finalizer.
+// clearCheckpoint is used when a consumed approval must not be replayed by an
+// automatic retry.
 func (e *Executor) fail(parent context.Context, run *domain.AgentRun, class port.ErrorClass, code string, err error, retryable, clearCheckpoint bool) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
-	defer cancel()
 	update := map[string]interface{}{}
 	if clearCheckpoint {
 		update["checkpoint_id"] = ""
 	}
-	ferr := e.Store.FailRun(ctx, run, domain.Failure{
+	ferr := e.finalizer().Fail(parent, run, domain.Failure{
 		Class: string(class), Code: code, Message: err.Error(), Retryable: retryable,
-	}, e.MaxAttempts, update)
+	}, update)
 	if errors.Is(ferr, domain.ErrRunState) {
-		return recordedError{err: err}
+		return fmt.Errorf("%w: %v", domain.ErrRunState, err)
 	}
 	if ferr != nil {
-		return recordedError{err: fmt.Errorf("%w (record failure: %v)", err, ferr)}
+		return fmt.Errorf("%w (record failure: %v)", err, ferr)
 	}
-	return recordedError{err: err}
+	return app.TerminalError{Err: err}
 }
 
 // recordFailure is the deferred last-resort classifier.
 func (e *Executor) recordFailure(parent context.Context, run *domain.AgentRun, err error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
-	defer cancel()
 	class, retryable := port.Classify(err)
 	if errors.Is(err, domain.ErrTransient) {
 		class, retryable = port.ClassTransientInfra, true
 	}
-	ferr := e.Store.FailRun(ctx, run, domain.Failure{
+	ferr := e.finalizer().Fail(parent, run, domain.Failure{
 		Class: string(class), Code: failureCode(class), Message: err.Error(), Retryable: retryable,
 		RetryAfter: retryAfter(err),
-	}, e.MaxAttempts, nil)
-	if errors.Is(ferr, domain.ErrRunState) {
-		return nil
-	}
+	}, nil)
 	return ferr
 }
 
@@ -688,17 +681,13 @@ func failureCode(class port.ErrorClass) string {
 }
 
 func (e *Executor) cancel(ctx context.Context, run *domain.AgentRun, code string) error {
-	err := e.Store.UpdateRunFenced(ctx, run.ID, run.AttemptID, map[string]interface{}{
-		"status": domain.RunCancelled, "error_code": code, "finished_at": time.Now(),
-		"attempt_id": "", "lease_until": nil,
-	})
-	if errors.Is(err, domain.ErrRunState) {
-		return recordedError{err: err}
-	}
+	err := e.finalizer().Cancel(ctx, run, code)
 	if err != nil {
-		return recordedError{err: err}
+		return err
 	}
-	return recordedError{err: domain.ErrRunState}
+	// The terminal state and event are written; report a state conflict so the
+	// caller's deferred failure boundary does not fail the run a second time.
+	return app.TerminalError{Err: domain.ErrRunState}
 }
 
 func (e *Executor) log() *log.Helper {
