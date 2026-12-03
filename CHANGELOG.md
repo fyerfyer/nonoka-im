@@ -21,6 +21,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docker compose up --wait` instead of a fixed sleep.
 - `CODE_OF_CONDUCT.md`, `docs/release.md` and `make vulncheck` for governance
   and manual release/security checks.
+- Gateway admission controls: `gateway.max_connections`,
+  `gateway.max_devices_per_user` (global Redis-backed device cap),
+  `gateway.auth_timeout`, `gateway.ack_rate_limit`, and a 2 MiB JSON body
+  limit. New metrics expose admission rejections and control-packet drops.
+- SDK lifecycle/cancellation fixes: context cancellation survives the HTTP
+  transport, retry delays are capped, and `pkg/botsdk` exposes an idempotent
+  `Close`/`CloseIdleConnections`.
+- Agent/MCP safety controls: topic-scoped file reads, actor/owner/platform-
+  admin run-content access, MCP tool discovery size/count limits, and an
+  allowlisted `key_ref` catalog surface.
 
 ### Changed
 
@@ -41,6 +51,29 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `make test-deps-up` no longer relies on a fixed `sleep 5`; every dependency
   must be healthy (and OpenFGA must answer `/healthz`) before it returns.
+- Group membership revocation now persists PostgreSQL first, invalidates the
+  member cache before live fan-out, retries cache/ACL side effects, and bounds
+  a failed Redis invalidation to a 15 s shared-cache TTL. Group owners can no
+  longer leave without transferring ownership.
+- Client `client_msg_id` dedup is scoped by topic, so reusing an id in two
+  conversations no longer causes a permanent duplicate-key failure.
+- Partial group-batch writes fan out the committed subset before Kafka retries;
+  mention-inbox failures no longer suppress live delivery.
+- Coalesced unread deltas are clamped to the read cursor, preventing a batch
+  that spans a read receipt from resurrecting already-read messages.
+- Image/file resends deduplicate `(file, topic)` OpenFGA writes. Repeated shares
+  no longer clear the global authorization cache on every message.
+- Message/device/topic input bounds reject oversized client ids, device ids and
+  group ids before they become storage keys.
+- Agent approvals are fenced by run attempt: a cancel racing an approved resume
+  cannot execute the side effect. Write-tool intent is recorded before the
+  call, and transient reply-send failures retry with the stable client id.
+- MCP shared-server edits reset review and disable binding until re-approved;
+  shared/public `readOnlyHint` is not trusted; discovery and tool results are
+  bounded.
+- Gateway receipts validate canonical message ids and pushed sequence high-water
+  marks, reject forged/out-of-range ACKs and group read receipts, and apply a
+  separate control-packet rate limit.
 
 ## [1.0.0] - 2026-12-03
 
