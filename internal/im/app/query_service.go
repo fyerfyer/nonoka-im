@@ -70,10 +70,10 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 		return normalized, nil
 	}
 	if s.Authorizer == nil {
-		return "", ErrTopicDenied
+		return "", fmt.Errorf("%w: authorizer unavailable", ErrAuthzUnavailable)
 	}
 	if err := s.Authorizer.CanAccessTopic(ctx, userID, normalized); err != nil {
-		return "", ErrTopicDenied
+		return "", mapAuthzError(s.Authorizer, err)
 	}
 	// Authorizer caches positive checks and its revoke can fail independently
 	// of PostgreSQL. Re-check durable membership for group reads so a removed
@@ -84,7 +84,10 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 			return "", ErrInvalidTopic
 		}
 		member, err := s.MemberChecker.IsGroupMember(ctx, groupID, userID)
-		if err != nil || !member {
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+		}
+		if !member {
 			return "", ErrTopicDenied
 		}
 	}
@@ -206,6 +209,17 @@ func (s *QueryService) SearchMessages(ctx context.Context, userID int64, topic, 
 	return s.Search.Search(ctx, topic, query, filter, limit, offset)
 }
 
+// TopicMaxSeq returns the highest durable topic sequence for an authorized
+// user. Read receipts with an omitted cursor use it so the peer receives the
+// resolved position rather than 0.
+func (s *QueryService) TopicMaxSeq(ctx context.Context, userID int64, topic string) (uint64, error) {
+	normalized, err := s.authorize(ctx, userID, topic)
+	if err != nil {
+		return 0, err
+	}
+	return s.Reader.GetTopicMaxSeq(ctx, normalized)
+}
+
 // MessageForUser loads one message after authorization.
 func (s *QueryService) MessageForUser(ctx context.Context, userID int64, topic string, msgID int64) (domain.InboxMessage, error) {
 	topic, err := s.authorize(ctx, userID, topic)
@@ -217,6 +231,17 @@ func (s *QueryService) MessageForUser(ctx context.Context, userID int64, topic s
 
 // MessageByClientID loads one message by its sender idempotency key after
 // authorization. It is used by bot send receipts.
+// MessageForUserBySeq loads one message by canonical topic sequence after
+// authorization. Gateway ACKs use it so the client never has to send a 64-bit
+// Snowflake ID through JavaScript.
+func (s *QueryService) MessageForUserBySeq(ctx context.Context, userID int64, topic string, topicSeq uint64) (domain.InboxMessage, error) {
+	topic, err := s.authorize(ctx, userID, topic)
+	if err != nil {
+		return domain.InboxMessage{}, err
+	}
+	return s.Reader.GetMessageForUserBySeq(ctx, userID, topic, topicSeq)
+}
+
 func (s *QueryService) MessageByClientID(ctx context.Context, userID int64, topic, clientMsgID string) (domain.InboxMessage, error) {
 	topic, err := s.authorize(ctx, userID, topic)
 	if err != nil {
@@ -312,7 +337,12 @@ func (s *QueryService) MarkRead(ctx context.Context, userID int64, topic string,
 		}
 		if upToSeq <= lastRead {
 			// Duplicate/out-of-order receipt: the watermark must never move
-			// backwards, but the Mongo flags may still need repair.
+			// backwards. Run the repair path so a stale unread counter left by
+			// an old send-side cursor advance can still be cleared; the Mongo
+			// read flags may also need repair.
+			if err := s.Conversations.MarkRead(ctx, userID, normalized, upToSeq); err != nil {
+				return fmt.Errorf("repair conversation unread: %w", err)
+			}
 			return s.Reader.UpdateReadStatus(ctx, userID, normalized, upToSeq)
 		}
 		marked, err := s.Reader.CountUnreadMessages(ctx, userID, normalized, lastRead, upToSeq)

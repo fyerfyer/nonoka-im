@@ -37,6 +37,8 @@ func (h *Handler) handlePull(ctx context.Context, c *Connection, packet *v1.Pack
 			h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4009, "invalid topic")
 		case errors.Is(err, imapp.ErrTopicDenied):
 			h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4030, "topic access denied")
+		case errors.Is(err, imapp.ErrAuthzUnavailable):
+			h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 5030, "authorization temporarily unavailable")
 		default:
 			h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 5002, "failed to fetch messages")
 		}

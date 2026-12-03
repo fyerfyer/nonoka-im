@@ -86,6 +86,16 @@ func (r *receiptTestReader) GetMessageForUser(context.Context, int64, string, in
 	return r.msg, r.loadErr
 }
 
+func (r *receiptTestReader) GetMessageForUserBySeq(_ context.Context, _ int64, _ string, topicSeq uint64) (domain.InboxMessage, error) {
+	if r.loadErr != nil {
+		return domain.InboxMessage{}, r.loadErr
+	}
+	if r.msg.TopicSeq != topicSeq {
+		return domain.InboxMessage{}, domain.ErrNotFound
+	}
+	return r.msg, nil
+}
+
 func (r *receiptTestReader) UpdateDeliveryStatus(_ context.Context, _ int64, _ string, topicSeq uint64) error {
 	r.ackedSeq.Store(topicSeq)
 	return nil
@@ -135,7 +145,7 @@ func hasClaim(h *Handler, topic string, seq uint64) bool {
 
 func TestProcessAckUsesCanonicalMessageID(t *testing.T) {
 	reader := &receiptTestReader{
-		msg:      domain.InboxMessage{Message: domain.Message{ID: 222, Topic: "p2p_1_2", TopicSeq: 5}, UserID: 1},
+		msg:      domain.InboxMessage{Message: domain.Message{ID: 222, Topic: "p2p_1_2", TopicSeq: 5, SenderID: 2}, UserID: 1},
 		senderID: 2,
 	}
 	h, mgr, _ := newReceiptTestHandler(t, reader)
@@ -155,26 +165,27 @@ func TestProcessAckUsesCanonicalMessageID(t *testing.T) {
 	}
 }
 
-func TestProcessAckRejectsSpoofedMessageID(t *testing.T) {
-	cases := []struct {
-		name string
-		req  *v1.AckRequest
-	}{
-		{name: "unknown msg_id", req: &v1.AckRequest{MsgId: 111, Topic: "p2p_2_1", TopicSeq: 5}},
-		{name: "seq mismatch", req: &v1.AckRequest{MsgId: 222, Topic: "p2p_2_1", TopicSeq: 9}},
+func TestProcessAckIgnoresClientMessageIDAndRejectsUnknownSeq(t *testing.T) {
+	// The client msg_id is deliberately wrong; topic_seq is authoritative.
+	reader := &receiptTestReader{
+		msg:      domain.InboxMessage{Message: domain.Message{ID: 222, Topic: "p2p_1_2", TopicSeq: 5, SenderID: 2}, UserID: 1},
+		senderID: 2,
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			reader := &receiptTestReader{
-				msg:      domain.InboxMessage{Message: domain.Message{ID: 222, Topic: "p2p_1_2", TopicSeq: 5}, UserID: 1},
-				senderID: 2,
-			}
-			h, _, _ := newReceiptTestHandler(t, reader)
-			h.processAck(context.Background(), 1, tc.req)
-			if got := reader.ackedSeq.Load(); got != 0 {
-				t.Fatalf("delivery status updated for spoofed ack: seq=%d", got)
-			}
-		})
+	h, _, _ := newReceiptTestHandler(t, reader)
+	h.processAck(context.Background(), 1, &v1.AckRequest{MsgId: 111, Topic: "p2p_2_1", TopicSeq: 5})
+	if got := reader.ackedSeq.Load(); got != 5 {
+		t.Fatalf("canonical seq ack = %d, want 5", got)
+	}
+
+	// A seq the recipient never had must not be acknowledged.
+	reader2 := &receiptTestReader{
+		msg:      domain.InboxMessage{Message: domain.Message{ID: 222, Topic: "p2p_1_2", TopicSeq: 5, SenderID: 2}, UserID: 1},
+		senderID: 2,
+	}
+	h2, _, _ := newReceiptTestHandler(t, reader2)
+	h2.processAck(context.Background(), 1, &v1.AckRequest{Topic: "p2p_2_1", TopicSeq: 9})
+	if got := reader2.ackedSeq.Load(); got != 0 {
+		t.Fatalf("unknown seq was acknowledged: %d", got)
 	}
 }
 

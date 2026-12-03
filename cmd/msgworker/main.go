@@ -211,7 +211,7 @@ func main() {
 	messages := &app.MessageService{
 		Writer: storage, IDs: ids, Seqs: seqGen, Conversations: conversations,
 		ConversationQueue: conversationQueue,
-		GroupMembers:      groupMembers, Bots: botIndex, AgentEvents: true,
+		GroupMembers:      groupMembers, MemberChecker: groupMembers, Bots: botIndex, AgentEvents: true,
 		Metrics: m, Log: log.NewHelper(logger),
 	}
 	retryQueue := impush.NewRetryQueue(redisClient, pusher, logger)

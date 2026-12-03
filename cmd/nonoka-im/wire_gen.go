@@ -187,7 +187,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	httpServer := server.NewHTTPServer(confServer, authService, dispatchService, serviceMessageService, userService, serviceConversationService, serviceGroupService, serviceFileService, agentHTTP, botHTTP, outboxAdminHTTP, systemHTTP, idempotency, webSocketServer, auth, gatewayConfig, authRateLimiter, logger, metrics)
 	gatewayURL := provideGatewayURL(dispatch, mainNodeID)
 	gatewayRegistry := provideGatewayRegistry(universalClient, mainNodeID, gatewayURL, gatewayGrpcAddr, gatewayRegistryConfig, manager, logger)
-	app := newApp(logger, grpcServer, httpServer, gatewayRegistry, peerBus, webSocketServer, heartbeatConfig, llmService)
+	app := newApp(logger, grpcServer, httpServer, gatewayRegistry, peerBus, webSocketServer, heartbeatConfig, llmService, kafkaProducer)
 	return app, func() {
 		cleanup4()
 		cleanup3()

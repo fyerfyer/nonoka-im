@@ -12,9 +12,13 @@ import (
 // Typed usecase errors. Transport adapters map these to protocol error codes
 // instead of parsing strings.
 var (
-	ErrAuthRequired           = errors.New("authentication required")
-	ErrInvalidTopic           = errors.New("invalid topic")
-	ErrTopicDenied            = errors.New("topic access denied")
+	ErrAuthRequired = errors.New("authentication required")
+	ErrInvalidTopic = errors.New("invalid topic")
+	ErrTopicDenied  = errors.New("topic access denied")
+	// ErrAuthzUnavailable distinguishes a dependency outage (OpenFGA/Postgres
+	// membership lookup) from a real policy denial. Transports must expose it
+	// as retryable 5xx, never as 403.
+	ErrAuthzUnavailable       = errors.New("authorization unavailable")
 	ErrMessageTooLarge        = errors.New("message too large")
 	ErrUnsupportedMessageType = domain.ErrUnsupportedMessageType
 	ErrInvalidMessageContent  = domain.ErrInvalidMessageContent
@@ -55,7 +59,6 @@ type MessageWriter interface {
 	SaveGroupBatch(ctx context.Context, msgs []*domain.Message) (inserted []int, duplicate bool, err error)
 	SaveSystem(ctx context.Context, msg *domain.Message) (recipients []int64, duplicate bool, err error)
 	SaveMentionInbox(ctx context.Context, msg *domain.Message, mentionedUserIDs []int64) error
-	BackupTopicSeq(ctx context.Context, topic string, seq uint64) error
 }
 
 // SearchIndex is the optional keyword-search backend. Implementations receive
@@ -83,6 +86,7 @@ type MessageReader interface {
 	GetHistoryMessages(ctx context.Context, userID int64, topic string, endSeq uint64, limit int) ([]domain.InboxMessage, bool, error)
 	GetRecentMessages(ctx context.Context, userID int64, topic string, limit int) ([]domain.InboxMessage, error)
 	GetMessageForUser(ctx context.Context, userID int64, topic string, msgID int64) (domain.InboxMessage, error)
+	GetMessageForUserBySeq(ctx context.Context, userID int64, topic string, topicSeq uint64) (domain.InboxMessage, error)
 	GetMessageByClientID(ctx context.Context, userID int64, topic, clientMsgID string) (domain.InboxMessage, error)
 	GetMentionMessages(ctx context.Context, userID int64, topic string, lastSeq uint64, limit int) ([]domain.MentionMessage, error)
 	GetTopicMaxSeq(ctx context.Context, topic string) (uint64, error)
@@ -177,15 +181,6 @@ type ConversationBatchUpdate struct {
 // gaps when a worker restarts).
 type ConversationUnreadRepository interface {
 	UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error
-}
-
-// ConversationReadThroughRepository is the batch-aware extension. A group
-// batch can contain messages from several senders; each sender's own read
-// cursor must advance to that sender's highest message in the batch, not just
-// the latest message's sender. Implementations that do not support it fall back
-// to the single-sender behavior in ConversationUnreadRepository.
-type ConversationReadThroughRepository interface {
-	UpsertConversationsWithReadThrough(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error
 }
 
 // ConversationQueue accepts summary updates. Implementations coalesce updates

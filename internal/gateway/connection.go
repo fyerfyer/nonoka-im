@@ -22,7 +22,7 @@ const (
 	// frames. A CMD_NOTIFY_BATCH frame can be much larger than a single
 	// message, so a frame-count-only limit would allow a slow client to pin
 	// several megabytes per connection.
-	maxQueuedDataBytes = 4 << 20
+	maxQueuedDataBytes = 2 << 20
 	// defaultControlBufferSize bounds the low-latency lane used by ACKs,
 	// auth/heartbeat replies and receipts. It is smaller than the notification
 	// lane, but must absorb a client burst of rapid publishes while the client
@@ -41,7 +41,7 @@ const (
 	// maxQueuedStreamBytes bounds the stream lane by bytes as well as frames.
 	// One agent batch frame is capped at 256 KiB, so 1 MiB absorbs a short
 	// burst without pinning unbounded memory per slow connection.
-	maxQueuedStreamBytes = 1 << 20
+	maxQueuedStreamBytes = 512 << 10
 )
 
 // sendLane selects which per-connection queue a frame is written to.
@@ -97,6 +97,7 @@ type Connection struct {
 	// push frames) pre-marshaled to avoid repeated serialization.
 	sendCh          chan []byte
 	queuedDataBytes atomic.Int64
+	budget          *queueBudget
 	// controlCh carries low-rate control replies (publish ACKs, auth,
 	// heartbeat, receipts, recall). writeLoop drains it before sendCh so a
 	// saturated notification lane cannot head-of-line block control packets.
@@ -130,7 +131,8 @@ type Connection struct {
 	lifecycleMu sync.RWMutex
 	authTimer   *time.Timer
 
-	lastActive atomic.Int64 // UnixNano for atomic access (#28)
+	lastActive         atomic.Int64 // UnixNano for atomic access (#28)
+	lastSessionRefresh atomic.Int64 // UnixNano; heartbeat session refresh coalescing
 
 	// recentGroupTopics is a bounded set of group topics this socket actually
 	// received a notify for. Group ACKs are otherwise unauthenticated at the
@@ -177,6 +179,10 @@ func NewConnection(wsConn *websocket.Conn, connID string, readTimeout time.Durat
 }
 
 // Start starts the read and write goroutines.
+// SetQueueBudget attaches the process-wide queued-byte budget. It must be
+// called before the connection starts serving.
+func (c *Connection) SetQueueBudget(b *queueBudget) { c.budget = b }
+
 func (c *Connection) Start(readHandler func(*v1.Packet)) {
 	go c.readLoop(readHandler)
 	go c.writeLoop()
@@ -243,11 +249,13 @@ func (c *Connection) writeLoop() {
 			}
 		case data := <-c.streamCh:
 			c.queuedStreamBytes.Add(-int64(len(data)))
+			c.budget.Release(int64(len(data)))
 			if !c.writeFrame(data) {
 				return
 			}
 		case data := <-c.sendCh:
 			c.queuedDataBytes.Add(-int64(len(data)))
+			c.budget.Release(int64(len(data)))
 			if !c.drainPriorityLanes() {
 				return
 			}
@@ -275,6 +283,7 @@ func (c *Connection) drainPriorityLanes() bool {
 	select {
 	case stream := <-c.streamCh:
 		c.queuedStreamBytes.Add(-int64(len(stream)))
+		c.budget.Release(int64(len(stream)))
 		if !c.writeFrame(stream) {
 			return false
 		}
@@ -412,14 +421,21 @@ func (c *Connection) sendRawBytesStreamInternal(data []byte) error {
 		c.metrics.IncGatewayStreamDropped()
 		return ErrStreamChannelFull
 	}
+	if !c.budget.Reserve(size) {
+		c.queuedStreamBytes.Add(-size)
+		c.metrics.IncGatewayStreamDropped()
+		return ErrStreamChannelFull
+	}
 	select {
 	case c.streamCh <- data:
 		return nil
 	case <-c.closeCh:
 		c.queuedStreamBytes.Add(-size)
+		c.budget.Release(size)
 		return ErrConnectionClosed
 	default:
 		c.queuedStreamBytes.Add(-size)
+		c.budget.Release(size)
 		c.metrics.IncGatewayStreamDropped()
 		return ErrStreamChannelFull
 	}
@@ -431,14 +447,23 @@ func (c *Connection) sendRawBytesInternal(data []byte) error {
 		c.queuedDataBytes.Add(-size)
 		return ErrSendChannelFull
 	}
+	if !c.budget.Reserve(size) {
+		c.queuedDataBytes.Add(-size)
+		if c.metrics != nil {
+			c.metrics.IncGatewayPushDropped()
+		}
+		return ErrSendChannelFull
+	}
 	select {
 	case c.sendCh <- data:
 		return nil
 	case <-c.closeCh:
 		c.queuedDataBytes.Add(-size)
+		c.budget.Release(size)
 		return ErrConnectionClosed
 	default:
 		c.queuedDataBytes.Add(-size)
+		c.budget.Release(size)
 		return ErrSendChannelFull
 	}
 }
@@ -620,6 +645,29 @@ func (c *Connection) finalizeClose() {
 		c.wsConn.Close()
 	}
 	close(c.closeCh)
+	// Release queued-frame budget. The write loop may be draining at the same
+	// time; a channel item is consumed by exactly one side, so each byte is
+	// released once.
+	for {
+		select {
+		case data := <-c.sendCh:
+			c.queuedDataBytes.Add(-int64(len(data)))
+			c.budget.Release(int64(len(data)))
+			continue
+		default:
+		}
+		break
+	}
+	for {
+		select {
+		case data := <-c.streamCh:
+			c.queuedStreamBytes.Add(-int64(len(data)))
+			c.budget.Release(int64(len(data)))
+			continue
+		default:
+		}
+		break
+	}
 	if c.onClose != nil {
 		c.onClose(c)
 	}
@@ -865,4 +913,19 @@ func (c *Connection) IsIdle(timeout time.Duration) bool {
 // RefreshActivity refreshes the last active time.
 func (c *Connection) RefreshActivity() {
 	c.lastActive.Store(time.Now().UnixNano())
+}
+
+// ShouldRefreshSession coalesces Redis session TTL refreshes. Heartbeats can
+// arrive far more often than the session TTL needs to move; only one refresh
+// per interval is necessary.
+func (c *Connection) ShouldRefreshSession(interval time.Duration) bool {
+	if c == nil || interval <= 0 {
+		return true
+	}
+	now := time.Now().UnixNano()
+	last := c.lastSessionRefresh.Load()
+	if last != 0 && now-last < int64(interval) {
+		return false
+	}
+	return c.lastSessionRefresh.CompareAndSwap(last, now)
 }

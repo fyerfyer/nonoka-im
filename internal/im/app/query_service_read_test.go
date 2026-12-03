@@ -67,6 +67,13 @@ func (r *unreadFixtureRepo) ReadCursor(_ context.Context, _ int64, topic string)
 	return r.cursor[topic], nil
 }
 
+func (r *unreadFixtureRepo) MarkRead(_ context.Context, _ int64, topic string, upToSeq uint64) error {
+	if upToSeq >= r.cursor[topic] {
+		r.unread[topic] = 0
+	}
+	return nil
+}
+
 func (r *unreadFixtureRepo) AdvanceRead(_ context.Context, _ int64, topic string, expectedReadSeq, upToSeq uint64, marked int32) (bool, error) {
 	if r.failNextAdvance > 0 {
 		r.failNextAdvance--

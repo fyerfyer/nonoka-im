@@ -55,7 +55,7 @@ func NewConversationRepo(db *gorm.DB, logger log.Logger) ConversationRepo {
 // means one unread for every non-sender. The statement itself is shared with
 // the coalescer path, which supplies explicit per-user unread deltas.
 func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64) error {
-	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil, nil)
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, nil)
 }
 
 // UpsertConversationsWithUnread is the coalescer path. unread carries the
@@ -63,17 +63,10 @@ func (r *conversationRepo) UpsertConversations(ctx context.Context, userIDs []in
 // sequence allocator can leave gaps, unread must not be derived from seq
 // subtraction.
 func (r *conversationRepo) UpsertConversationsWithUnread(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
-	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread, nil)
+	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread)
 }
 
-// UpsertConversationsWithReadThrough is the batch-coalescer path. readThrough
-// carries each sender's own highest seq in the flushed batch so multiple
-// senders in one group batch all advance their read cursor.
-func (r *conversationRepo) UpsertConversationsWithReadThrough(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error {
-	return r.upsertConversations(ctx, userIDs, msg, topicSeq, unread, readThrough)
-}
-
-func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32, readThrough map[int64]uint64) error {
+func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []int64, msg *domain.Message, topicSeq uint64, unread map[int64]int32) error {
 	if msg == nil || msg.Topic == "" || len(userIDs) == 0 {
 		return nil
 	}
@@ -128,30 +121,14 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	lastReadSeqs := make([]int64, 0, len(unique))
 	for _, userID := range unique {
 		delta := int32(0)
-		lastRead := uint64(0)
-		if readThrough != nil {
-			if unread != nil {
-				// The batch coalescer computes exact deltas for every recipient,
-				// including a sender who also received other members' messages.
-				delta = unread[userID]
-			}
-			// A group batch can contain messages from several senders. Advance
-			// a sender's cursor to their own highest message, but not past
-			// other members' messages that are still unread in this flush.
-			if delta == 0 {
-				lastRead = readThrough[userID]
-			}
-		} else if userID == msg.SenderID {
-			// Single-message/fallback path: the sender has read their own
-			// message, so its seq is the cursor. Its unread delta is always 0.
-			lastRead = topicSeq
-		} else if unread != nil {
+		if unread != nil {
+			// The batch coalescer computes exact deltas for every recipient.
 			delta = unread[userID]
-		} else {
+		} else if userID != msg.SenderID {
 			// Direct/synchronous fallback: one message means one unread.
 			delta = 1
 		}
-		lastReadSeqs = append(lastReadSeqs, int64(lastRead))
+		lastReadSeqs = append(lastReadSeqs, 0)
 		users = append(users, userID)
 		deltas = append(deltas, delta)
 		peerIDArray = append(peerIDArray, peerIDs[userID])
@@ -181,10 +158,10 @@ func (r *conversationRepo) upsertConversations(ctx context.Context, userIDs []in
 	//     clamped to the sequence range above the stored read cursor: a flush
 	//     that spans seqs 41..51 after the user read through 50 contributes
 	//     only seq 51, not all eleven messages in the coalesced batch.
-	//   - last_read_seq never moves backwards: the read-through array carries
-	//     each sender's own highest seq (0 for non-senders), and GREATEST keeps
-	//     the current value. A sender with unread messages from other senders
-	//     carries 0 so those messages are not marked read by this flush.
+	//   - last_read_seq never moves on send. Only MarkRead/AdvanceRead may
+	//     advance the read cursor. EXCLUDED.last_read_seq is always 0 here, and
+	//     GREATEST preserves the stored value. This is what prevents a sender's
+	//     own message from marking earlier unread messages as read.
 	const upsertConversationsSQL = `
 		INSERT INTO conversations
 			(user_id, topic, type, peer_id, peer_username, last_msg_preview, last_msg_at, last_seq, last_read_seq, unread_count, created_at, updated_at)
@@ -325,6 +302,16 @@ func (r *conversationRepo) MarkRead(ctx context.Context, userID int64, topic str
 			target = row.LastSeq
 		}
 		if target <= row.LastReadSeq {
+			// A send path used to advance the sender's read cursor. If a stale
+			// unread counter is the only thing left, clear it when the receipt
+			// covers the known tail. Only MarkRead may move last_read_seq.
+			if target >= row.LastSeq && row.UnreadCount > 0 {
+				if err := r.db.WithContext(ctx).Model(&ConversationRow{}).
+					Where("user_id = ? AND topic = ?", userID, topic).
+					Update("unread_count", 0).Error; err != nil {
+					return fmt.Errorf("clear stale conversation unread: %w", err)
+				}
+			}
 			return nil
 		}
 		// Marking at or past the known tail consumes every currently counted

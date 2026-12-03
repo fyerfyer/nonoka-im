@@ -14,6 +14,9 @@ func TestConvertNumericStringsKeepsAgentIDsAsNumbers(t *testing.T) {
 		"topicSeq":      "9",
 		"eventId":       "123",
 		"clientMsgId":   "456",
+		"msgId":         "2128479206961582081",
+		"replyMsgId":    "2128479206961582082",
+		"triggerMsgId":  "2128479206961582083",
 		"steps":         []any{map[string]any{"id": "55", "seq": "3"}},
 		"nestedUnknown": map[string]any{"id": "88", "name": "x"},
 		"draft":         nil,
@@ -26,6 +29,11 @@ func TestConvertNumericStringsKeepsAgentIDsAsNumbers(t *testing.T) {
 	}
 	if converted["eventId"] != "123" || converted["clientMsgId"] != "456" {
 		t.Fatalf("string fields were converted: %#v", converted)
+	}
+	if converted["msgId"] != "2128479206961582081" ||
+		converted["replyMsgId"] != "2128479206961582082" ||
+		converted["triggerMsgId"] != "2128479206961582083" {
+		t.Fatalf("snowflake message ids must stay strings: %#v", converted)
 	}
 	step := converted["steps"].([]any)[0].(map[string]any)
 	if _, ok := step["id"].(json.Number); !ok {

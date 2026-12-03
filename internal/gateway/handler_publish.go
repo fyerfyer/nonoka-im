@@ -64,6 +64,8 @@ func publishErrorCode(err error) int32 {
 		return 4009
 	case errors.Is(err, imapp.ErrTopicDenied):
 		return 4030
+	case errors.Is(err, imapp.ErrAuthzUnavailable):
+		return 5030
 	case errors.Is(err, imapp.ErrMessageTooLarge):
 		return 4008
 	case errors.Is(err, imapp.ErrTooManyMentions):
@@ -89,6 +91,8 @@ func publishErrorMessage(err error) string {
 		return "invalid topic"
 	case errors.Is(err, imapp.ErrTopicDenied):
 		return "topic access denied"
+	case errors.Is(err, imapp.ErrAuthzUnavailable):
+		return "authorization temporarily unavailable"
 	case errors.Is(err, imapp.ErrMessageTooLarge):
 		return "message too large"
 	case errors.Is(err, imapp.ErrTooManyMentions):

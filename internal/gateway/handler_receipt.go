@@ -165,8 +165,8 @@ func (h *Handler) processAck(ctx context.Context, userID int64, req *v1.AckReque
 			h.log.Errorf("ack processing panic recovered: %v", r)
 		}
 	}()
-	if req == nil || req.GetMsgId() <= 0 {
-		h.log.Warnf("ack without msg_id ignored: user_id=%d topic=%s", userID, req.GetTopic())
+	if req == nil || req.GetTopicSeq() == 0 {
+		h.log.Warnf("ack without topic_seq ignored: user_id=%d topic=%s", userID, req.GetTopic())
 		return
 	}
 	topic, err := domain.NormalizeTopic(req.GetTopic())
@@ -180,14 +180,18 @@ func (h *Handler) processAck(ctx context.Context, userID int64, req *v1.AckReque
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	// The client-supplied msg_id is only a lookup key. The message is loaded
-	// from storage and its canonical (topic_seq, msg_id) pair must match the
-	// ACK; a forged or mismatched id is dropped instead of being forwarded to
-	// the sender as a delivery receipt.
-	msg, err := h.query.MessageForUser(ctx, userID, topic, req.GetMsgId())
-	if err != nil || msg.ID != req.GetMsgId() || msg.TopicSeq != req.GetTopicSeq() {
-		h.log.Warnf("ack message/seq mismatch ignored: user_id=%d topic=%s msg_id=%d seq=%d err=%v",
-			userID, topic, req.GetMsgId(), req.GetTopicSeq(), err)
+	// topic_seq is the authoritative lookup key. The client-supplied Snowflake
+	// msg_id is intentionally ignored: JavaScript cannot represent it exactly,
+	// and the canonical id is always sourced from storage.
+	msg, err := h.query.MessageForUserBySeq(ctx, userID, topic, req.GetTopicSeq())
+	if err != nil {
+		h.log.Warnf("ack message lookup failed: user_id=%d topic=%s seq=%d err=%v",
+			userID, topic, req.GetTopicSeq(), err)
+		return
+	}
+	if msg.SenderID == userID {
+		// The sender's own device auto-ACKs its own echo. There is no delivery
+		// receipt to send back and no need to rewrite its inbox row.
 		return
 	}
 	if err := h.query.AckDelivery(ctx, userID, topic, msg.TopicSeq); err != nil {
@@ -197,21 +201,26 @@ func (h *Handler) processAck(ctx context.Context, userID int64, req *v1.AckReque
 	}
 	h.log.Debugf("ack received: user_id=%d, topic=%s, msg_id=%d, seq=%d",
 		userID, topic, msg.ID, msg.TopicSeq)
-	h.pushDeliveryReceipt(ctx, topic, msg.TopicSeq, msg.ID)
+	h.pushDeliveryReceiptTo(ctx, msg.SenderID, topic, msg.TopicSeq, msg.ID)
 }
 
-// pushDeliveryReceipt pushes a delivery receipt to the message sender.
+// pushDeliveryReceipt resolves the sender and pushes a delivery receipt.
 func (h *Handler) pushDeliveryReceipt(ctx context.Context, topic string, topicSeq uint64, msgID int64) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-
-	// Find the sender of the message.
 	senderID, err := h.query.MessageSender(ctx, topic, topicSeq)
 	if err != nil {
 		h.log.Debugf("get message sender for delivery receipt failed: topic=%s, seq=%d, err=%v",
 			topic, topicSeq, err)
 		return
 	}
+	h.pushDeliveryReceiptTo(ctx, senderID, topic, topicSeq, msgID)
+}
+
+// pushDeliveryReceiptTo pushes a receipt to an already-resolved sender.
+func (h *Handler) pushDeliveryReceiptTo(ctx context.Context, senderID int64, topic string, topicSeq uint64, msgID int64) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 
 	receipt := &v1.Packet{
 		Cmd: v1.Command_CMD_DELIVERY_RECEIPT,
@@ -276,14 +285,23 @@ func (h *Handler) processReadReceipt(ctx context.Context, readerID int64, req *v
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := h.query.MarkRead(ctx, readerID, topic, upToSeq); err != nil {
+	resolved := upToSeq
+	if resolved == 0 {
+		var err error
+		resolved, err = h.query.TopicMaxSeq(ctx, readerID, topic)
+		if err != nil {
+			h.log.Warnf("resolve read cursor failed: user_id=%d topic=%s err=%v", readerID, topic, err)
+			return
+		}
+	}
+	if err := h.query.MarkRead(ctx, readerID, topic, resolved); err != nil {
 		h.log.Warnf("update read status failed: user_id=%d, topic=%s, up_to_seq=%d, err=%v",
-			readerID, topic, upToSeq, err)
+			readerID, topic, resolved, err)
 		return
 	}
 	h.log.Debugf("read receipt received: user_id=%d, topic=%s, up_to_seq=%d",
-		readerID, topic, upToSeq)
-	h.pushReadReceipt(ctx, readerID, topic, upToSeq)
+		readerID, topic, resolved)
+	h.pushReadReceipt(ctx, readerID, topic, resolved)
 }
 
 // runReceiptTask bounds receipt-processing goroutines. ACKs are sent for every

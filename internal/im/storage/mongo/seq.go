@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -19,19 +20,35 @@ func (s *Store) AllocateRange(ctx context.Context, topic string, size int, floor
 	}
 	coll := s.collection(CollectionTopicSeqs)
 	now := time.Now()
-	if _, err := coll.UpdateOne(ctx, bson.M{"topic": topic}, bson.M{
-		"$max":         bson.M{"max_seq": floor},
-		"$setOnInsert": bson.M{"topic": topic, "updated_at": now},
-	}, options.UpdateOne().SetUpsert(true)); err != nil && !IsDuplicateError(err) {
-		// Concurrent first sends can both attempt the upsert; the loser gets a
-		// duplicate-key error, which is harmless because the floor is equal.
-		return 0, 0, fmt.Errorf("initialize topic seq floor: %w", err)
+	// One atomic pipeline update: max_seq = max(existing max_seq, floor) + size.
+	// This replaces the old initialize-then-increment pair, which paid two Mongo
+	// round-trips per P2P message.
+	pipeline := mongo.Pipeline{
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "topic", Value: topic},
+			{Key: "updated_at", Value: now},
+			{Key: "max_seq", Value: bson.D{{Key: "$add", Value: bson.A{
+				bson.D{{Key: "$max", Value: bson.A{
+					bson.D{{Key: "$ifNull", Value: bson.A{"$max_seq", int64(0)}}},
+					int64(floor),
+				}}},
+				int64(size),
+			}}}},
+		}}},
 	}
 	var row topicSeqBackupRow
-	if err := coll.FindOneAndUpdate(ctx, bson.M{"topic": topic}, bson.M{
-		"$inc": bson.M{"max_seq": int64(size)},
-		"$set": bson.M{"updated_at": now},
-	}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&row); err != nil {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		err = coll.FindOneAndUpdate(ctx, bson.M{"topic": topic}, pipeline,
+			options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Decode(&row)
+		if err == nil {
+			break
+		}
+		if !IsDuplicateError(err) {
+			return 0, 0, fmt.Errorf("allocate topic seq range: %w", err)
+		}
+	}
+	if err != nil {
 		return 0, 0, fmt.Errorf("allocate topic seq range: %w", err)
 	}
 	if row.MaxSeq < uint64(size) {

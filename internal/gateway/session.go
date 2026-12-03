@@ -18,32 +18,64 @@ const (
 
 // SessionChangeEvent describes a change in the distributed session index.
 type SessionChangeEvent struct {
-	UserID   int64  `json:"user_id"`
-	DeviceID string `json:"device_id"`
-	Action   string `json:"action"` // "set", "del", "expire"
-	NodeID   string `json:"node_id"`
-	At       int64  `json:"at"`
+	UserID    int64  `json:"user_id"`
+	DeviceID  string `json:"device_id"`
+	Action    string `json:"action"` // "set", "del", "expire"
+	NodeID    string `json:"node_id"`
+	OldConnID string `json:"old_conn_id,omitempty"`
+	NewConnID string `json:"new_conn_id,omitempty"`
+	At        int64  `json:"at"`
 }
 
 // publishSessionChange publishes a session change event to Redis Pub/Sub.
 // Errors are logged but not returned: this is a best-effort cache invalidation
 // mechanism and should not block the hot path.
-func (s *SessionManager) publishSessionChange(ctx context.Context, userID int64, deviceID, action string) {
+func (s *SessionManager) publishSessionChange(ctx context.Context, userID int64, deviceID, action, oldConnID, newConnID string) {
 	if s.redis == nil {
 		return
 	}
 	event := SessionChangeEvent{
-		UserID:   userID,
-		DeviceID: deviceID,
-		Action:   action,
-		NodeID:   s.nodeID,
-		At:       time.Now().Unix(),
+		UserID:    userID,
+		DeviceID:  deviceID,
+		Action:    action,
+		NodeID:    s.nodeID,
+		OldConnID: oldConnID,
+		NewConnID: newConnID,
+		At:        time.Now().Unix(),
 	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return
 	}
 	_ = s.redis.Publish(ctx, SessionChangeChannel, data)
+}
+
+// StartReplacementSubscriber closes local sockets that a same-device auth on
+// another gateway has replaced. The event only carries the old conn id, so a
+// gateway never closes the new connection that won the race.
+func (s *SessionManager) StartReplacementSubscriber(ctx context.Context, closeLocal func(connID string) bool) {
+	if s == nil || s.redis == nil || closeLocal == nil {
+		return
+	}
+	pubsub := s.redis.Subscribe(ctx, SessionChangeChannel)
+	defer pubsub.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-pubsub.Channel():
+			if !ok {
+				return
+			}
+			var event SessionChangeEvent
+			if err := json.Unmarshal([]byte(msg.Payload), &event); err != nil {
+				continue
+			}
+			if event.Action == "set" && event.OldConnID != "" && event.OldConnID != event.NewConnID {
+				closeLocal(event.OldConnID)
+			}
+		}
+	}
 }
 
 // SessionManager manages distributed session index using Redis.
@@ -115,21 +147,29 @@ func (s *SessionManager) ReserveDevice(ctx context.Context, userID int64, device
 	return allowed == 1, nil
 }
 
-// SetSession registers a user's session to this node with TTL.
-func (s *SessionManager) SetSession(ctx context.Context, userID int64, deviceID, connID string, ttl time.Duration) error {
+// SetSession registers a user's session to this node with TTL and returns the
+// connection id previously registered for the same device (if any).
+func (s *SessionManager) SetSession(ctx context.Context, userID int64, deviceID, connID string, ttl time.Duration) (string, error) {
 	key := s.userSessionKey(userID)
-	// Use a Redis Hash to store device -> node mapping for multi-device support
 	deviceKey := s.deviceSessionKey(userID)
-
-	pipe := s.redis.Pipeline()
-	pipe.Set(ctx, key, s.nodeID, ttl)
-	pipe.HSet(ctx, deviceKey, deviceID, sessionValue(s.nodeID, connID))
-	pipe.Expire(ctx, deviceKey, ttl)
-	_, err := pipe.Exec(ctx)
-	if err == nil {
-		s.publishSessionChange(ctx, userID, deviceID, "set")
+	ttlMillis := ttl.Milliseconds()
+	if ttlMillis < 1000 {
+		ttlMillis = 1000
 	}
-	return err
+	const setSessionScript = `
+		local old = redis.call('hget', KEYS[2], ARGV[2]) or ''
+		redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[4])
+		redis.call('hset', KEYS[2], ARGV[2], ARGV[3])
+		redis.call('pexpire', KEYS[2], ARGV[4])
+		return old
+	`
+	old, err := s.redis.Eval(ctx, setSessionScript, []string{key, deviceKey},
+		s.nodeID, deviceID, sessionValue(s.nodeID, connID), ttlMillis).Text()
+	if err != nil {
+		return "", err
+	}
+	s.publishSessionChange(ctx, userID, deviceID, "set", old, connID)
+	return old, nil
 }
 
 // GetSession returns the node ID where the user is connected.
@@ -187,7 +227,7 @@ func (s *SessionManager) DelSession(ctx context.Context, userID int64, deviceID,
 		return nil
 	}
 	if err == nil && deleted == 1 {
-		s.publishSessionChange(ctx, userID, deviceID, "del")
+		s.publishSessionChange(ctx, userID, deviceID, "del", sessionValue(s.nodeID, connID), "")
 	}
 	return err
 }

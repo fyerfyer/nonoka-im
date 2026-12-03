@@ -58,7 +58,7 @@ func init() {
 	flag.StringVar(&nodeID, "node-id", "", "gateway node id, defaults to hostname")
 }
 
-func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gateway.GatewayRegistry, peerBus *gateway.PeerBus, ws *gateway.WebSocketServer, hb gateway.HeartbeatConfig, models *llm.Service) *kratos.App {
+func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gateway.GatewayRegistry, peerBus *gateway.PeerBus, ws *gateway.WebSocketServer, hb gateway.HeartbeatConfig, models *llm.Service, producer *gateway.KafkaProducer) *kratos.App {
 	return kratos.New(
 		kratos.ID(id),
 		kratos.Name(Name),
@@ -99,6 +99,9 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 			return nil
 		}),
 		kratos.BeforeStop(func(ctx context.Context) error {
+			if producer != nil {
+				_ = producer.Close()
+			}
 			// Stop advertising this gateway first, then let existing WebSocket
 			// sessions drain before the cross-node peer bus disappears.
 			if registry != nil {
@@ -166,6 +169,9 @@ func productionConfigViolations(bc *conf.Bootstrap, getenv func(string) string) 
 	}
 	if secret := strings.TrimSpace(getenv("AGENT_SECRET_KEY")); secret != "" && envguard.Weak(secret) {
 		issues = append(issues, "AGENT_SECRET_KEY is a published demo/weak value")
+	}
+	if bc.GetData().GetKafka().GetAsync() {
+		issues = append(issues, "kafka.async is enabled; gateway would ACK messages before the broker persists them")
 	}
 	return issues
 }

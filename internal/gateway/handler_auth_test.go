@@ -120,7 +120,7 @@ func TestHandleAuthRejectsInvalidDeviceID(t *testing.T) {
 	}
 }
 
-func TestHandleAuthFailsOpenWhenRedisIsUnavailable(t *testing.T) {
+func TestHandleAuthFailsClosedWhenSessionStoreIsUnavailable(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{
 		Addr: mr.Addr(), MaxRetries: -1, DialTimeout: 100 * time.Millisecond,
@@ -133,9 +133,9 @@ func TestHandleAuthFailsOpenWhenRedisIsUnavailable(t *testing.T) {
 	h.SetMaxDevicesPerUser(1)
 	mr.Close()
 
-	c := NewConnection(nil, "fail-open", 0, 0, nil)
+	c := NewConnection(nil, "fail-closed", 0, 0, nil)
 	h.handleAuth(context.Background(), c, authPacket(1, testJWT(t, "secret", 1), "dev-1"))
-	if c.State() != ConnStateAuthed {
-		t.Fatalf("state = %v, want authed (fail open on Redis outage)", c.State())
+	if c.State() != ConnStateClosed {
+		t.Fatalf("state = %v, want closed when the session route cannot be written", c.State())
 	}
 }

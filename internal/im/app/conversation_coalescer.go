@@ -11,6 +11,18 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 )
 
+const maxConversationPreviewBytes = 512
+
+// compactConversationMessage keeps only the bytes needed to build a preview.
+// The coalescer holds one message per topic; storing full 64 KiB payloads for
+// 100k topics would be a multi-gigabyte memory hazard.
+func compactConversationMessage(msg domain.Message) domain.Message {
+	if len(msg.Content) > maxConversationPreviewBytes {
+		msg.Content = append([]byte(nil), msg.Content[:maxConversationPreviewBytes]...)
+	}
+	return msg
+}
+
 // ConversationCoalescer turns the per-message conversation-summary write into
 // one bounded, periodic write per topic. Group messages are the main reason:
 // a 1000-member group would otherwise UPSERT 1000 PostgreSQL rows for every
@@ -39,10 +51,6 @@ type pendingConversation struct {
 	msg        domain.Message
 	recipients map[int64]struct{}
 	unread     map[int64]int32
-	// readThrough tracks each sender's own highest seq in this flush. A group
-	// batch can contain several senders; only advancing the latest message's
-	// sender would leave the other senders' read cursors behind.
-	readThrough map[int64]uint64
 }
 
 // NewConversationCoalescer creates an asynchronous summary writer. A nil repo
@@ -52,7 +60,7 @@ func NewConversationCoalescer(repo ConversationRepository, logger log.Logger, fl
 		flushInterval = 100 * time.Millisecond
 	}
 	if maxTopics <= 0 {
-		maxTopics = 100000
+		maxTopics = 10000
 	}
 	if workers <= 0 {
 		workers = 4
@@ -124,15 +132,10 @@ func (c *ConversationCoalescer) Enqueue(update ConversationUpdate) {
 		c.drop(update.Message.Topic)
 		return
 	}
+	compact := compactConversationMessage(update.Message)
 	// Out-of-order/duplicate delivery must not regress the summary cursor.
-	if entry.msg.TopicSeq == 0 || update.Message.TopicSeq >= entry.msg.TopicSeq {
-		entry.msg = update.Message
-	}
-	if entry.readThrough == nil {
-		entry.readThrough = make(map[int64]uint64, 1)
-	}
-	if update.Message.TopicSeq > entry.readThrough[update.Message.SenderID] {
-		entry.readThrough[update.Message.SenderID] = update.Message.TopicSeq
+	if entry.msg.TopicSeq == 0 || compact.TopicSeq >= entry.msg.TopicSeq {
+		entry.msg = compact
 	}
 	for _, id := range recipients {
 		entry.recipients[id] = struct{}{}
@@ -185,18 +188,10 @@ func (c *ConversationCoalescer) EnqueueBatch(update ConversationBatchUpdate) {
 		c.drop(topic)
 		return
 	}
-	if entry.readThrough == nil {
-		entry.readThrough = make(map[int64]uint64, len(update.Messages))
-	}
 	for i := range update.Messages {
-		msg := update.Messages[i]
+		msg := compactConversationMessage(update.Messages[i])
 		if entry.msg.TopicSeq == 0 || msg.TopicSeq >= entry.msg.TopicSeq {
 			entry.msg = msg
-		}
-		// Cursor repair applies to duplicates too: a replayed batch may be the
-		// only chance to advance a sender's read position after a lost flush.
-		if msg.TopicSeq > entry.readThrough[msg.SenderID] {
-			entry.readThrough[msg.SenderID] = msg.TopicSeq
 		}
 	}
 	// Inserted is parallel to Messages. A nil slice means the caller already
@@ -242,9 +237,8 @@ func (c *ConversationCoalescer) pendingEntryLocked(topic string, recipientCount 
 		return nil, false
 	}
 	entry := &pendingConversation{
-		recipients:  make(map[int64]struct{}, recipientCount),
-		unread:      make(map[int64]int32, recipientCount),
-		readThrough: make(map[int64]uint64, 4),
+		recipients: make(map[int64]struct{}, recipientCount),
+		unread:     make(map[int64]int32, recipientCount),
 	}
 	c.pending[topic] = entry
 	return entry, true
@@ -398,9 +392,7 @@ func (c *ConversationCoalescer) write(ctx context.Context, entry *pendingConvers
 		return
 	}
 	var err error
-	if readRepo, ok := c.repo.(ConversationReadThroughRepository); ok {
-		err = readRepo.UpsertConversationsWithReadThrough(ctx, users, &entry.msg, entry.msg.TopicSeq, entry.unread, entry.readThrough)
-	} else if unreadRepo, ok := c.repo.(ConversationUnreadRepository); ok {
+	if unreadRepo, ok := c.repo.(ConversationUnreadRepository); ok {
 		err = unreadRepo.UpsertConversationsWithUnread(ctx, users, &entry.msg, entry.msg.TopicSeq, entry.unread)
 	} else {
 		err = c.repo.UpsertConversations(ctx, users, &entry.msg, entry.msg.TopicSeq)

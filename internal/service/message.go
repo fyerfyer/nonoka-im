@@ -64,6 +64,8 @@ func (s *MessageService) GetMessageByClientID(ctx context.Context, req *v1.GetMe
 			return nil, kerrors.Unauthorized("AUTH_REQUIRED", "authentication required")
 		case errors.Is(err, app.ErrTopicDenied), errors.Is(err, app.ErrInvalidTopic):
 			return nil, kerrors.Forbidden("FORBIDDEN", "topic access denied")
+		case errors.Is(err, app.ErrAuthzUnavailable):
+			return nil, kerrors.ServiceUnavailable("AUTHZ_UNAVAILABLE", "authorization temporarily unavailable")
 		case errors.Is(err, app.ErrIdempotencyConflict):
 			return nil, kerrors.Conflict("CLIENT_MSG_ID_CONFLICT", "client_msg_id conflicts with an existing message")
 		default:
@@ -96,6 +98,9 @@ func (s *MessageService) PullMessages(ctx context.Context, req *v1.PullRequest) 
 		if errors.Is(err, app.ErrTopicDenied) || errors.Is(err, app.ErrInvalidTopic) {
 			return nil, kerrors.Forbidden("FORBIDDEN", "topic access denied")
 		}
+		if errors.Is(err, app.ErrAuthzUnavailable) {
+			return nil, kerrors.ServiceUnavailable("AUTHZ_UNAVAILABLE", "authorization temporarily unavailable")
+		}
 		s.log.Warnf("pull messages failed: user_id=%d topic=%s err=%v", extractUserIDFromContext(ctx), req.Topic, err)
 		return nil, kerrors.InternalServer("PULL_FAILED", "failed to fetch messages")
 	}
@@ -125,6 +130,8 @@ func (s *MessageService) SearchMessages(ctx context.Context, req *v1.SearchMessa
 			return nil, kerrors.BadRequest("INVALID_SEARCH_QUERY", "query or has_file filter is required")
 		case errors.Is(err, app.ErrTopicDenied), errors.Is(err, app.ErrInvalidTopic):
 			return nil, kerrors.Forbidden("FORBIDDEN", "topic access denied")
+		case errors.Is(err, app.ErrAuthzUnavailable):
+			return nil, kerrors.ServiceUnavailable("AUTHZ_UNAVAILABLE", "authorization temporarily unavailable")
 		case errors.Is(err, app.ErrAuthRequired):
 			return nil, kerrors.Unauthorized("AUTH_REQUIRED", "authentication required")
 		default:
@@ -152,6 +159,8 @@ func messageError(err error) error {
 		return kerrors.BadRequest("INVALID_TOPIC", "invalid topic")
 	case errors.Is(err, app.ErrTopicDenied):
 		return kerrors.Forbidden("FORBIDDEN", "topic access denied")
+	case errors.Is(err, app.ErrAuthzUnavailable):
+		return kerrors.ServiceUnavailable("AUTHZ_UNAVAILABLE", "authorization temporarily unavailable")
 	case errors.Is(err, app.ErrMessageTooLarge):
 		return kerrors.BadRequest("MESSAGE_TOO_LARGE", "message too large")
 	case errors.Is(err, app.ErrTooManyMentions):

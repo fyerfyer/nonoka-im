@@ -266,6 +266,27 @@ func (m *Manager) broadcastToUserRaw(userID int64, data []byte, lane sendLane) i
 	return sent
 }
 
+// CloseByConnID closes a local connection by id. It is used by the session
+// replacement subscriber so a same-device login on another gateway cannot
+// leave this socket alive as a ghost writer.
+func (m *Manager) CloseByConnID(connID string) bool {
+	if connID == "" {
+		return false
+	}
+	for i := range shardCount {
+		shard := m.shards[i]
+		shard.mu.RLock()
+		c := shard.conns[connID]
+		shard.mu.RUnlock()
+		if c != nil {
+			m.log.Infof("closing replaced connection: conn_id=%s user_id=%d", c.ConnID(), c.UserID())
+			c.Close()
+			return true
+		}
+	}
+	return false
+}
+
 // Range iterates over all connections.
 // It copies the connection pointers under each shard's read lock before calling f,
 // so f can safely trigger Add/Remove without causing map iteration races.

@@ -23,10 +23,14 @@ var numericJSON = regexp.MustCompile(`^[0-9]+$`)
 // as JSON strings. The existing SDK and web client use numbers for these
 // fields, so the agent runtime HTTP surface keeps the old JSON contract while
 // gRPC clients still receive native uint64/int64 values.
+// Snowflake message IDs (msgId/replyMsgId/triggerMsgId) are intentionally NOT
+// in this map. They are 64-bit values far above JavaScript's 2^53 safe integer
+// range, so the agent JSON surface must keep them as protojson strings. Only
+// database-sized IDs are converted to numbers for the legacy SDK structs.
 var numericStringFields = map[string]struct{}{
 	"id": {}, "runId": {}, "agentId": {}, "agentVersion": {}, "sessionId": {},
-	"msgId": {}, "topicSeq": {}, "replyMsgId": {}, "approverId": {}, "decidedBy": {},
-	"triggerMsgId": {}, "botUserId": {}, "actorUserId": {}, "seq": {},
+	"topicSeq": {}, "approverId": {}, "decidedBy": {},
+	"botUserId": {}, "actorUserId": {}, "seq": {},
 	"approvalId": {}, "nextSeq": {}, "inputTokens": {}, "outputTokens": {},
 	"totalTokens": {}, "timestampMs": {}, "version": {}, "sourceRevision": {},
 	"publishedBy": {}, "modelId": {}, "revision": {}, "serverId": {}, "skillId": {},

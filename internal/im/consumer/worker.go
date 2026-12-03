@@ -56,10 +56,13 @@ type Worker struct {
 	// them instead of relying on process exit.
 	runCancel context.CancelFunc
 	bgWG      sync.WaitGroup
+
+	pushQueuedBytes atomic.Int64
 }
 
 type deliveryTask struct {
 	results []app.HandleResult
+	bytes   int64
 }
 
 // Bound one opportunistic drain so a deep queue cannot turn into an
@@ -67,6 +70,11 @@ type deliveryTask struct {
 const (
 	maxPushDrainTasks    = 8
 	maxPushDrainMessages = 64
+	// maxPushQueuedBytes bounds queued live-push payloads per msgworker.
+	// Durable messages are always recoverable via pull; shedding a live push
+	// is safer than letting a slow gateway consume the container's memory.
+	maxPushQueuedBytes = 128 << 20
+	maxPushShardBuffer = 256
 )
 
 // resetPushShards creates one ordered queue per push worker. It is called
@@ -99,7 +107,10 @@ func NewWorker(consumer *kafka.Consumer, messages *app.MessageService, push *app
 		Consumer: consumer, Messages: messages, Push: push, Outbox: outbox,
 		pushStopCh: make(chan struct{}), Log: log.NewHelper(logger),
 	}
-	w.PushWorkers = runtime.NumCPU() * 2
+	// runtime.NumCPU() reflects the host, not a cgroup CPU limit. automaxprocs
+	// updates GOMAXPROCS in the job process, so use that for a container-aware
+	// shard count.
+	w.PushWorkers = runtime.GOMAXPROCS(0) * 2
 	if w.PushWorkers < 4 {
 		w.PushWorkers = 4
 	}
@@ -233,6 +244,11 @@ func (w *Worker) pushLoop(ctx context.Context, shard chan deliveryTask) {
 
 	deliver := func(tasks []deliveryTask) {
 		defer func() {
+			for _, task := range tasks {
+				if task.bytes > 0 {
+					w.pushQueuedBytes.Add(-task.bytes)
+				}
+			}
 			if r := recover(); r != nil {
 				w.Log.Errorf("push panic recovered: %v", r)
 			}
@@ -457,15 +473,31 @@ func (w *Worker) enqueueTopicBatch(topic string, results []app.HandleResult) {
 		w.Log.Warnf("push shard unavailable, delivery dropped: topic=%s count=%d", topic, len(results))
 		return
 	}
+	bytes := int64(0)
+	for _, result := range results {
+		bytes += int64(len(result.Message.Content)) + 256
+	}
+	if w.pushQueuedBytes.Add(bytes) > maxPushQueuedBytes {
+		w.pushQueuedBytes.Add(-bytes)
+		if w.Metrics != nil {
+			for range results {
+				w.Metrics.IncPushDropped()
+			}
+		}
+		w.Log.Debugf("push byte budget full; delivery remains available via pull: topic=%s count=%d", topic, len(results))
+		return
+	}
 	select {
-	case shard <- deliveryTask{results: results}:
+	case shard <- deliveryTask{results: results, bytes: bytes}:
 	case <-w.pushStopCh:
+		w.pushQueuedBytes.Add(-bytes)
 		// Messages are already durable. Pull/offline sync is the recovery path
 		// when a shutdown races the push handoff.
 		w.Log.Debugf("push queue stopped; delivery remains available via pull: topic=%s count=%d", topic, len(results))
 	default:
 		// Persistence must not be held hostage by a slow push pipeline. The
 		// messages are durable; clients detect the seq gap and pull them.
+		w.pushQueuedBytes.Add(-bytes)
 		if w.Metrics != nil {
 			for range results {
 				w.Metrics.IncPushDropped()
@@ -495,6 +527,9 @@ func (w *Worker) SetBotIndex(index *imgroup.BotIndex) {
 func (w *Worker) SetGroupMemberService(svc app.GroupMemberReader) {
 	if w.Messages != nil {
 		w.Messages.GroupMembers = svc
+		if checker, ok := svc.(app.GroupMembershipChecker); ok {
+			w.Messages.MemberChecker = checker
+		}
 	}
 	if w.Push != nil {
 		w.Push.GroupMembers = svc

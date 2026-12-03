@@ -68,13 +68,18 @@ type MessageService struct {
 	// Conversations remains the synchronous fallback used by tests/embedders.
 	ConversationQueue ConversationQueue
 	GroupMembers      GroupMemberReader
-	Bots              BotDirectory
-	Authorizer        TopicAuthorizer
-	Producer          MessageProducer
-	Attachments       AttachmentSharer
-	AgentEvents       bool
-	Metrics           *metrics.Metrics
-	Log               *log.Helper
+	// MemberChecker is the durable membership fallback for group sends, the
+	// same guard reads already use. OpenFGA positive caches can outlive a
+	// revoke, so a send must re-check PostgreSQL before accepting a group
+	// message.
+	MemberChecker GroupMembershipChecker
+	Bots          BotDirectory
+	Authorizer    TopicAuthorizer
+	Producer      MessageProducer
+	Attachments   AttachmentSharer
+	AgentEvents   bool
+	Metrics       *metrics.Metrics
+	Log           *log.Helper
 }
 
 func (s *MessageService) log() *log.Helper {
@@ -135,10 +140,23 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 		}
 	} else {
 		if s.Authorizer == nil {
-			return SendResult{}, fmt.Errorf("%w: authorization unavailable", ErrTopicDenied)
+			return SendResult{}, fmt.Errorf("%w: authorizer not configured", ErrAuthzUnavailable)
 		}
 		if err := s.Authorizer.CanAccessTopic(ctx, req.ActorID, normalized); err != nil {
-			return SendResult{}, mapAuthzError(err)
+			return SendResult{}, mapAuthzError(s.Authorizer, err)
+		}
+		if domain.ParseTopicType(normalized) == domain.TopicTypeGroup && s.MemberChecker != nil {
+			groupID, gerr := domain.ExtractGroupID(normalized)
+			if gerr != nil {
+				return SendResult{}, fmt.Errorf("%w: %v", ErrInvalidTopic, gerr)
+			}
+			member, merr := s.MemberChecker.IsGroupMember(ctx, groupID, req.ActorID)
+			if merr != nil {
+				return SendResult{}, fmt.Errorf("%w: %v", ErrAuthzUnavailable, merr)
+			}
+			if !member {
+				return SendResult{}, ErrTopicDenied
+			}
 		}
 	}
 
@@ -168,10 +186,24 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 	return SendResult{ClientMsgID: req.ClientMsgID, Timestamp: now}, nil
 }
 
-func mapAuthzError(err error) error {
-	// The application owns the denial contract; adapters may use any concrete
-	// error type. Context cancellation is also surfaced as a denial because the
-	// caller must not retry an unauthorized/aborted send.
+// mapAuthzError separates a policy denial from an authorization dependency
+// outage. Adapters that can classify denials implement IsDenied(error) bool;
+// everything else is treated as retryable infrastructure failure.
+func mapAuthzError(authorizer TopicAuthorizer, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+	}
+	if classifier, ok := authorizer.(interface{ IsDenied(error) bool }); ok {
+		if classifier.IsDenied(err) {
+			return fmt.Errorf("%w: %v", ErrTopicDenied, err)
+		}
+		return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+	}
+	// Custom authorizers that do not expose denial classification retain the
+	// historical policy-denial behavior. Production OpenFGA implements IsDenied.
 	return fmt.Errorf("%w: %v", ErrTopicDenied, err)
 }
 
@@ -277,14 +309,6 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 		return result, nil
 	}
 
-	// Redis owns the live sequence. The Mongo backup exists only for
-	// recovery, so write it at a coarse watermark instead of on every message;
-	// this removes one MongoDB write from the hot path.
-	if in.TopicSeq <= 1 || in.TopicSeq%100 == 0 {
-		if err := s.Writer.BackupTopicSeq(ctx, in.Topic, in.TopicSeq); err != nil {
-			s.log().Warnf("backup topic seq failed: %v", err)
-		}
-	}
 	if s.Metrics != nil {
 		s.Metrics.IncMessagesProcessed()
 		s.Metrics.ObserveProcessingLatency(time.Since(start).Seconds())
@@ -330,6 +354,13 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 		}
 	}
 
+	seqs, err := s.Seqs.NextSeqBatch(ctx, topic, len(ins))
+	if err != nil {
+		return nil, fmt.Errorf("generate topic seq batch: %w", err)
+	}
+	if len(seqs) != len(ins) {
+		return nil, fmt.Errorf("generate topic seq batch: got %d sequences for %d messages", len(seqs), len(ins))
+	}
 	msgs := make([]*domain.Message, len(ins))
 	for i := range ins {
 		msg := &ins[i]
@@ -338,11 +369,7 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 			return nil, fmt.Errorf("generate message id: %w", err)
 		}
 		msg.ID = id
-		seq, err := s.Seqs.NextSeq(ctx, msg.Topic)
-		if err != nil {
-			return nil, fmt.Errorf("generate topic seq: %w", err)
-		}
-		msg.TopicSeq = seq
+		msg.TopicSeq = seqs[i]
 		if msg.CreatedAt.IsZero() {
 			msg.CreatedAt = time.Now()
 		}
@@ -443,11 +470,6 @@ func (s *MessageService) HandleIncomingGroupBatch(ctx context.Context, ins []dom
 			}
 		}
 		if isNew {
-			if msg.TopicSeq <= 1 || msg.TopicSeq%100 == 0 {
-				if err := s.Writer.BackupTopicSeq(ctx, msg.Topic, msg.TopicSeq); err != nil {
-					s.log().Warnf("backup topic seq failed: %v", err)
-				}
-			}
 			if s.Metrics != nil {
 				s.Metrics.IncMessagesConsumed()
 				s.Metrics.IncMessagesProcessed()

@@ -119,12 +119,17 @@ func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Pack
 	// Register to connection manager
 	replaced := h.manager.Add(c)
 
-	// Register to distributed session index
+	// Register to distributed session index. A failure here must not fall
+	// through to a "successful" auth whose route still points at the old socket.
 	if h.sessionManager != nil {
 		sessionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		if err := h.sessionManager.SetSession(sessionCtx, c.UserID(), deviceID, c.ConnID(), h.sessionTTL()); err != nil {
+		_, err := h.sessionManager.SetSession(sessionCtx, c.UserID(), deviceID, c.ConnID(), h.sessionTTL())
+		cancel()
+		if err != nil {
 			h.log.Warnf("set session failed: user_id=%d, err=%v", c.UserID(), err)
+			h.sendError(c, packet.Seq, v1.Command_CMD_AUTH, 5003, "session store unavailable")
+			c.CloseWithReason(websocket.CloseTryAgainLater, "session store unavailable")
+			return
 		}
 	}
 

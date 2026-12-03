@@ -11,10 +11,14 @@ func (h *Handler) handleHeartbeat(ctx context.Context, c *Connection, packet *v1
 	c.RefreshActivity()
 
 	if c.UserID() != 0 && h.sessionManager != nil {
-		hbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		if err := h.sessionManager.ExpireSession(hbCtx, c.UserID(), c.DeviceID(), c.ConnID(), h.heartbeatTimeout*2); err != nil {
-			h.log.Warnf("expire session failed: user_id=%d, err=%v", c.UserID(), err)
+		ttl := h.sessionTTL()
+		if c.ShouldRefreshSession(ttl / 2) {
+			hbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			err := h.sessionManager.ExpireSession(hbCtx, c.UserID(), c.DeviceID(), c.ConnID(), ttl)
+			cancel()
+			if err != nil {
+				h.log.Warnf("expire session failed: user_id=%d, err=%v", c.UserID(), err)
+			}
 		}
 	}
 

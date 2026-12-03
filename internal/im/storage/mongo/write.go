@@ -613,29 +613,6 @@ func (s *Store) SaveSystem(ctx context.Context, msg *domain.Message) ([]int64, b
 	return []int64{targetUID}, false, nil
 }
 
-// BackupTopicSeq saves the current max seq for a topic to MongoDB as a fallback.
-// Uses $max for atomic concurrency-safe updates.
-func (s *Store) BackupTopicSeq(ctx context.Context, topic string, seq uint64) error {
-	s.incMongoOp(CollectionTopicSeqs, "update")
-	filter := bson.M{"topic": topic}
-	update := bson.M{
-		"$max": bson.M{
-			"max_seq": seq,
-		},
-		"$setOnInsert": bson.M{
-			"topic":      topic,
-			"updated_at": time.Now(),
-		},
-	}
-	opts := options.UpdateOne().SetUpsert(true)
-
-	_, err := s.collection(CollectionTopicSeqs).UpdateOne(ctx, filter, update, opts)
-	if err != nil {
-		return fmt.Errorf("backup topic seq: %w", err)
-	}
-	return nil
-}
-
 // SaveMentionInbox saves @mention notifications for specified users.
 // This implements the special write扩散 for @mentions in large groups (read扩散).
 // Returns ErrDuplicateKey if a mention already exists (idempotent).

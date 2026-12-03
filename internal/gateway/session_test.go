@@ -102,6 +102,29 @@ func TestReserveDeviceFailsOpenWhenRedisIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestSetSessionReturnsReplacedConnection(t *testing.T) {
+	sm, _ := newMiniredisSessionManager(t)
+	ctx := context.Background()
+	old, err := sm.SetSession(ctx, 1, "dev-1", "conn-1", time.Minute)
+	if err != nil || old != "" {
+		t.Fatalf("first SetSession old=%q err=%v", old, err)
+	}
+	old, err = sm.SetSession(ctx, 1, "dev-1", "conn-2", time.Minute)
+	if err != nil {
+		t.Fatalf("second SetSession: %v", err)
+	}
+	if old != sessionValue("gateway-a", "conn-1") {
+		t.Fatalf("replaced value=%q want %q", old, sessionValue("gateway-a", "conn-1"))
+	}
+	devices, err := sm.GetDevices(ctx, 1)
+	if err != nil {
+		t.Fatalf("get devices: %v", err)
+	}
+	if devices["dev-1"] != sessionValue("gateway-a", "conn-2") {
+		t.Fatalf("route=%q want replacement", devices["dev-1"])
+	}
+}
+
 func TestSessionNodeID_BackwardCompatible(t *testing.T) {
 	for value, want := range map[string]string{
 		"gateway-a":        "gateway-a",

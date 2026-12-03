@@ -474,6 +474,35 @@ func (s *Store) GetMessageForUser(ctx context.Context, userID int64, topic strin
 	return toDomainInbox(row), nil
 }
 
+// GetMessageForUserBySeq loads one message by its canonical topic sequence.
+// ACKs use this method so they do not depend on a client-supplied 64-bit msg_id
+// (JavaScript cannot represent Snowflake IDs exactly).
+func (s *Store) GetMessageForUserBySeq(ctx context.Context, userID int64, topic string, topicSeq uint64) (domain.InboxMessage, error) {
+	if topicSeq == 0 {
+		return domain.InboxMessage{}, domain.ErrNotFound
+	}
+	filter := bson.M{"topic": topic, "topic_seq": topicSeq}
+	var collection *mongo.Collection
+	switch domain.ParseTopicType(topic) {
+	case domain.TopicTypeP2P, domain.TopicTypeSystem:
+		collection = s.collection(CollectionInboxes)
+		filter["user_id"] = userID
+	case domain.TopicTypeGroup:
+		collection = s.collection(CollectionMessages)
+	default:
+		return domain.InboxMessage{}, domain.ErrNotFound
+	}
+	s.incMongoOp(collection.Name(), "find")
+	var row inboxMessageRow
+	if err := collection.FindOne(ctx, filter).Decode(&row); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return domain.InboxMessage{}, domain.ErrNotFound
+		}
+		return domain.InboxMessage{}, fmt.Errorf("load message by seq: %w", err)
+	}
+	return toDomainInbox(&row), nil
+}
+
 // GetMessageByClientID loads a message by its idempotency key after the caller
 // has verified topic access. P2P/system messages live in the user's inbox;
 // group messages live in the topic message collection.

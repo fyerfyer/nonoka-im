@@ -20,6 +20,10 @@ const (
 	// defaultAuthTimeout is how long a newly upgraded socket may stay
 	// unauthenticated before it is closed with a policy violation.
 	defaultAuthTimeout = 10 * time.Second
+	// defaultQueueBudgetBytes bounds queued data/stream bytes across all
+	// connections on one gateway. Slow clients are shed by dropping frames
+	// (durable messages remain pullable), not by exhausting the container.
+	defaultQueueBudgetBytes = 256 << 20
 )
 
 // WebSocketServer is the gateway WebSocket server.
@@ -34,6 +38,7 @@ type WebSocketServer struct {
 
 	maxConnections int
 	authTimeout    time.Duration
+	queueBudget    *queueBudget
 
 	// connMu guards draining, conns and the admission limits. Upgrades
 	// register their connection under the same lock that Shutdown uses to
@@ -69,6 +74,7 @@ func NewWebSocketServer(handler *Handler, logger log.Logger, readTimeout time.Du
 		writeTimeout:   writeTimeout,
 		maxConnections: defaultMaxConnections,
 		authTimeout:    defaultAuthTimeout,
+		queueBudget:    newQueueBudget(defaultQueueBudgetBytes),
 		conns:          make(map[string]*Connection),
 		idleStop:       make(chan struct{}),
 	}
@@ -182,6 +188,7 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m = s.handler.metrics
 	}
 	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose, m)
+	conn.SetQueueBudget(s.queueBudget)
 
 	// Re-check draining and the total cap under connMu. An upgrade can race
 	// with Shutdown or with other upgrades between the fast check and the

@@ -39,6 +39,8 @@ func (h *Handler) handleRecall(ctx context.Context, c *Connection, packet *v1.Pa
 			code, message = 4101, "message is outside the recall window or already recalled"
 		case errors.Is(err, imapp.ErrTopicDenied), errors.Is(err, imapp.ErrInvalidTopic):
 			code, message = 4030, "topic access denied"
+		case errors.Is(err, imapp.ErrAuthzUnavailable):
+			code, message = 5030, "authorization temporarily unavailable"
 		}
 		h.sendError(c, packet.Seq, v1.Command_CMD_RECALL, code, message)
 		return

@@ -227,11 +227,19 @@ func (h *Handler) Start(ctx context.Context) {
 		ctx = context.Background()
 	}
 	h.ctxMu.Lock()
-	defer h.ctxMu.Unlock()
 	if h.baseCtx != nil {
+		h.ctxMu.Unlock()
 		return
 	}
 	h.baseCtx, h.baseCancel = context.WithCancel(ctx)
+	base := h.baseCtx
+	h.ctxMu.Unlock()
+
+	// Same-device logins may land on another gateway. Close the local old
+	// socket when that gateway publishes the replacement event.
+	if h.sessionManager != nil && h.manager != nil {
+		go h.sessionManager.StartReplacementSubscriber(base, h.manager.CloseByConnID)
+	}
 }
 
 // baseContext returns the parent context for handler operations, creating a

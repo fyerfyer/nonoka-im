@@ -3,60 +3,34 @@ package mongostore
 import (
 	"context"
 	"fmt"
+	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"sync"
-	"time"
 )
 
-// UpdateDeliveryStatus marks a message as delivered for a user.
-// It updates inbox and mention_inbox in parallel (a message may exist in both
-// for group @mentions that are also delivered via write扩散). Group ACKs are
-// handled inline by the gateway and do not persist per-recipient rows; a
-// missing row for a deleted/expired inbox message is a no-op.
+// UpdateDeliveryStatus marks a message as delivered for a user. P2P/system ACKs
+// update the per-user inbox only. Group ACKs are handled inline by the gateway
+// and never reach this method; mention inbox rows are not created for P2P.
 func (s *Store) UpdateDeliveryStatus(ctx context.Context, userID int64, topic string, topicSeq uint64) error {
 	now := time.Now()
 	filter := bson.M{"user_id": userID, "topic": topic, "topic_seq": topicSeq}
 	update := bson.M{"$set": bson.M{"delivered_at": now}}
-
-	type updateResult struct {
-		matched int64
-		err     error
+	switch domain.ParseTopicType(topic) {
+	case domain.TopicTypeP2P, domain.TopicTypeSystem:
+		s.incMongoOp(CollectionInboxes, "update")
+		if _, err := s.collection(CollectionInboxes).UpdateOne(ctx, filter, update, options.UpdateOne()); err != nil {
+			return fmt.Errorf("update delivery status: %w", err)
+		}
+	case domain.TopicTypeGroup:
+		// Group receipts are coalesced in the gateway and must not write one
+		// delivery_status row per recipient.
+		return nil
+	default:
+		return nil
 	}
-	results := make(chan updateResult, 2)
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		res, err := s.collection(CollectionInboxes).UpdateOne(ctx, filter, update, options.UpdateOne())
-		matched := int64(0)
-		if err == nil && res != nil {
-			matched = res.MatchedCount
-		}
-		results <- updateResult{matched: matched, err: err}
-	}()
-	go func() {
-		defer wg.Done()
-		res, err := s.collection(CollectionMentionInboxes).UpdateOne(ctx, filter, update, options.UpdateOne())
-		matched := int64(0)
-		if err == nil && res != nil {
-			matched = res.MatchedCount
-		}
-		results <- updateResult{matched: matched, err: err}
-	}()
-	wg.Wait()
-	close(results)
-
-	for r := range results {
-		if r.err != nil {
-			return fmt.Errorf("update delivery status: %w", r.err)
-		}
-	}
-
-	// No inbox row means there is nothing durable to mark (for example a
-	// recalled/expired P2P message). Group ACKs never reach this method.
 	return nil
 }
 

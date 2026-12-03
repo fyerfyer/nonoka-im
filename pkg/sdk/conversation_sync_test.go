@@ -51,8 +51,8 @@ func TestConversationSyncAndMarkPreventsRepeatedGap(t *testing.T) {
 		t.Fatalf("messages=%d cursor=%d, want 3/6", len(messages), cursor)
 	}
 
+	client.Realtime.handlePacket(pushPacket("p2p_1_2", 6))
 	client.Realtime.handlePacket(pushPacket("p2p_1_2", 7))
-	client.Realtime.handlePacket(pushPacket("p2p_1_2", 8))
 	if gaps := gapsFrom(drainRealtimeEvents(events)); len(gaps) != 0 {
 		t.Fatalf("gaps after SyncAndMark = %+v, want none", gaps)
 	}

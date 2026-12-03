@@ -5,32 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
-	"sync/atomic"
 
 	"github.com/bwmarrin/snowflake"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/redis/go-redis/v9"
 )
 
-const defaultBatchSize = 100
-
-// maxCachedRanges bounds per-topic range state. P2P topics are unbounded in a
-// long-lived process; dropping a cached range only skips the unused tail of
-// that range (sequence gaps are allowed) and allocates a new unique range.
-const maxCachedRanges = 200000
-
-type seqRange struct {
-	next uint64
-	max  uint64
-	mu   sync.Mutex
-}
-
-// Generator allocates topic-scoped sequence numbers from Redis with a local
-// range cache to reduce round-trips.
-// RangeFloor supplies the durable lower bound for a topic. It is read once
-// per range refill (one Mongo read per 100 messages) so a lost or evicted
-// Redis key can never restart the sequence below persisted messages.
+// Generator allocates topic-scoped sequence numbers from a durable allocator
+// (Mongo in production). It deliberately does NOT cache ranges across messages:
+// after a Kafka partition rebalance, an old worker's cached range can be below
+// a range already used by the new owner, which would invert topic_seq.
+//
+// RangeFloor supplies the durable lower bound for the Redis-only fallback used
+// by tests and small embedders. Production uses RangeAllocator.
 type RangeFloor func(ctx context.Context, topic string) (uint64, error)
 
 // RangeAllocator is a durable, process-safe range allocator (Mongo in
@@ -59,16 +46,12 @@ return redis.call('incrby', KEYS[1], ARGV[2])
 type Generator struct {
 	redis     redis.UniversalClient
 	log       *log.Helper
-	batchSize int
-	ranges    sync.Map
-	rangeN    atomic.Int64
-	pruneMu   sync.Mutex
 	floor     RangeFloor
 	allocator RangeAllocator
 }
 
 func New(redis redis.UniversalClient, logger log.Logger) *Generator {
-	return &Generator{redis: redis, log: log.NewHelper(logger), batchSize: defaultBatchSize}
+	return &Generator{redis: redis, log: log.NewHelper(logger)}
 }
 
 // SetFloor installs the durable fallback used when a Redis sequence key is
@@ -84,105 +67,65 @@ func (g *Generator) SetAllocator(allocator RangeAllocator) {
 }
 
 func (g *Generator) NextSeq(ctx context.Context, topic string) (uint64, error) {
-	raw, loaded := g.ranges.LoadOrStore(topic, &seqRange{})
-	if !loaded {
-		if g.rangeN.Add(1) > maxCachedRanges {
-			g.pruneRanges()
-		}
+	seqs, err := g.NextSeqBatch(ctx, topic, 1)
+	if err != nil {
+		return 0, err
 	}
-	sr := raw.(*seqRange)
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-	if sr.next > 0 && sr.next <= sr.max {
-		value := sr.next
-		sr.next++
-		return value, nil
-	}
-	if g.allocator != nil {
-		var floor uint64
-		if g.floor != nil {
-			value, ferr := g.floor(ctx, topic)
-			if ferr != nil {
-				return 0, fmt.Errorf("load durable seq floor for topic %s: %w", topic, ferr)
-			}
-			floor = value
-		}
-		first, last, aerr := g.allocator.AllocateRange(ctx, topic, g.batchSize, floor)
-		if aerr != nil {
-			return 0, fmt.Errorf("allocate durable seq range for topic %s: %w", topic, aerr)
-		}
-		if last < first || first == 0 {
-			return 0, fmt.Errorf("durable seq allocator returned invalid range [%d,%d] for topic %s", first, last, topic)
-		}
-		sr.max, sr.next = last, first
-		value := sr.next
-		sr.next++
-		return value, nil
-	}
-	key := fmt.Sprintf("im:seq:%s", topic)
-	var end int64
-	if g.floor != nil {
-		// Read the durable floor on every range refill. This is one indexed
-		// Mongo read per batch (100 messages) and removes the race where two
-		// workers create a lost Redis key with different floors.
-		floor, ferr := g.floor(ctx, topic)
-		if ferr != nil {
-			return 0, fmt.Errorf("load durable seq floor for topic %s: %w", topic, ferr)
-		}
-		value, rerr := g.redis.Eval(ctx, resetRangeScript, []string{key}, floor, g.batchSize).Int64()
-		if rerr != nil {
-			return 0, fmt.Errorf("allocating seq range for topic %s: %w", topic, rerr)
-		}
-		end = value
-	} else {
-		result, rerr := g.redis.Eval(ctx, allocateRangeScript, []string{key}, g.batchSize).Slice()
-		if rerr != nil {
-			return 0, fmt.Errorf("redis allocate seq range for topic %s: %w", topic, rerr)
-		}
-		end, _ = result[1].(int64)
-	}
-	sr.max = uint64(end)
-	sr.next = sr.max - uint64(g.batchSize) + 1
-	value := sr.next
-	sr.next++
-	return value, nil
+	return seqs[0], nil
 }
 
+// NextSeqBatch allocates one contiguous block. In production the durable
+// allocator is the only source of truth; there is no process-local range cache
+// that a rebalance could invalidate.
 func (g *Generator) NextSeqBatch(ctx context.Context, topic string, count int) ([]uint64, error) {
 	if count <= 0 {
 		return nil, nil
 	}
-	out := make([]uint64, 0, count)
-	for i := 0; i < count; i++ {
-		value, err := g.NextSeq(ctx, topic)
+	if g.allocator != nil {
+		first, last, err := g.allocator.AllocateRange(ctx, topic, count, 0)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("allocate durable seq range for topic %s: %w", topic, err)
 		}
-		out = append(out, value)
+		if last < first || first == 0 || last-first+1 != uint64(count) {
+			return nil, fmt.Errorf("durable seq allocator returned invalid range [%d,%d] for topic %s size %d", first, last, topic, count)
+		}
+		return makeSeqBlock(first, last), nil
 	}
-	return out, nil
+	if g.redis == nil {
+		return nil, errors.New("seq generator: no durable allocator or redis configured")
+	}
+	key := fmt.Sprintf("im:seq:%s", topic)
+	var end int64
+	if g.floor != nil {
+		floor, ferr := g.floor(ctx, topic)
+		if ferr != nil {
+			return nil, fmt.Errorf("load durable seq floor for topic %s: %w", topic, ferr)
+		}
+		value, rerr := g.redis.Eval(ctx, resetRangeScript, []string{key}, floor, count).Int64()
+		if rerr != nil {
+			return nil, fmt.Errorf("allocating seq range for topic %s: %w", topic, rerr)
+		}
+		end = value
+	} else {
+		result, rerr := g.redis.Eval(ctx, allocateRangeScript, []string{key}, count).Slice()
+		if rerr != nil {
+			return nil, fmt.Errorf("redis allocate seq range for topic %s: %w", topic, rerr)
+		}
+		end, _ = result[1].(int64)
+	}
+	if end < int64(count) {
+		return nil, fmt.Errorf("redis seq allocator returned invalid end %d for topic %s size %d", end, topic, count)
+	}
+	first := uint64(end) - uint64(count) + 1
+	return makeSeqBlock(first, uint64(end)), nil
 }
 
-// pruneRanges drops roughly a quarter of cached ranges when the cap is hit.
-// Range state is only an optimization: the durable allocator guarantees that
-// the next allocation cannot reuse a sequence.
-func (g *Generator) pruneRanges() {
-	g.pruneMu.Lock()
-	defer g.pruneMu.Unlock()
-	target := int64(maxCachedRanges * 3 / 4)
-	removed := int64(0)
-	g.ranges.Range(func(key, _ any) bool {
-		if g.rangeN.Load() <= target {
-			return false
-		}
-		g.ranges.Delete(key)
-		g.rangeN.Add(-1)
-		removed++
-		return true
-	})
-	if removed > 0 {
-		g.log.Debugf("pruned %d cached topic seq ranges", removed)
+func makeSeqBlock(first, last uint64) []uint64 {
+	out := make([]uint64, 0, last-first+1)
+	for seq := first; seq <= last; seq++ {
+		out = append(out, seq)
 	}
+	return out
 }
 
 // ErrNodeLeaseUnavailable is returned by IDs.NextID after the local lease
