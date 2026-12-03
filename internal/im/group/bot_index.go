@@ -232,14 +232,18 @@ func (b *BotIndex) FilterHumans(ctx context.Context, userIDs []int64) ([]int64, 
 }
 
 func (b *BotIndex) AnyBot(ctx context.Context, userIDs []int64) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	humans, err := b.FilterHumans(ctx, userIDs)
+	if err != nil {
+		return false, err
+	}
+	seen := make(map[int64]struct{}, len(userIDs))
 	for _, id := range userIDs {
-		bot, err := b.IsBot(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		if bot {
-			return true, nil
+		if id > 0 {
+			seen[id] = struct{}{}
 		}
 	}
-	return false, nil
+	return len(humans) < len(seen), nil
 }

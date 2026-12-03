@@ -398,3 +398,58 @@ func TestConversationCoalescerDoesNotReaddUnreadAfterMarkRead(t *testing.T) {
 		t.Fatalf("summary=%+v want last_seq=110 unread=1", rows[0])
 	}
 }
+
+// TestSenderDoesNotAdvanceReadCursor is the regression for the unread badge
+// stuck forever after a user replies to an unread message. Sending may update
+// the preview/last_seq, but only MarkRead may advance last_read_seq.
+func TestSenderDoesNotAdvanceReadCursor(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	ctx := context.Background()
+	repo := imdata.NewConversationRepo(ts.data.DB(), testLogger)
+	unreadRepo, ok := repo.(interface {
+		UpsertConversationsWithUnread(context.Context, []int64, *domain.Message, uint64, map[int64]int32) error
+	})
+	if !ok {
+		t.Fatal("conversation repo does not expose unread deltas")
+	}
+	const topic = "p2p_9301_9302"
+	first := &domain.Message{
+		ID: 9301, Topic: topic, SenderID: 9301, Type: domain.MessageTypeText,
+		Content: []byte("unread"), TopicSeq: 1, ClientMsgID: "unread-1", Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, first, nil); err != nil {
+		t.Fatalf("save first: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{9301, 9302}, first, 1, map[int64]int32{9302: 1}); err != nil {
+		t.Fatalf("summary first: %v", err)
+	}
+	second := &domain.Message{
+		ID: 9302, Topic: topic, SenderID: 9302, Type: domain.MessageTypeText,
+		Content: []byte("reply"), TopicSeq: 2, ClientMsgID: "reply-2", Timestamp: time.Now().Unix(),
+	}
+	if _, _, err := ts.storage.SaveP2P(ctx, second, nil); err != nil {
+		t.Fatalf("save second: %v", err)
+	}
+	if err := unreadRepo.UpsertConversationsWithUnread(ctx, []int64{9301, 9302}, second, 2, map[int64]int32{9301: 1}); err != nil {
+		t.Fatalf("summary second: %v", err)
+	}
+	rows, err := repo.ListConversations(ctx, 9302, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastReadSeq != 0 || rows[0].UnreadCount != 1 {
+		t.Fatalf("sender summary=%+v want last_read=0 unread=1", rows)
+	}
+	query := &imapp.QueryService{Reader: ts.storage, Conversations: repo}
+	if err := query.MarkRead(ctx, 9302, topic, 2); err != nil {
+		t.Fatalf("mark read: %v", err)
+	}
+	rows, err = repo.ListConversations(ctx, 9302, 10, 0)
+	if err != nil {
+		t.Fatalf("list after read: %v", err)
+	}
+	if len(rows) != 1 || rows[0].LastReadSeq != 2 || rows[0].UnreadCount != 0 {
+		t.Fatalf("after mark read=%+v want last_read=2 unread=0", rows)
+	}
+}

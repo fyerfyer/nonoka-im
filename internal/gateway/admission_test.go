@@ -10,6 +10,7 @@ import (
 
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 
+	"github.com/go-kratos/kratos/v2/log"
 	jwt5 "github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
@@ -245,5 +246,18 @@ func TestWebSocketServerAuthTimeoutKeepsAuthenticatedSocket(t *testing.T) {
 	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, _, err := client.ReadMessage(); err != nil {
 		t.Fatalf("authenticated socket was closed by the auth timeout: %v", err)
+	}
+}
+
+func TestManagerCloseByConnIDClosesReplacedSocket(t *testing.T) {
+	m := NewManager(log.DefaultLogger)
+	c := NewConnection(nil, "old-conn", 0, 0, nil)
+	c.SetAuthed(42, "dev-1")
+	m.Add(c)
+	if !m.CloseByConnID("old-conn") {
+		t.Fatal("expected CloseByConnID to find the local socket")
+	}
+	if c.State() != ConnStateClosed {
+		t.Fatalf("state=%v want closed", c.State())
 	}
 }

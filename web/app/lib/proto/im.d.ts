@@ -4717,6 +4717,9 @@ export namespace api {
                 /** PullRequest endSeq. */
                 endSeq: (number|Long);
 
+                /** PullRequest forward. */
+                forward: boolean;
+
                 /**
                  * Creates a new PullRequest instance using the specified properties.
                  * @param [properties] Properties to set
@@ -4812,6 +4815,9 @@ export namespace api {
 
                     /** PullRequest endSeq */
                     endSeq?: (number|Long|null);
+
+                    /** PullRequest forward */
+                    forward?: (boolean|null);
 
                     /** Unknown fields preserved while decoding when enabled */
                     $unknowns?: Uint8Array[];

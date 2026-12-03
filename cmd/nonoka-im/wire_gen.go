@@ -91,7 +91,9 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	fileStore := provideFileStore(database)
 	fileShareClaims := imdata.NewFileShareClaims(universalClient)
 	fileService := provideIMFileService(fileStore, openFGA, fileShareClaims)
-	messageService := provideIMMessageService(domainProducer, openFGA, fileService, logger, metrics)
+	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
+	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
+	messageService := provideIMMessageService(domainProducer, openFGA, fileService, groupService, logger, metrics)
 	store, err := provideMessageStorage(database, search, logger, metrics)
 	if err != nil {
 		cleanup2()
@@ -105,8 +107,6 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	conversationRepo := imdata.NewConversationRepo(db, logger)
-	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
-	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
 	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupService, logger)
 	serviceMessageService := service.NewMessageService(messageService, queryService, logger)
 	string2 := provideNodeIDString()
@@ -407,10 +407,10 @@ func provideFileStore(db *mongo.Database) *mongostore.FileStore {
 	return mongostore.NewFileStore(db)
 }
 
-func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *app.FileService, logger log.Logger, m *metrics.Metrics) *app.MessageService {
+func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *app.FileService, groups *group.Service, logger log.Logger, m *metrics.Metrics) *app.MessageService {
 	return &app.MessageService{
 		Producer: producer, Authorizer: authorizer, Attachments: attachments,
-		Metrics: m, Log: log.NewHelper(logger),
+		MemberChecker: groups, Metrics: m, Log: log.NewHelper(logger),
 	}
 }
 

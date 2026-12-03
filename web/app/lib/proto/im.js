@@ -11758,6 +11758,7 @@ export const api = $root.api = (() => {
                  * @property {number|Long|null} [lastSeq] PullRequest lastSeq
                  * @property {number|null} [limit] PullRequest limit
                  * @property {number|Long|null} [endSeq] PullRequest endSeq
+                 * @property {boolean|null} [forward] PullRequest forward
                  * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
                  */
 
@@ -11822,6 +11823,14 @@ export const api = $root.api = (() => {
                 PullRequest.prototype.endSeq = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
 
                 /**
+                 * PullRequest forward.
+                 * @member {boolean} forward
+                 * @memberof api.im.v1.PullRequest
+                 * @instance
+                 */
+                PullRequest.prototype.forward = false;
+
+                /**
                  * Creates a new PullRequest instance using the specified properties.
                  * @function create
                  * @memberof api.im.v1.PullRequest
@@ -11861,6 +11870,8 @@ export const api = $root.api = (() => {
                         writer.uint32(/* id 3, wireType 0 =*/24).int32(message.limit);
                     if (message.endSeq != null && $Object.hasOwnProperty.call(message, "endSeq"))
                         writer.uint32(/* id 4, wireType 0 =*/32).uint64(message.endSeq);
+                    if (message.forward != null && $Object.hasOwnProperty.call(message, "forward"))
+                        writer.uint32(/* id 5, wireType 0 =*/40).bool(message.forward);
                     if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                         for (let i = 0; i < message.$unknowns.length; ++i)
                             writer.raw(message.$unknowns[i]);
@@ -11944,6 +11955,15 @@ export const api = $root.api = (() => {
                                     delete message.endSeq;
                                 continue;
                             }
+                        case 5: {
+                                if (wireType !== 0)
+                                    break;
+                                if (value = reader.bool())
+                                    message.forward = value;
+                                else
+                                    delete message.forward;
+                                continue;
+                            }
                         }
                         reader.skipType(wireType, _depth, tag);
                         if (!reader.discardUnknown) {
@@ -11999,6 +12019,9 @@ export const api = $root.api = (() => {
                     if (message.endSeq != null && $Object.hasOwnProperty.call(message, "endSeq"))
                         if (!$util.isInteger(message.endSeq) && !(message.endSeq && $util.isInteger(message.endSeq.low) && $util.isInteger(message.endSeq.high)))
                             return "endSeq: integer|Long expected";
+                    if (message.forward != null && $Object.hasOwnProperty.call(message, "forward"))
+                        if (typeof message.forward !== "boolean")
+                            return "forward: boolean expected";
                     return null;
                 };
 
@@ -12046,6 +12069,9 @@ export const api = $root.api = (() => {
                                 message.endSeq = object.endSeq;
                             else if (typeof object.endSeq === "object")
                                 message.endSeq = new $util.LongBits(object.endSeq.low >>> 0, object.endSeq.high >>> 0).toNumber(true);
+                    if (object.forward != null)
+                        if (object.forward)
+                            message.forward = $Boolean(object.forward);
                     return message;
                 };
 
@@ -12079,6 +12105,7 @@ export const api = $root.api = (() => {
                             object.endSeq = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                         } else
                             object.endSeq = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                        object.forward = false;
                     }
                     if (message.topic != null && $Object.hasOwnProperty.call(message, "topic"))
                         object.topic = message.topic;
@@ -12098,6 +12125,8 @@ export const api = $root.api = (() => {
                             object.endSeq = options.longs === $String ? $String(message.endSeq) : message.endSeq;
                         else
                             object.endSeq = options.longs === $String ? $util.Long.prototype.toString.call(message.endSeq) : options.longs === $Number ? new $util.LongBits(message.endSeq.low >>> 0, message.endSeq.high >>> 0).toNumber(true) : message.endSeq;
+                    if (message.forward != null && $Object.hasOwnProperty.call(message, "forward"))
+                        object.forward = message.forward;
                     return object;
                 };
 

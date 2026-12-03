@@ -269,10 +269,10 @@ func provideFileStore(db *mongo.Database) *mongostore.FileStore {
 	return mongostore.NewFileStore(db)
 }
 
-func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *imapp.FileService, logger log.Logger, m *metrics.Metrics) *imapp.MessageService {
+func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *imapp.FileService, groups *imgroup.Service, logger log.Logger, m *metrics.Metrics) *imapp.MessageService {
 	return &imapp.MessageService{
 		Producer: producer, Authorizer: authorizer, Attachments: attachments,
-		Metrics: m, Log: log.NewHelper(logger),
+		MemberChecker: groups, Metrics: m, Log: log.NewHelper(logger),
 	}
 }
 

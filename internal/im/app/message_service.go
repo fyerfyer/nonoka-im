@@ -505,7 +505,13 @@ func (s *MessageService) agentOutbox(ctx context.Context, msg *domain.Message) (
 	if domain.ParseTopicType(msg.Topic) == domain.TopicTypeGroup && len(msg.MentionedUserIDs) == 0 {
 		return nil, nil
 	}
-	if s.Bots != nil && s.Bots.Ready() {
+	if s.Bots != nil {
+		if !s.Bots.Ready() {
+			// A cold/failed bot index must not turn every P2P message into an
+			// agent outbox row. Agent triggers are best-effort until the index
+			// is ready; the next matching message will be classified correctly.
+			return nil, nil
+		}
 		trigger, err := s.messageCanTriggerAgent(ctx, msg)
 		if err != nil {
 			s.log().Warnf("bot lookup failed (topic=%s): %v", msg.Topic, err)
