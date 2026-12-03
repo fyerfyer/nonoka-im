@@ -54,6 +54,8 @@ First public release. The Go module path is
   fails closed when the published demo JWT secret is still configured.
 - Username length validation now matches the PostgreSQL `varchar(50)` column
   (3-50 characters) instead of the previous 32-character cap.
+- The demo/scale Kafka health check now has a start period and more retries, so
+  a fresh volume no longer aborts the first `make demo` run.
 
 ### Removed
 

@@ -95,6 +95,8 @@ services:
       interval: 5s
       timeout: 10s
       retries: 20
+      # Fresh volumes spend this long formatting and creating internal topics.
+      start_period: 30s
     networks: [nonoka]
   # One-shot topic bootstrap. kafka-topics is idempotent: it creates missing
   # topics and only ever increases partition counts. Keep KAFKA_IM_PARTITIONS in

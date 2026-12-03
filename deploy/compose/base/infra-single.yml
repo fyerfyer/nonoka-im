@@ -124,7 +124,11 @@ services:
         ]
       interval: 5s
       timeout: 10s
-      retries: 10
+      retries: 20
+      # A fresh volume has to format the log dirs and create internal topics;
+      # 10 failed probes could kill the first `make demo` before the broker
+      # answered.
+      start_period: 30s
 
   # OpenFGA stores authorization tuples in its own PostgreSQL database. The
   # backend auto-bootstraps the local `nonoka-im` store/model when the stack
