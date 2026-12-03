@@ -6,40 +6,57 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-03
+
+First public release. The Go module path is
+`github.com/fyerfyer/nonoka-im`; the reference web app lives in `web/app`.
+
 ### Added
 
-- Open-source contribution, security and release documentation.
-- SDK `Close` is deterministic and bounded; conversation/topic-gap caches are
-  bounded LRUs.
-- Gateway `/healthz` and `/readyz`; optional `OBSERVABILITY_METRICS_TOKEN`.
-- Agent outbox-publish age and dispatch-event age metrics, plus Kafka
-  `traceparent` propagation from the gateway to msgworker spans.
-- `scripts/sdk-import-smoke.sh` / `make test-sdk-import` for external module
-  import verification.
+- Gateway `/healthz` and `/readyz` probes, optional
+  `OBSERVABILITY_METRICS_TOKEN` protection for `/metrics`, and token-gated
+  pprof endpoints.
+- Login/register/refresh and HTTP send rate limits backed by atomic Redis
+  Lua scripts.
+- Agent queue metrics for outbox publish age and dispatch-event age, plus
+  W3C `traceparent` propagation from the gateway through Kafka to msgworker
+  spans.
+- `scripts/sdk-import-smoke.sh` / `make test-sdk-import` to verify that an
+  external module can import the SDK.
+- `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and current
+  architecture, API contract and bot protocol documents.
 
 ### Changed
 
-- Converged the root README and AGENTS guide on the current module path
-  (`github.com/fyerfyer/nonoka-im`) and the modular-monolith + job-worker
-  architecture.
+- Module path migrated to `github.com/fyerfyer/nonoka-im`; SDK and bot SDK
+  install instructions now use `go get`.
+- `msgworker.persist_workers` became `consumer_workers` and
+  `mailbox_queue_size` became `consumer_inflight_per_worker`;
+  `group_batch_timeout` was removed because group batching is opportunistic.
+- Group fan-out now splits recipients into up to `group_fanout_lanes` ordered
+  lanes while preserving per-user `topic_seq` order.
+- The agent replica matrix drains Kafka lag and `agent_runs` between
+  combinations and reports pre/post metric deltas; the earlier 2/4/8 matrix is
+  marked historical and contaminated.
 - CI now checks Go formatting, runs the frontend linter and verifies the SDK
   import path.
-- Agent replica matrix now drains Kafka lag and `agent_runs` between
-  combinations and reports before/after metric deltas.
+- SDK `Close` is deterministic and bounded; conversation and topic-sequence
+  caches are bounded LRUs.
+
+### Fixed
+
+- Clients can no longer publish server-only agent cards or reserved voice
+  messages; media payloads and attachment ownership are validated before
+  Kafka.
+- Group delivery ACKs are rejected for topics the connection never received,
+  preventing receipt spoofing.
+- Weak registration credentials are rejected, and `NONOKA_ENV=production`
+  fails closed when the published demo JWT secret is still configured.
+- Username length validation now matches the PostgreSQL `varchar(50)` column
+  (3-50 characters) instead of the previous 32-character cap.
 
 ### Removed
 
-- Dead Bifrost auth helper and stale `delivery_status` sharding references.
-- Deprecated `msgworker.group_batch_timeout`; renamed consumer worker settings
-  to `consumer_workers` and `consumer_inflight_per_worker`.
-- Obsolete phase/refactor documents moved to `docs/history/`.
-
-## [0.1.0] - TBD
-
-Initial open-source release placeholder. Final contents, date and migration
-notes will be recorded here when the first public tag is cut.
-
-## [1.0.0] - TBD
-
-Reserved for the first stable public API release. No compatibility promise is
-made before this tag.
+- Dead Bifrost auth helper, stale `delivery_status` sharding references, and
+  obsolete phase/refactor documents (historical notes remain in
+  `docs/history/`).
