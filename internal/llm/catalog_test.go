@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -106,7 +107,9 @@ func (allowAuthorizer) SetPlatformAdmin(context.Context, int64, bool) error { re
 func newTestService(t *testing.T) (*Service, *memStore) {
 	t.Helper()
 	store := newMemStore()
-	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"PROVIDER_KEY": "sk-test"}, Config{})
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"PROVIDER_KEY": "sk-test"}, Config{
+		AllowedKeyRefs: []string{"PROVIDER_KEY"},
+	})
 	return svc, store
 }
 
@@ -153,11 +156,14 @@ func TestCreateUpdateDeleteModel(t *testing.T) {
 
 func TestBootstrapSeedsAndResolves(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"PROVIDER_KEY": "sk-test"}, Config{Seed: SeedConfig{
-		Enabled: true, Provider: "deepseek", BaseURL: "https://api.deepseek.com/v1",
-		KeyRef: "PROVIDER_KEY", ModelKey: "deepseek-flash", DisplayName: "DeepSeek Flash",
-		MaxTokensField: domain.MaxTokensFieldMaxTokens, ContextWindow: 1_048_576, MaxOutputTokens: 8192,
-	}})
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"PROVIDER_KEY": "sk-test"}, Config{
+		AllowedKeyRefs: []string{"PROVIDER_KEY"},
+		Seed: SeedConfig{
+			Enabled: true, Provider: "deepseek", BaseURL: "https://api.deepseek.com/v1",
+			KeyRef: "PROVIDER_KEY", ModelKey: "deepseek-flash", DisplayName: "DeepSeek Flash",
+			MaxTokensField: domain.MaxTokensFieldMaxTokens, ContextWindow: 1_048_576, MaxOutputTokens: 8192,
+		},
+	})
 	model, err := svc.Bootstrap(context.Background())
 	if err != nil || model == nil {
 		t.Fatalf("bootstrap: %+v %v", model, err)
@@ -186,7 +192,9 @@ func TestBootstrapSeedsAndResolves(t *testing.T) {
 
 func TestResolveForRunMissingKey(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{}, Config{})
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{}, Config{
+		AllowedKeyRefs: []string{"MISSING_KEY"},
+	})
 	id := uint64(1)
 	store.models[id] = domain.Model{
 		ID: id, ModelKey: "m", Provider: "p", BaseURL: "https://example.com/v1",
@@ -219,5 +227,77 @@ func TestProbeOpenAICompatibleProvider(t *testing.T) {
 	}
 	if !svc.KeyConfigured("PROVIDER_KEY") || svc.KeyConfigured("MISSING") {
 		t.Fatal("KeyConfigured mismatch")
+	}
+}
+
+func TestKeyRefAllowlistRejectsGenericSecrets(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	_, err := svc.CreateModel(ctx, 1, domain.ModelInput{
+		ModelKey: "bad", Provider: "fixture", BaseURL: "https://example.com/v1", KeyRef: "POSTGRES_DSN",
+	})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("generic secret key_ref accepted: %v", err)
+	}
+	created, err := svc.CreateModel(ctx, 1, domain.ModelInput{
+		ModelKey: "ok", Provider: "fixture", BaseURL: "https://example.com/v1", KeyRef: "PROVIDER_KEY",
+	})
+	if err != nil {
+		t.Fatalf("allowed key_ref rejected: %v", err)
+	}
+	badRef := "AGENT_SECRET_KEY"
+	if _, err := svc.UpdateModel(ctx, 1, created.ID, domain.ModelUpdate{KeyRef: &badRef}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("generic secret update accepted: %v", err)
+	}
+	if _, err := svc.Probe(ctx, 1, "fixture", "https://example.com/v1", "POSTGRES_DSN"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("probe with generic secret accepted: %v", err)
+	}
+	if svc.KeyConfigured("POSTGRES_DSN") {
+		t.Fatal("disallowed key_ref reported as configured")
+	}
+}
+
+func TestResolveForRunRejectsLegacyDisallowedKeyRef(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"POSTGRES_DSN": "secret"}, Config{})
+	id := uint64(1)
+	store.models[id] = domain.Model{
+		ID: id, ModelKey: "m", Provider: "p", BaseURL: "https://example.com/v1",
+		KeyRef: "POSTGRES_DSN", MaxTokensField: domain.MaxTokensFieldMaxTokens,
+		Enabled: true, Curated: true,
+	}
+	if _, err := svc.ResolveForRun(context.Background(), 1, int64(id)); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("legacy disallowed key_ref resolved: %v", err)
+	}
+}
+
+func TestBootstrapRejectsDisallowedKeyRef(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{"POSTGRES_DSN": "secret"}, Config{Seed: SeedConfig{
+		Enabled: true, Provider: "deepseek", BaseURL: "https://api.deepseek.com/v1",
+		KeyRef: "POSTGRES_DSN", ModelKey: "deepseek-flash",
+	}})
+	if _, err := svc.Bootstrap(context.Background()); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("bootstrap accepted generic secret key_ref: %v", err)
+	}
+}
+
+func TestConfigFromEnvAllowedKeyRefs(t *testing.T) {
+	t.Setenv("LLM_ALLOWED_KEY_REFS", " DEEPSEEK_API_KEY , CUSTOM_PROVIDER_API_KEY ")
+	cfg := ConfigFromEnv()
+	if got := strings.Join(cfg.AllowedKeyRefs, ","); got != "DEEPSEEK_API_KEY,CUSTOM_PROVIDER_API_KEY" {
+		t.Fatalf("allowed refs = %q", got)
+	}
+	t.Setenv("LLM_ALLOWED_KEY_REFS", "")
+	svc := NewService(newMemStore(), allowAuthorizer{}, StaticKeyResolver{}, ConfigFromEnv())
+	found := false
+	for _, ref := range svc.Config.AllowedKeyRefs {
+		if ref == "DEEPSEEK_API_KEY" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("default allowlist missing DEEPSEEK_API_KEY: %v", svc.Config.AllowedKeyRefs)
 	}
 }

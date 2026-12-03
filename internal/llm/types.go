@@ -40,6 +40,12 @@ type SeedConfig struct {
 // the runtime adapter, not the catalog.
 type Config struct {
 	Seed SeedConfig
+	// AllowedKeyRefs is the explicit allowlist of environment variable names
+	// that key_ref may reference. It prevents a platform admin from pointing a
+	// catalog row at unrelated process secrets (for example POSTGRES_DSN) and
+	// sending them to an arbitrary endpoint. Empty uses
+	// DefaultAllowedKeyRefs.
+	AllowedKeyRefs []string
 }
 
 // ProbeModel is one model returned by a provider's GET /v1/models endpoint.

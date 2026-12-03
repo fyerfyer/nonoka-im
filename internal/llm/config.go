@@ -8,9 +8,29 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
-// ConfigFromEnv builds the catalog configuration from LLM_BOOTSTRAP_* env
-// variables. Secrets are referenced by KeyRef; their values are never read
-// here.
+// DefaultAllowedKeyRefs is the safe provider-credential allowlist used when
+// LLM_ALLOWED_KEY_REFS is unset. Only named provider API keys belong here;
+// generic application secrets (POSTGRES_DSN, AGENT_SECRET_KEY, ...) must never
+// be added.
+var DefaultAllowedKeyRefs = []string{
+	"DEEPSEEK_API_KEY",
+	"OPENAI_API_KEY",
+	"OPENROUTER_API_KEY",
+	"ANTHROPIC_API_KEY",
+	"GEMINI_API_KEY",
+	"MISTRAL_API_KEY",
+	"GROQ_API_KEY",
+	"XAI_API_KEY",
+	"TOGETHER_API_KEY",
+	"FIREWORKS_API_KEY",
+	"AZURE_OPENAI_API_KEY",
+	"PERPLEXITY_API_KEY",
+	"COHERE_API_KEY",
+}
+
+// ConfigFromEnv builds the catalog configuration from LLM_BOOTSTRAP_* and
+// LLM_ALLOWED_KEY_REFS env variables. Secrets are referenced by KeyRef; their
+// values are never read here.
 func ConfigFromEnv() Config {
 	provider := strings.TrimSpace(os.Getenv("LLM_BOOTSTRAP_PROVIDER"))
 	if provider == "" {
@@ -42,7 +62,7 @@ func ConfigFromEnv() Config {
 		InputPricePerMTok:          inputPrice,
 		OutputPricePerMTok:         outputPrice,
 		InputCacheReadPricePerMTok: cacheReadPrice,
-	}}
+	}, AllowedKeyRefs: envList("LLM_ALLOWED_KEY_REFS")}
 }
 
 func defaultContextWindow(provider, modelKey string) int {
@@ -127,4 +147,19 @@ func envBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return v
+}
+
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if value := strings.TrimSpace(part); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
 }

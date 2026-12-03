@@ -90,7 +90,10 @@ func (s *MCPService) Register(ctx context.Context, userID int64, input MCPInput)
 	if err != nil {
 		return nil, err
 	}
-	target := domain.MCPTarget{URL: input.URL, Transport: input.Transport, AuthType: input.AuthType, Credential: plain}
+	target := domain.MCPTarget{
+		URL: input.URL, Transport: input.Transport, AuthType: input.AuthType,
+		Credential: plain, Visibility: input.Visibility,
+	}
 	discovered, err := s.Discovery.Discover(ctx, target)
 	if err != nil {
 		return nil, err
@@ -139,7 +142,8 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	if err := normalizeMCPInput(&input); err != nil {
 		return nil, err
 	}
-	changedConnection := input.URL != server.URL || input.AuthType != server.AuthType || input.Credential != ""
+	changedConnection := input.URL != server.URL || input.Transport != server.Transport ||
+		input.AuthType != server.AuthType || input.Credential != ""
 	plain := input.Credential
 	if input.Credential == "" && input.AuthType == server.AuthType {
 		if server.CredentialEnc != "" {
@@ -156,11 +160,24 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 			return nil, err
 		}
 	}
-	if input.Visibility != server.Visibility && input.Visibility != domain.VisibilityPrivate {
-		server.ReviewStatus = domain.ReviewPending
+	// Review policy: private servers never need platform review. Any
+	// connection-affecting edit to a shared/public server (URL, transport,
+	// auth type, credential) or a visibility change invalidates the previous
+	// approval. Metadata-only edits keep the current review state so approved
+	// servers do not churn. Pending/rejected servers stay disabled until an
+	// admin approves them again.
+	review := server.ReviewStatus
+	switch {
+	case input.Visibility == domain.VisibilityPrivate:
+		review = domain.ReviewApproved
+	case changedConnection || server.Visibility == domain.VisibilityPrivate || input.Visibility != server.Visibility:
+		review = domain.ReviewPending
+	case review == "":
+		review = domain.ReviewPending
 	}
-	if input.Visibility == domain.VisibilityPrivate {
-		server.ReviewStatus = domain.ReviewApproved
+	enabled := input.Enabled
+	if input.Visibility != domain.VisibilityPrivate && review != domain.ReviewApproved {
+		enabled = false
 	}
 	server.Name = input.Name
 	server.DisplayName = input.DisplayName
@@ -169,7 +186,13 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	server.URL = input.URL
 	server.AuthType = input.AuthType
 	server.Visibility = input.Visibility
-	server.Enabled = input.Enabled
+	server.Enabled = enabled
+	server.ReviewStatus = review
+	if review != domain.ReviewApproved {
+		server.ReviewReason = ""
+		server.ReviewBy = 0
+		server.ReviewAt = nil
+	}
 	if sealed != "" {
 		server.CredentialEnc = sealed
 	}
@@ -211,6 +234,12 @@ func (s *MCPService) SetStatus(ctx context.Context, userID int64, id uint64, ena
 	}
 	if !s.canManage(ctx, userID, server) {
 		return ErrForbidden
+	}
+	// A pending/rejected shared or public server must be re-reviewed before it
+	// can be enabled again. Otherwise the owner could re-enable a server whose
+	// connection changed while review was still pending.
+	if enabled && server.Visibility != domain.VisibilityPrivate && server.ReviewStatus != domain.ReviewApproved {
+		return fmt.Errorf("%w: mcp server %q must be approved before it can be enabled", ErrForbidden, server.Name)
 	}
 	if err := s.Store.SetServerEnabled(ctx, id, enabled); err != nil {
 		return err
@@ -525,7 +554,10 @@ func normalizeMCPInput(input *MCPInput) error {
 }
 
 func mcpTarget(server *domain.MCPServer, plain string) domain.MCPTarget {
-	return domain.MCPTarget{URL: server.URL, Transport: server.Transport, AuthType: server.AuthType, Credential: plain}
+	return domain.MCPTarget{
+		URL: server.URL, Transport: server.Transport, AuthType: server.AuthType,
+		Credential: plain, Visibility: server.Visibility,
+	}
 }
 
 func healthForError(err error) string {

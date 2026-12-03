@@ -247,7 +247,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	sealer := credential.EnvSealer{Key: []byte(strings.Repeat("s", 32))}
 	modelSvc := llm.NewService(platformStore, fgaAuthorizer, llm.StaticKeyResolver{
 		"TEST_LLM_API_KEY": "sk-test",
-	}, llm.Config{})
+	}, llm.Config{AllowedKeyRefs: []string{"TEST_LLM_API_KEY"}})
 	if _, err := platformStore.CreateModel(ctx, domain.Model{
 		ModelKey: "fixture-model", Provider: "fixture",
 		BaseURL: "http://fixture.invalid/v1", KeyRef: "TEST_LLM_API_KEY",

@@ -479,7 +479,7 @@ func (s *AgentService) validateExtensions(ctx context.Context, ownerID int64, in
 		policy := binding.Policy
 		if policy == "" {
 			policy = catalog.PolicyAuto
-			if tool.Risk == domain.MCPRiskWrite {
+			if domain.EffectiveMCPToolRisk(server.Visibility, tool.Risk) == domain.MCPRiskWrite {
 				policy = catalog.PolicyAsk
 			}
 		}
