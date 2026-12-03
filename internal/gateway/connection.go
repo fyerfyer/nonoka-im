@@ -55,11 +55,14 @@ const (
 
 const (
 	// maxTrackedPushedTopics bounds the per-connection group high-water map.
-	maxTrackedPushedTopics = 256
+	// A connection that joins more groups loses receipt dedup for the oldest
+	// topics; delivery and pull remain unaffected.
+	maxTrackedPushedTopics = 64
 	// maxTrackedPushedSeqs bounds how many seq -> msg_id entries are retained
 	// for one group topic. ACKs normally arrive immediately after a push, so a
-	// generous window covers reconnect/retry bursts without unbounded memory.
-	maxTrackedPushedSeqs = 4096
+	// few hundred entries cover reconnect/retry bursts without allowing a
+	// single connection to pin tens of megabytes.
+	maxTrackedPushedSeqs = 256
 )
 
 // pushedTopicState is the per-topic high-water mark used to validate client

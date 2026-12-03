@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/envguard"
 	"github.com/fyerfyer/nonoka-im/internal/gateway"
 	"github.com/fyerfyer/nonoka-im/internal/llm"
 	"github.com/fyerfyer/nonoka-im/internal/logging"
@@ -152,8 +153,19 @@ func productionConfigViolations(bc *conf.Bootstrap, getenv func(string) string) 
 	if !envTruthy(getenv("OBSERVABILITY_PPROF_DISABLED")) && strings.TrimSpace(getenv("OBSERVABILITY_PPROF_TOKEN")) == "" {
 		issues = append(issues, "pprof is enabled without OBSERVABILITY_PPROF_TOKEN; set the token or OBSERVABILITY_PPROF_DISABLED=1")
 	}
-	if strings.TrimSpace(getenv("INTERNAL_PUSH_TOKEN")) == "" {
+	if token := strings.TrimSpace(getenv("INTERNAL_PUSH_TOKEN")); token == "" {
 		issues = append(issues, "INTERNAL_PUSH_TOKEN is empty; internal push RPCs would be unauthenticated/disabled")
+	} else if envguard.Weak(token) {
+		issues = append(issues, "INTERNAL_PUSH_TOKEN is a published demo/weak value")
+	}
+	// Bot send credentials are verified by the gateway even though the agent
+	// worker issues them. A missing value disables that feature; a published
+	// demo value must never be accepted in production.
+	if secret := strings.TrimSpace(getenv("AGENT_WORKER_JWT_SECRET")); secret != "" && envguard.Weak(secret) {
+		issues = append(issues, "AGENT_WORKER_JWT_SECRET is a published demo/weak value")
+	}
+	if secret := strings.TrimSpace(getenv("AGENT_SECRET_KEY")); secret != "" && envguard.Weak(secret) {
+		issues = append(issues, "AGENT_SECRET_KEY is a published demo/weak value")
 	}
 	return issues
 }

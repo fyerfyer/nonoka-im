@@ -92,6 +92,16 @@ func TestProductionConfigViolationsPPROFTokenOrDisable(t *testing.T) {
 	}
 }
 
+func TestProductionConfigViolationsRejectWeakSharedSecrets(t *testing.T) {
+	env := safeProductionEnv()
+	env["INTERNAL_PUSH_TOKEN"] = "nonoka-local-internal-push-token"
+	env["AGENT_WORKER_JWT_SECRET"] = "nonoka-local-agent-worker-jwt-secret-change-me"
+	issues := productionConfigViolations(safeProductionConfig(), envGetter(env))
+	if !hasIssue(issues, "INTERNAL_PUSH_TOKEN") || !hasIssue(issues, "AGENT_WORKER_JWT_SECRET") {
+		t.Fatalf("weak shared secrets not rejected: %v", issues)
+	}
+}
+
 func TestConfigFilesDefineGatewayAdmission(t *testing.T) {
 	files := []string{
 		"config.yaml",

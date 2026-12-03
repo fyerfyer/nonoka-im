@@ -103,11 +103,13 @@ Shared values that every replica must agree on:
   idempotently to OpenFGA on gateway startup.
 - `NONOKA_ENV=production` makes the gateway fail closed when `auth.jwt_secret`
   is still one of the published demo values; set a random 32+ byte secret in
-  YAML or via `${ENV}` interpolation first. The same profile makes
-  `agent-worker`, `bot-worker` and `msgworker` reject the published demo or
-  weak values for `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`,
-  `BOT_SECRET_KEY` and `INTERNAL_PUSH_TOKEN`; local/demo mode only logs a
-  warning and keeps the intentional Compose defaults working.
+  YAML or via `${ENV}` interpolation first. It also rejects published demo
+  values for `INTERNAL_PUSH_TOKEN`, `AGENT_WORKER_JWT_SECRET` and
+  `AGENT_SECRET_KEY` when present, and requires non-empty WebSocket origins
+  plus protected/disabled pprof. The same profile makes `agent-worker`,
+  `bot-worker` and `msgworker` reject the published demo or weak values for
+  their shared secrets; local/demo mode only logs a warning and keeps the
+  intentional Compose defaults working.
 
 Redis supports `single`, `sentinel` and `cluster` through `data.redis.mode`.
 Use `noeviction`-style policies for session/sequence keys; MongoDB is the
@@ -180,10 +182,12 @@ hosts, replication factors or write concerns.
   TTL. Deleting MongoDB rows does not shrink a Meilisearch index synchronously;
   the command enqueues durable delete tasks for the index relay.
 - WebSocket message rate limits are per connection. The gateway also enforces
-  connection caps per account; the exact keys are documented in the gateway
-  configuration reference (`gateway.*`). A user with many devices still adds
-  up message budget across connections; account-level message quotas and
-  ingress policy remain the responsibility of the identity/ingress layer.
+  `gateway.max_connections` (per gateway), `gateway.max_devices_per_user`
+  (account-level across gateways, Redis-backed), `gateway.auth_timeout`
+  (unauthenticated sockets), and `gateway.ack_rate_limit` for ACK/read-receipt/
+  pull traffic. A user with many devices still adds up message budget across
+  connections; account-level message quotas and ingress policy remain the
+  responsibility of the identity/ingress layer.
 - File and media upload/download, bot runtime routes and `/v1/admin/gateways`
   are hand-written handlers and are not present in the generated
   `openapi.yaml`; use [`docs/api-contract.md`](api-contract.md) as the route
