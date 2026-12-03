@@ -155,7 +155,13 @@ test-sdk:
 .PHONY: test-race
 # run concurrency-sensitive packages with the race detector
 test-race:
-	@go test -p 1 -race ./internal/httpapi/... ./internal/server/... ./internal/realtime/... ./internal/gateway/... ./internal/kafka/... ./internal/im/app/... ./internal/agent/... ./pkg/sdk/... -count=1 -timeout 300s
+	@go test -p 1 -race \
+		./internal/httpapi/... ./internal/server/... ./internal/realtime/... \
+		./internal/gateway/... ./internal/kafka/... \
+		./internal/im/app/... ./internal/im/consumer/... ./internal/im/storage/mongo/... \
+		./internal/im/seq/... ./internal/im/group/... \
+		./internal/data/... ./internal/service/... ./internal/bot/... ./internal/agent/... \
+		./pkg/sdk/... -count=1 -timeout 600s
 
 .PHONY: test-unit
 # run unit tests (still uses real test infrastructure where a test requires it)
@@ -171,51 +177,16 @@ test-reliability:
 	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAgentRun_|TestAgentApproval_|TestMsgWorker_BotRecipients|TestAgentDelete' -count=1 -timeout 240s
 
 .PHONY: test
-# run all integration tests (start deps, run tests by group, cleanup)
+# run all integration tests once against the real test stack, then clean up
 test: test-deps-up
 	@$(MAKE) test-arch || { $(MAKE) test-deps-down; exit 1; }
 	@$(MAKE) test-unit || { $(MAKE) test-deps-down; exit 1; }
 	@$(MAKE) test-race || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
-	@echo "=== Running Auth Tests               ==="
+	@echo "=== Running Full Integration Suite    ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAuth|TestAuthz|TestSecurity' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Gateway Tests            ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_' -skip 'TestGateway_(Concurrent|Kafka|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Gateway Concurrent Tests ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_(Concurrent|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Kafka Tests              ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_Kafka|TestKafkaConsumer_' -count=1 -timeout 300s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Agent Tests              ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestAgent' -count=1 -timeout 240s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Reliability Tests        ==="
-	@echo "========================================"
-	@$(MAKE) test-reliability || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running Platform Tests           ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestQuota|TestAudit|TestFile|TestAgentModel' -count=1 -timeout 300s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running External Bot Tests       ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestBotAPI_|TestBotDelivery_' -count=1 -timeout 120s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== Running IM Core + SDK Tests      ==="
-	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestMsgWorker|TestStorage|TestMessageSearch|TestSDK|TestSeq_|TestBatchPushMessages|TestGroupAck|TestGroupBatch|TestConversation|TestFileShare|TestPersistentGroupMemberService|TestIMRetention' -count=1 -timeout 600s || { $(MAKE) test-deps-down; exit 1; }
-	@echo "\n========================================"
-	@echo "=== All tests passed!                ==="
-	@echo "========================================"
-	@$(MAKE) test-deps-down
+	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout 20m; \
+	status=$$?; $(MAKE) test-deps-down; exit $$status
 
 .PHONY: loadtest
 # build the WebSocket load generator (bin/loadtest)
@@ -227,10 +198,18 @@ loadtest:
 perf-baseline: loadtest
 	@./scripts/loadtest-baseline.sh
 
-.PHONY: build
-# build
+.PHONY: build tools
+# build production binaries into bin/
 build:
-	mkdir -p bin/ && go build -ldflags "-X main.Version=$(VERSION)" -o ./bin/ ./...
+	@mkdir -p bin/
+	@go build -ldflags "-X main.Version=$(VERSION)" -o ./bin/ \
+		./cmd/nonoka-im ./cmd/msgworker ./cmd/agent-worker ./cmd/bot-worker ./cmd/nonoka-migrate
+
+# build developer/benchmark tools into bin/
+tools:
+	@mkdir -p bin/
+	@go build -o ./bin/ \
+		./test/loadtest ./cmd/agent-load ./cmd/agent-bench ./cmd/mongo-bench
 
 .PHONY: compose-config
 # validate every compose wrapper and standalone topology without starting containers
@@ -239,7 +218,8 @@ compose-config:
 	for f in docker-compose.yml docker-compose.scale.yml docker-compose.cluster.yml docker-compose.test.yml; do \
 		echo "==> $$f"; docker compose -f $$f config --quiet; \
 	done; \
-	for f in deploy/compose/demo.yml deploy/compose/scale.yml deploy/compose/cluster.yml deploy/compose/test.yml; do \
+	for f in deploy/compose/demo.yml deploy/compose/scale.yml deploy/compose/cluster.yml deploy/compose/test.yml \
+		deploy/compose/kafka-ha.yml deploy/compose/redis-sentinel.yml deploy/compose/mongo-sharded.yml; do \
 		echo "==> $$f"; docker compose -f $$f config --quiet; \
 	done; \
 	echo "==> docker-compose.scale.yml (pgbouncer profile)"; \
@@ -313,6 +293,11 @@ generate:
 check-wire:
 	@go generate ./cmd/nonoka-im
 	@git diff --exit-code -- cmd/nonoka-im/wire_gen.go
+
+.PHONY: check-mod
+# fail when go.mod/go.sum would change after go mod tidy (Go 1.23+)
+check-mod:
+	@go mod tidy -diff
 
 .PHONY: vulncheck
 # optional vulnerability scan; not part of the default CI gate (network + time)

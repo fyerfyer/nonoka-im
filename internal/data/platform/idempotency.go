@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fyerfyer/nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -35,7 +35,7 @@ type IdempotencyStore struct {
 
 func NewIdempotencyStore(db *gorm.DB) *IdempotencyStore { return &IdempotencyStore{db: db} }
 
-var _ httpapi.IdempotencyStore = (*IdempotencyStore)(nil)
+var _ biz.IdempotencyStore = (*IdempotencyStore)(nil)
 
 const defaultIdempotencyTTL = 24 * time.Hour
 
@@ -51,12 +51,12 @@ func (s *IdempotencyStore) ttl() time.Duration {
 // Begin inserts a new in-progress key or returns the existing record. An
 // abandoned in-progress row can be taken over after its lock expires, and a
 // record past its retention TTL is treated as absent.
-func (s *IdempotencyStore) Begin(ctx context.Context, userID int64, key, fingerprint string, lockUntil time.Time) (httpapi.IdempotencyRecord, bool, error) {
+func (s *IdempotencyStore) Begin(ctx context.Context, userID int64, key, fingerprint string, lockUntil time.Time) (biz.IdempotencyRecord, bool, error) {
 	// Opportunistic cleanup keeps the table bounded without a dedicated cron.
 	if idempotencyPruneCounter.Add(1)%256 == 0 {
 		_, _ = s.PruneExpired(ctx, time.Now(), 500)
 	}
-	var out httpapi.IdempotencyRecord
+	var out biz.IdempotencyRecord
 	acquired := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
@@ -84,7 +84,7 @@ func (s *IdempotencyStore) Begin(ctx context.Context, userID int64, key, fingerp
 		}
 		expired := existing.ExpiresAt != nil && existing.ExpiresAt.Before(now)
 		if !expired {
-			out = httpapi.IdempotencyRecord{
+			out = biz.IdempotencyRecord{
 				Status: existing.Status, Fingerprint: existing.Fingerprint,
 				ResponseCode: existing.ResponseCode, ResponseBody: []byte(existing.ResponseBody),
 			}
@@ -102,7 +102,7 @@ func (s *IdempotencyStore) Begin(ctx context.Context, userID int64, key, fingerp
 				return err
 			}
 			acquired = true
-			out = httpapi.IdempotencyRecord{Status: "in_progress", Fingerprint: fingerprint}
+			out = biz.IdempotencyRecord{Status: "in_progress", Fingerprint: fingerprint}
 		}
 		return nil
 	})

@@ -30,6 +30,7 @@ Contents:
 | `AGENT_REFACTOR.md` | Agent platform refactor plan, including the removal of the old Bifrost gateway and the direct-provider migration. |
 | `agent-concurrency-2026-12.md` | Agent queue/claim concurrency lab notes and probe baseline. |
 | `im-hardening-2026-12.md` | IM correctness/durability hardening review and the scale gate that followed it. |
+| `performance-report-2026-06.md` | June 2026 single-node load-test baseline, moved here from `test/loadtest/` because it is superseded by the 2026-11 report. |
 
 Phase-specific plans (`REFACTOR.md`, `docs/TODO.md`) were removed once their
 work landed; use `AGENTS.md` and the current docs above for the architecture.

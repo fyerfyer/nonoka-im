@@ -137,13 +137,15 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `make init` — 安装 protoc 插件 / kratos / wire。
 - `make api` / `make config` — 改 proto 后重新生成（`api/**` / `internal/**`）；前端 proto 用 `pnpm proto:gen`（在 `web/app/`）。
 - `make generate` — `go generate ./...`（含 wire）+ `go mod tidy`。**改了 wire 注入后必须跑。**
-- `make build` — 构建全部到 `bin/`。
-- 无 lint target，CI 只跑 `go vet ./...`；格式用 gofmt。前端：`pnpm lint` / `pnpm format`。
+- `make build` — 只构建生产二进制（`nonoka-im`、`msgworker`、`agent-worker`、`bot-worker`、`nonoka-migrate`）到 `bin/`。
+- `make tools` — 构建开发/压测工具（`test/loadtest`、`agent-load`、`agent-bench`、`mongo-bench`）到 `bin/`。
+- 无 lint target；CI 跑 gofmt、`go mod tidy -diff`、`make compose-config`、wire 校验、架构/集成/race/release-gate 测试，并单独跑 `go vet ./...`。前端：`pnpm lint` / `pnpm format`，CI 还会校验 `pnpm proto:gen` 生成物无 diff。
 
 ## 配置文件（configs/）
 
 - `config.yaml` — 本地开发默认（HTTP 8000 / gRPC 9002，直连本机基础设施）。
-- `config.test.yaml` — 集成测试（18000/19000，连测试容器端口）。
+- `config.local-infra.yaml` — 本机二进制直连 demo 基础设施容器（PostgreSQL 5432、Redis 6380、MongoDB rs0 27017、Kafka 9092；搜索用 MongoDB）。
+- `config.test.yaml` — 双网关/手动联调配置（18000/19000）；`make test` 的集成测试直接按 `docker-compose.test.yml` 端口连接，不加载该 YAML。
 - `config.test.gateway1/2.yaml` — 双网关测试。
 - `config.docker.yaml` — demo 容器内挂载；`config.scale.yaml` + `nginx-scale.conf` — scale demo。
 
@@ -154,9 +156,9 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 **所有功能改动必须通过 `docker-compose.test.yml` 启动的真实基础设施（PostgreSQL、Redis、MongoDB、Kafka、OpenFGA）做集成测试，不允许只用 mock / 单元测试充数。**
 
 ```bash
-make test            # 一键：起测试依赖 → 分组跑全部集成测试 → 自动清理
+make test            # 一键：起依赖 → 架构/单元/race → 一次性跑 test/integration + test/loadtest → 清理
 make test-deps-up    # 只起依赖（postgres:5433 redis:6380 mongo:27018 kafka:9092 openfga:8081 meilisearch:7700）
-make test-auth / test-gateway / test-gateway-concurrent / test-kafka   # 分组跑
+make test-auth / test-gateway / test-gateway-concurrent / test-kafka   # 按需跑较小的分组
 make test-release-gate # 发布前 claim/sweeper/outbox/shutdown/search 门禁
 make search-reindex  # 从 MongoDB 重建可选 Meilisearch 索引
 make test-deps-down  # 清理
@@ -166,7 +168,7 @@ make test-deps-down  # 清理
 
 ### AI / agent 相关测试
 
-agent 相关功能使用真实 LLM 测试：API Key 从项目根目录 `.env` 的 `DEEPSEEK_API_KEY` 读取（OpenAI 兼容接口，默认模型 DeepSeek）。agent 实连测试在 `test/agentlive/`。真实公网 MCP（DeepWiki/Context7）测试用 `NONOKA_MCP_LIVE=1` 开启，`TestDeepSeekCallsExternalMCPTool` 同时需要 `NONOKA_AGENT_LIVE=1`。**不要把 key 写进代码或提交 `.env`。**
+默认的 `make test` / CI 不调用真实模型；它们用 fake runtime 覆盖 Agent 编排。真实 LLM 测试是 opt-in：`test/agentlive/` 需要 `NONOKA_AGENT_LIVE=1`（或直接 provider 测试的 `NONOKA_LLM_LIVE=1`），并从项目根目录 `.env` 读取 `DEEPSEEK_API_KEY`（OpenAI 兼容接口，默认模型 DeepSeek）。真实公网 MCP（DeepWiki/Context7）测试用 `NONOKA_MCP_LIVE=1` 开启，`TestDeepSeekCallsExternalMCPTool` 同时需要 `NONOKA_AGENT_LIVE=1`。**不要把 key 写进代码或提交 `.env`。**
 
 ## 新功能开发流程（必须遵守）
 

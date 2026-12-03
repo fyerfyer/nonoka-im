@@ -9,21 +9,23 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 )
 
 type memoryIdem struct {
 	mu      sync.Mutex
-	records map[string]IdempotencyRecord
+	records map[string]biz.IdempotencyRecord
 }
 
-func (m *memoryIdem) Begin(_ context.Context, userID int64, key, fingerprint string, lockUntil time.Time) (IdempotencyRecord, bool, error) {
+func (m *memoryIdem) Begin(_ context.Context, userID int64, key, fingerprint string, lockUntil time.Time) (biz.IdempotencyRecord, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := key
 	rec, ok := m.records[id]
 	if !ok {
-		m.records[id] = IdempotencyRecord{Status: "in_progress", Fingerprint: fingerprint, LockedUntil: lockUntil}
-		return IdempotencyRecord{}, true, nil
+		m.records[id] = biz.IdempotencyRecord{Status: "in_progress", Fingerprint: fingerprint, LockedUntil: lockUntil}
+		return biz.IdempotencyRecord{}, true, nil
 	}
 	return rec, false, nil
 }
@@ -31,7 +33,7 @@ func (m *memoryIdem) Begin(_ context.Context, userID int64, key, fingerprint str
 func (m *memoryIdem) Complete(_ context.Context, userID int64, key, fingerprint string, code int, body []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.records[key] = IdempotencyRecord{Status: "completed", Fingerprint: fingerprint, ResponseCode: code, ResponseBody: body}
+	m.records[key] = biz.IdempotencyRecord{Status: "completed", Fingerprint: fingerprint, ResponseCode: code, ResponseBody: body}
 	return nil
 }
 
@@ -48,7 +50,7 @@ func (m *memoryIdem) Refresh(_ context.Context, userID int64, key, fingerprint s
 }
 
 func TestIdempotencyReplaysCompletedResponse(t *testing.T) {
-	store := &memoryIdem{records: map[string]IdempotencyRecord{}}
+	store := &memoryIdem{records: map[string]biz.IdempotencyRecord{}}
 	idem := &Idempotency{Store: store, LockTTL: time.Minute}
 	ctx := context.Background()
 	calls := 0
@@ -79,7 +81,7 @@ func TestIdempotencyReplaysCompletedResponse(t *testing.T) {
 }
 
 func TestIdempotencyRejectsDifferentFingerprint(t *testing.T) {
-	store := &memoryIdem{records: map[string]IdempotencyRecord{}}
+	store := &memoryIdem{records: map[string]biz.IdempotencyRecord{}}
 	idem := &Idempotency{Store: store, LockTTL: time.Minute}
 	ctx := context.Background()
 	run := func(body string) *httptest.ResponseRecorder {
@@ -99,7 +101,7 @@ func TestIdempotencyRejectsDifferentFingerprint(t *testing.T) {
 }
 
 func TestIdempotencyFingerprintIncludesQuery(t *testing.T) {
-	store := &memoryIdem{records: map[string]IdempotencyRecord{}}
+	store := &memoryIdem{records: map[string]biz.IdempotencyRecord{}}
 	idem := &Idempotency{Store: store, LockTTL: time.Minute}
 	ctx := context.Background()
 	run := func(query string) *httptest.ResponseRecorder {
@@ -119,7 +121,7 @@ func TestIdempotencyFingerprintIncludesQuery(t *testing.T) {
 }
 
 func TestIdempotencyInProgressConflict(t *testing.T) {
-	store := &memoryIdem{records: map[string]IdempotencyRecord{
+	store := &memoryIdem{records: map[string]biz.IdempotencyRecord{
 		"key-3": {Status: "in_progress", Fingerprint: "", LockedUntil: time.Now().Add(time.Minute)},
 	}}
 	idem := &Idempotency{Store: store, LockTTL: time.Minute}

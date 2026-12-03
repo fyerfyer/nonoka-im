@@ -11,167 +11,264 @@ import (
 	"testing"
 )
 
-// packageDeps returns the transitive import graph of one package.
-func packageDeps(t *testing.T, pkg string) []string {
-	t.Helper()
-	cmd := exec.Command("go", "list", "-deps", pkg)
-	cmd.Dir = repoRoot(t)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list -deps %s: %v", pkg, err)
-	}
-	return strings.Fields(string(out))
+const module = "github.com/fyerfyer/nonoka-im"
+
+// dependencyRule is one row of the architecture matrix. A package must not
+// import any forbidden prefix, either directly (direct=true) or anywhere in
+// its transitive dependency graph.
+type dependencyRule struct {
+	name      string
+	packages  []string
+	forbidden []string
+	direct    bool
+	reason    string
 }
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("go.mod not found")
-		}
-		dir = parent
-	}
+// dependencyMatrix is the authoritative list of forbidden dependency edges.
+// Keep entries grouped by the layer that owns the boundary, and prefer
+// transitive checks unless a legitimate deep dependency would make the rule
+// meaningless.
+var dependencyMatrix = []dependencyRule{
+	{
+		name: "service/no-storage-or-gateway",
+		packages: []string{
+			module + "/internal/service",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+			module + "/internal/im/storage",
+			module + "/internal/im/consumer",
+			module + "/internal/im/push",
+			module + "/internal/gateway",
+			module + "/internal/agent/eino",
+			module + "/internal/agent/mcp",
+			module + "/internal/agent/tools/builtin",
+			module + "/internal/bot/delivery",
+			module + "/internal/bot/stream",
+		},
+		reason: "transport adapters convert DTOs and call app/biz; storage, gateway internals and runtime adapters belong below them. Generated api/* protos are the service's DTO layer and are intentionally allowed.",
+	},
+	{
+		name: "agent-app/no-adapters",
+		packages: []string{
+			module + "/internal/agent/app/...",
+		},
+		// internal/realtime is the shared run-stream contract (RunEvent,
+		// RunEventSink), not a storage/transport adapter, so it is allowed.
+		forbidden: []string{
+			module + "/internal/agent/eino",
+			module + "/internal/agent/adapters",
+			module + "/internal/agent/bootstrap",
+			module + "/internal/agent/executor",
+			module + "/internal/agent/worker",
+			module + "/internal/agent/store",
+			module + "/internal/agent/runtimecache",
+			module + "/internal/agent/tools/builtin",
+			module + "/internal/agent/mcp",
+			module + "/internal/data",
+			module + "/internal/im/storage",
+			module + "/internal/service",
+			module + "/internal/gateway",
+			module + "/internal/httpapi",
+		},
+		reason: "agent usecases depend on domain/port contracts; Eino, MCP, storage and transport adapters implement those contracts.",
+	},
+	{
+		name: "agent-app/no-generated-api",
+		packages: []string{
+			module + "/internal/agent/app/...",
+		},
+		forbidden: []string{
+			module + "/api",
+		},
+		direct: true,
+		reason: "agent usecases exchange domain/port types, not wire DTOs. Transitive proto imports via the shared realtime contract are allowed.",
+	},
+	{
+		name: "im-app/no-adapters",
+		packages: []string{
+			module + "/internal/im/app",
+		},
+		forbidden: []string{
+			module + "/internal/im/storage",
+			module + "/internal/im/consumer",
+			module + "/internal/im/push",
+			module + "/internal/data",
+			module + "/internal/authz",
+			module + "/internal/service",
+			module + "/internal/gateway",
+			module + "/internal/httpapi",
+		},
+		reason: "IM usecases own sequencing and fan-out decisions; Mongo, Kafka, push and authorization are adapters.",
+	},
+	{
+		name: "gateway/no-storage",
+		packages: []string{
+			module + "/internal/gateway",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+			module + "/internal/im/storage",
+			module + "/internal/service",
+		},
+		reason: "the WebSocket gateway routes messages through im/app ports and must not read storage directly.",
+	},
+	{
+		name: "data/no-transport",
+		packages: []string{
+			module + "/internal/data/...",
+		},
+		forbidden: []string{
+			module + "/internal/httpapi",
+			module + "/internal/service",
+			module + "/internal/gateway",
+			module + "/api",
+		},
+		reason: "repositories implement domain/port interfaces and must not depend on HTTP, generated API types or gateway code.",
+	},
+	{
+		name: "domain/pure",
+		packages: []string{
+			module + "/internal/agent/domain",
+			module + "/internal/im/domain",
+			module + "/internal/bot/domain",
+		},
+		forbidden: []string{
+			"gorm.io",
+			"go.mongodb.org/mongo-driver",
+			"cloudwego/eino",
+			"net/http",
+			module + "/api",
+			module + "/internal/data",
+			module + "/internal/service",
+			module + "/internal/gateway",
+			module + "/internal/agent/app",
+			module + "/internal/agent/eino",
+			module + "/internal/im/storage",
+			module + "/internal/realtime",
+		},
+		reason: "domain entities are pure: no ORM/driver/runtime/transport/framework types.",
+	},
+	{
+		name: "agent-port/pure",
+		packages: []string{
+			module + "/internal/agent/port",
+		},
+		forbidden: []string{
+			"gorm.io",
+			"go.mongodb.org/mongo-driver",
+			"cloudwego/eino",
+			"net/http",
+			module + "/api",
+			module + "/internal/data",
+			module + "/internal/agent/eino",
+			module + "/internal/service",
+		},
+		reason: "runtime ports are owned by the application and stay adapter-agnostic.",
+	},
+	{
+		name: "realtime/shared-contract",
+		packages: []string{
+			module + "/internal/realtime",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+			module + "/internal/im/storage",
+			module + "/internal/service",
+			module + "/internal/gateway",
+		},
+		reason: "the shared realtime contract is imported by both IM and agent workers; it must not pull storage or transport adapters into either side.",
+	},
+	{
+		name: "messaging/contracts-only",
+		packages: []string{
+			module + "/internal/messaging",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+			module + "/internal/im/storage",
+			module + "/internal/msgworker",
+		},
+		reason: "the messaging root package holds cross-service DTOs; adapters live in messaging/* subpackages.",
+	},
+	{
+		name: "bot-app/no-adapters",
+		packages: []string{
+			module + "/internal/bot/app",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+			module + "/internal/bot/adapters",
+			module + "/internal/bot/delivery",
+			module + "/internal/bot/stream",
+			module + "/internal/service",
+			"gorm.io",
+			"go.mongodb.org/mongo-driver",
+		},
+		reason: "bot usecases depend on ports; HTTP webhook delivery and Redis streams are adapters.",
+	},
+	{
+		name: "llm/no-adapters",
+		packages: []string{
+			module + "/internal/llm",
+		},
+		forbidden: []string{
+			module + "/internal/agent/eino",
+			module + "/internal/data",
+			module + "/internal/service",
+		},
+		reason: "model catalog and endpoint resolution are platform usecases, not runtime or transport adapters.",
+	},
+	{
+		name: "agent-skillspec/pure",
+		packages: []string{
+			module + "/internal/agent/skillspec",
+		},
+		forbidden: []string{
+			module + "/internal/agent/eino",
+			module + "/internal/data",
+			"gorm.io",
+			"go.mongodb.org/mongo-driver",
+			"net/http",
+		},
+		reason: "SKILL.md parsing/validation is a pure library.",
+	},
+	{
+		name: "agent-bootstrap/no-data",
+		packages: []string{
+			module + "/internal/agent/bootstrap",
+		},
+		forbidden: []string{
+			module + "/internal/data",
+		},
+		reason: "bootstrap seeds catalogs through ports; it must not reach into repository implementations.",
+	},
+	{
+		name: "agent-data/no-im-data",
+		packages: []string{
+			module + "/internal/data/agent",
+		},
+		forbidden: []string{
+			module + "/internal/data/im",
+		},
+		reason: "data subdomains stay independent and share domain/port types instead of importing each other's stores.",
+	},
 }
 
-func assertNoDeps(t *testing.T, pkg string, forbidden ...string) {
-	t.Helper()
-	deps := packageDeps(t, pkg)
-	for _, dep := range deps {
-		for _, prefix := range forbidden {
-			if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
-				t.Errorf("%s must not depend on %s (found %s)", pkg, prefix, dep)
+func TestDependencyMatrix(t *testing.T) {
+	for _, rule := range dependencyMatrix {
+		rule := rule
+		t.Run(rule.name, func(t *testing.T) {
+			if rule.reason == "" {
+				t.Fatalf("architecture rule %q has no rationale", rule.name)
 			}
-		}
+			for _, pkg := range expandPackages(t, rule.packages) {
+				assertNoDeps(t, pkg, rule.direct, rule.name, rule.forbidden...)
+			}
+		})
 	}
 }
 
-func TestServiceDoesNotDependOnInfrastructure(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/service",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		"github.com/fyerfyer/nonoka-im/internal/filestore",
-		"github.com/fyerfyer/nonoka-im/internal/gateway",
-	)
-}
-
-func TestAgentAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/app",
-		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		"github.com/fyerfyer/nonoka-im/internal/filestore",
-		"github.com/fyerfyer/nonoka-im/internal/authz",
-	)
-}
-
-func TestPureDomains(t *testing.T) {
-	forbidden := []string{
-		"gorm.io/gorm",
-		"go.mongodb.org/mongo-driver",
-		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
-		"github.com/fyerfyer/nonoka-im/api/im/v1",
-		"net/http",
-	}
-	for _, pkg := range []string{
-		"github.com/fyerfyer/nonoka-im/internal/agent/domain",
-		"github.com/fyerfyer/nonoka-im/internal/im/domain",
-		"github.com/fyerfyer/nonoka-im/internal/bot/domain",
-	} {
-		assertNoDeps(t, pkg, forbidden...)
-	}
-}
-
-func TestBotAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/bot/app",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/bot/adapters",
-		"github.com/fyerfyer/nonoka-im/internal/bot/delivery",
-		"github.com/fyerfyer/nonoka-im/internal/bot/stream",
-		"github.com/fyerfyer/nonoka-im/internal/service",
-		"gorm.io/gorm",
-		"go.mongodb.org/mongo-driver",
-	)
-}
-
-func TestIMAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/im/app",
-		"github.com/fyerfyer/nonoka-im/internal/im/storage",
-		"github.com/fyerfyer/nonoka-im/internal/im/consumer",
-		"github.com/fyerfyer/nonoka-im/internal/im/push",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		"github.com/fyerfyer/nonoka-im/internal/authz",
-	)
-}
-
-func TestGatewayDoesNotDependOnInfrastructure(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/gateway",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		"github.com/fyerfyer/nonoka-im/internal/im/storage",
-	)
-}
-
-func TestMessagingIsContractsOnly(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/messaging",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		"github.com/fyerfyer/nonoka-im/internal/im/storage",
-	)
-}
-
-func TestDataDoesNotDependOnTransportOrAPI(t *testing.T) {
-	cmd := exec.Command("go", "list", "./internal/data/...")
-	cmd.Dir = repoRoot(t)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list data packages: %v", err)
-	}
-	for _, pkg := range strings.Fields(string(out)) {
-		assertNoDeps(t, pkg,
-			"github.com/fyerfyer/nonoka-im/internal/service",
-			"github.com/fyerfyer/nonoka-im/api/im/v1",
-			"github.com/fyerfyer/nonoka-im/internal/msgworker",
-		)
-	}
-}
-
-func TestAgentDataDoesNotImportOtherDataSubdomains(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/data/agent", "github.com/fyerfyer/nonoka-im/internal/data/im")
-}
-
-func TestAgentBootstrapDoesNotDependOnData(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/bootstrap", "github.com/fyerfyer/nonoka-im/internal/data")
-}
-
-func TestModelServiceDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/llm",
-		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"github.com/fyerfyer/nonoka-im/internal/service",
-	)
-}
-
-func TestSkillSpecIsPure(t *testing.T) {
-	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/skillspec",
-		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
-		"github.com/fyerfyer/nonoka-im/internal/data",
-		"gorm.io/gorm",
-		"go.mongodb.org/mongo-driver",
-		"net/http",
-	)
-}
-
-// TestSDKPublicAPIHasNoProtoTypes prevents the SDK's public surface from
-// leaking generated API packages. Internal implementation may use them.
 func TestSDKPublicAPIHasNoProtoTypes(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "pkg", "sdk")
 	entries, err := os.ReadDir(dir)
@@ -196,7 +293,7 @@ func TestSDKPublicAPIHasNoProtoTypes(t *testing.T) {
 		aliases := map[string]bool{}
 		for _, spec := range file.Imports {
 			importPath := strings.Trim(spec.Path.Value, `"`)
-			if !strings.HasPrefix(importPath, "github.com/fyerfyer/nonoka-im/api/") {
+			if !strings.HasPrefix(importPath, module+"/api/") {
 				continue
 			}
 			alias := filepath.Base(importPath)
@@ -247,5 +344,84 @@ func TestSDKPublicAPIHasNoProtoTypes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// expandPackages resolves go-list patterns such as .../internal/data/... into
+// concrete import paths while leaving ordinary import paths untouched.
+func expandPackages(t *testing.T, patterns []string) []string {
+	t.Helper()
+	var out []string
+	for _, pattern := range patterns {
+		pattern := pattern
+		if !strings.Contains(pattern, "...") {
+			out = append(out, pattern)
+			continue
+		}
+		cmd := exec.Command("go", "list", pattern)
+		cmd.Dir = repoRoot(t)
+		raw, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %s: %v", pattern, err)
+		}
+		out = append(out, strings.Fields(string(raw))...)
+	}
+	return out
+}
+
+// packageDeps returns the transitive import graph of one package.
+func packageDeps(t *testing.T, pkg string) []string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-deps", pkg)
+	cmd.Dir = repoRoot(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps %s: %v", pkg, err)
+	}
+	return strings.Fields(string(out))
+}
+
+// packageImports returns the direct imports of one package.
+func packageImports(t *testing.T, pkg string) []string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-f", `{{join .Imports "\n"}}`, pkg)
+	cmd.Dir = repoRoot(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -f imports %s: %v", pkg, err)
+	}
+	return strings.Fields(string(out))
+}
+
+func assertNoDeps(t *testing.T, pkg string, direct bool, rule string, forbidden ...string) {
+	t.Helper()
+	imports := packageDeps(t, pkg)
+	if direct {
+		imports = packageImports(t, pkg)
+	}
+	for _, dep := range imports {
+		for _, prefix := range forbidden {
+			if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
+				t.Errorf("rule %s: %s must not depend on %s (found %s)", rule, pkg, prefix, dep)
+			}
+		}
+	}
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found")
+		}
+		dir = parent
 	}
 }

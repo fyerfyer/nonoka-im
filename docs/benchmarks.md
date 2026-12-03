@@ -55,7 +55,6 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | Report | Scope / status |
 | --- | --- |
 | [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](../test/loadtest/PERFORMANCE_REPORT_2026-11.md) | P2P/group baseline on a single 12 vCPU host; documents both the non-durable lab profile and the majority/`acks=all` cluster profile. Useful for relative changes and bottleneck locations, not production capacity. |
-| [`test/loadtest/reports/agent-matrix-20261202-190945/summary.md`](../test/loadtest/reports/agent-matrix-20261202-190945/summary.md) | **Historical, contaminated**: the 2/4/8 runs did not drain the previous combination and used cumulative metrics. Do not cite this table as replica scaling evidence. |
 | [`test/loadtest/reports/agent-matrix-20261203-060930/summary.md`](../test/loadtest/reports/agent-matrix-20261203-060930/summary.md) | Clean 2/4/8 matrix with pre/post lag and queue-drain gates, counter-only delta checks and 64 partitions. 32 users at 0.5 msg/s (16 offered/s) is below saturation; use it for latency/isolation, not a capacity ceiling. |
 | [`test/loadtest/reports/cluster-final/`](../test/loadtest/reports/cluster-final/) | Raw cluster-benchmark JSON for P2P and group scenarios. Check each file's embedded environment before comparing. |
 | [`test/loadtest/reports/perf-gates-20261130-155442/`](../test/loadtest/reports/perf-gates-20261130-155442/) and `perf-gates-20261201-002136/` | Raw perf-gate snapshots. |
@@ -64,12 +63,15 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | [`test/loadtest/reports/perf-gates-20261203-195022/`](../test/loadtest/reports/perf-gates-20261203-195022/) | 30 s post-hardening `ack-50k` smoke after gateway admission/ACK limits; 58.4k gateway push/s, 100% ACK, zero drops/DLQ/lag. Not a capacity run. |
 | [`docs/perf-gates-2026-12.md`](perf-gates-2026-12.md) | Current gate runbook with the measured 2026-12-01 `ack-50k`/`ack-100k` reference run; unmeasured drills are marked `not measured`. |
 | [`docs/history/agent-concurrency-2026-12.md`](history/agent-concurrency-2026-12.md) | Historical Agent queue/concurrency probe notes. |
+| [`docs/history/performance-report-2026-06.md`](history/performance-report-2026-06.md) | June 2026 single-node baseline, moved out of `test/loadtest/` during release cleanup. Superseded by the 2026-11 report; keep only for historical context. |
 
-Older unstructured JSON and `pprof` files under `test/loadtest/reports/` are
-local experiment artifacts, not curated results. The tracked root-level
-`gateway_*.prof`, `msgworker_*.prof`, `*_metrics.txt` and `loadtest_*.json`
-files are historical snapshots too; use the directories listed above when you
-need a report that includes its environment and summary.
+Older unstructured JSON files under `test/loadtest/reports/` are local
+experiment artifacts, not curated results. The remaining tracked root-level
+`*_metrics.txt` and `loadtest_*.json` files are historical snapshots too; use
+the directories listed above when you need a report that includes its
+environment and summary. The stale 2026-06 `pprof` captures and a contaminated
+agent replica matrix were removed during release cleanup instead of being
+cited as evidence.
 
 ## Reporting a new result
 

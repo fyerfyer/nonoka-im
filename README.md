@@ -163,10 +163,10 @@ AGENT_ADMIN_USER_IDS=<user-id> docker compose -f docker-compose.yml up -d nonoka
 ### 2. 本地开发：只启动基础设施
 
 ```bash
-# PostgreSQL、Redis、MongoDB、ZooKeeper、Kafka、OpenFGA、Meilisearch、Jaeger
+# PostgreSQL、Redis、MongoDB、ZooKeeper、Kafka、OpenFGA（可选 Jaeger）
 docker compose -f docker-compose.yml up -d \
   postgres redis mongodb zookeeper kafka \
-  openfga-postgres openfga-migrate openfga meilisearch jaeger
+  openfga-postgres openfga-migrate openfga jaeger
 
 # demo 的 Kafka 允许自动建 topic；手动运行时显式创建消息 topic
 docker exec nonoka_kafka kafka-topics \
@@ -181,14 +181,17 @@ docker exec nonoka_kafka kafka-topics \
 make build
 ```
 
+`configs/config.local-infra.yaml` 直连上面的 demo 容器端口（PostgreSQL `nonoka/nonoka`、Redis 6380、MongoDB rs0 27017、Kafka 9092），搜索使用 MongoDB fallback，不依赖 Meilisearch。
+
 ```bash
 # 终端 1：HTTP/gRPC API + WebSocket Gateway
 OPENFGA_API_URL=http://127.0.0.1:8080 \
+OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
 OPENFGA_AUTO_BOOTSTRAP=true \
-./bin/nonoka-im -conf ./configs/config.yaml
+./bin/nonoka-im -conf ./configs/config.local-infra.yaml
 
 # 终端 2：消息消费、落库与推送
-./bin/msgworker -conf ./configs/config.yaml
+./bin/msgworker -conf ./configs/config.local-infra.yaml
 ```
 
 - HTTP API: [http://localhost:8000](http://localhost:8000)

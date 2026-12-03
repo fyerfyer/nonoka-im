@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/authn"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
@@ -85,7 +86,7 @@ func agentIdempotencyMiddleware(idem *httpapi.Idempotency) middleware.Middleware
 			if !acquired {
 				switch {
 				case record.Fingerprint != "" && record.Fingerprint != fingerprint:
-					agentErrorEncoder(w, r, kerrors.Conflict("IDEMPOTENCY_MISMATCH", httpapi.ErrIdempotencyMismatch.Error()))
+					agentErrorEncoder(w, r, kerrors.Conflict("IDEMPOTENCY_MISMATCH", biz.ErrIdempotencyMismatch.Error()))
 				case record.Status == "completed":
 					writeIdempotentReplay(w, record)
 				default:
@@ -173,7 +174,7 @@ func agentRequestFingerprint(r *http.Request, req any) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func writeIdempotentReplay(w http.ResponseWriter, record httpapi.IdempotencyRecord) {
+func writeIdempotentReplay(w http.ResponseWriter, record biz.IdempotencyRecord) {
 	code := record.ResponseCode
 	if code == 0 {
 		code = http.StatusOK

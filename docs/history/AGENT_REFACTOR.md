@@ -664,7 +664,7 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 | 4 | 27.2 | 611ms | 29.2s | 全部 run 最终完成 |
 | 8 | 26.5 | 646ms | 29.3s | 19 个 terminal event 未在 cooldown 内收到 |
 
-原始报告：`test/loadtest/reports/agent-matrix-20261202-190945/`。
+原始报告目录 `test/loadtest/reports/agent-matrix-20261202-190945/` 因 2/4/8 组合未 drain、指标口径不对，已在发布清理中删除；干净矩阵见 `test/loadtest/reports/agent-matrix-20261203-060930/`。
 
 这轮矩阵暴露的是 **IM 消息/outbox/agent-events 上游链路** 的延迟，不是 agent worker claim：DB 中 run 的 queue wait p50 只有约 0.1–0.9s，但 run 创建时间被拉长到远超发送窗口。继续加 agent-worker replica 不会解决该瓶颈；后续若要提升端到端吞吐，应先优化 msgworker/outbox/agent-events 链路，再做 16 replica + 128 partition 的容量认证。16 replica 未在本机运行（内存不足），不把本机数字当作生产结论。
 
