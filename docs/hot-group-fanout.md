@@ -1,8 +1,8 @@
 # Hot-group fan-out: protocol batching and ordered delivery lanes
 
-Status: implemented on `feat/hot-group-fanout`. This document records the
-design, invariants and benchmark procedure. It replaces the old per-message
-`CMD_NOTIFY` shape; no backward-compatible path is kept.
+Status: implemented. This document records the design, invariants and benchmark
+procedure. It replaces the old per-message `CMD_NOTIFY` shape; no
+backward-compatible path is kept.
 
 ## Problem
 

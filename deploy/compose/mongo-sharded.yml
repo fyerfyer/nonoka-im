@@ -11,7 +11,7 @@
 # 3 members per shard, spread across failure domains.
 #
 # The application creates shard-key-compatible indexes; mongo-sharded-init then
-# shards messages/inboxes/mention_inboxes/topic_seqs/delivery_status. This is a
+# shards messages/inboxes/mention_inboxes/topic_seqs. This is a
 # compatibility/development topology, not a throughput benchmark: every shard
 # is a single node.
 #

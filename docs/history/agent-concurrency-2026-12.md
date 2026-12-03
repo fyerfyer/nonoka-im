@@ -1,5 +1,8 @@
 # Agent queue and claim concurrency (2026-12)
 
+> Historical document. It records lab measurements and a past design phase and
+> may not match the current code. See [`docs/history/README.md`](README.md).
+
 This note records the Agent run-queue design constraints, the local probe
 baseline, and the `cmd/agent-bench` / `scripts/agent-perf.sh` tooling used to
 compare changes. It is a lab document, not a production SLA.

@@ -1,0 +1,85 @@
+name: Bug report
+description: Report a reproducible defect in Nonoka IM
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Remove secrets, tokens and personal data from
+        logs before posting. Security issues must go through SECURITY.md, not
+        this public form.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gateway / WebSocket
+        - Message / storage / search
+        - Agent / model / tools
+        - External bot
+        - Web client
+        - Go SDK
+        - Compose / deployment
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD` or the release tag.
+    validations:
+      required: true
+  - type: dropdown
+    id: topology
+    attributes:
+      label: Deployment
+      options:
+        - make demo
+        - make demo-scale
+        - make demo-cluster
+        - Local binaries
+        - Custom deployment
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest sequence that still reproduces the bug.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include relevant logs and exact error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, CPU/RAM, Go/Node version, Docker version, relevant non-secret config overrides.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed secrets and personal data from logs.
+          required: true
+        - label: This is not a security vulnerability (see SECURITY.md).
+          required: true
+        - label: I searched existing issues.
+          required: true

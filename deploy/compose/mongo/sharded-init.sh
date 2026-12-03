@@ -97,14 +97,13 @@ mongosh --host mongos --quiet --eval '
 
   const dbName = "nonoka_im";
   const ns = (name) => db.getSiblingDB(dbName).getCollection(name);
-  for (const name of ["messages", "inboxes", "mention_inboxes", "topic_seqs", "delivery_status"]) {
+  for (const name of ["messages", "inboxes", "mention_inboxes", "topic_seqs"]) {
     try { db.getSiblingDB(dbName).createCollection(name); } catch (e) { /* NamespaceExists */ }
   }
   sh.shardCollection(dbName + ".messages", {topic: "hashed"});
   sh.shardCollection(dbName + ".inboxes", {user_id: "hashed"});
   sh.shardCollection(dbName + ".mention_inboxes", {user_id: "hashed"});
   sh.shardCollection(dbName + ".topic_seqs", {topic: "hashed"});
-  sh.shardCollection(dbName + ".delivery_status", {user_id: "hashed"});
   printjson(sh.status().shards);
 '
 

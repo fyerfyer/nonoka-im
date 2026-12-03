@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-nonoka-im 是一个 Go 实现的即时通讯（IM）系统，基于 Kratos v2 微服务骨架。核心架构：**Gateway（WebSocket 长连接 + gRPC/HTTP API）与 MsgWorker（消息持久化 / 排序 / 推送）通过 Kafka 解耦**；另有独立的 agent-worker 提供 AI 对话能力。前端是 Next.js Web 应用。
+nonoka-im 是一个 Go 实现的即时通讯（IM）系统，使用 Kratos v2 作为工具箱，形态是**模块化单体 + 异步 job worker**。核心架构：**Gateway（WebSocket 长连接 + gRPC/HTTP API）与 MsgWorker（消息持久化 / 排序 / 推送）通过 Kafka 解耦**；`agent-worker` 执行 AI Agent run，`bot-worker` 投递外部 bot Webhook。前端是 Next.js Web 应用。
 
 ## 架构与模块
 
@@ -24,7 +24,7 @@ nonoka-im 是一个 Go 实现的即时通讯（IM）系统，基于 Kratos v2 �
 - `service/` — Kratos transport 层：auth、message、group、user、conversation、dispatch、push、file，以及按资源拆分的 agent/run/approval/mcp/skill handler。**只做 DTO ↔ domain/app 转换，不直接依赖 `data` 或存储实现。**
 - `biz/` — 认证等共享 usecase 与消费侧 repository 接口；IM 业务用例在 `internal/im/app`。
 - `data/` — 数据访问：PostgreSQL repos（gorm）、Redis、MongoDB 装配；按 `im` / `agent` / `platform` 子域组织。repository 接口由消费侧定义，data 只做实现和 domain↔row 映射。
-- `im/` — IM bounded context：`domain`（纯实体）、`app`（Message/Query/Push/Outbox/Conversation/Group/File usecase + ports）、`storage/mongo`（Mongo repository/索引/附件）、`search`（Mongo fallback / Meilisearch 客户端、索引 outbox relay、reindex）、`consumer`（Kafka adapter + Kratos worker）、`push`（realtime 适配器 + 重试队列）、`seq`、`group`。`internal/msgworker` 已删除。消息搜索按 topic 授权隔离；默认 `search.backend=mongo`，配置 Meilisearch 后可切换；未启用搜索时 API 返回 `SEARCH_UNAVAILABLE`，Agent 不暴露 `search_messages`。`messages_topic_time` / `inbox_topic_time` 只在 Mongo search backend 启用时创建（fresh DB），已有索引不会自动删除；非搜索部署因此少两项写放大。自定义后端接口与接入方式见 `docs/search-backend.md`。
+- `im/` — IM bounded context：`domain`（纯实体）、`app`（Message/Query/Push/Outbox/Conversation/Group/File usecase + ports）、`storage/mongo`（Mongo repository/索引/附件）、`search`（Mongo fallback / Meilisearch 客户端、索引 outbox relay、reindex）、`consumer`（Kafka adapter + Kratos worker）、`push`（realtime 适配器 + 重试队列）、`seq`、`group`。消息搜索按 topic 授权隔离；默认 `search.backend=mongo`，配置 Meilisearch 后可切换；未启用搜索时 API 返回 `SEARCH_UNAVAILABLE`，Agent 不暴露 `search_messages`。`messages_topic_time` / `inbox_topic_time` 只在 Mongo search backend 启用时创建（fresh DB），已有索引不会自动删除；非搜索部署因此少两项写放大。自定义后端接口与接入方式见 `docs/search-backend.md`。
 - `bot/` — 外部 bot 子域：`domain`（Bot/Token/Webhook/Delivery/Stream）、`app`（管理、token、webhook、投递、流式）、`worker`（Kafka + delivery loop）、`delivery`（Standard Webhooks 签名 + SSRF HTTP sender）、`stream`（Redis ephemeral stream）、`ratelimit`。数据实现位于 `internal/data/bot`，HTTP 适配器位于 `internal/service/bot.go`。
 - `agent/` — Agent 平台，已按 ports & adapters 组织：`domain`（纯实体/值对象）、`port`（Runtime 端口 + Run/Resume DTO + `ModelEndpoint` + 错误分类）、`app`（Harness/审批/finalize）、`eino`（Eino 适配器）、`tools/catalog`（工具元数据/风险/默认策略/CapabilityPreset/输入 schema/脱敏摘要）、`tools/builtin`（内置工具实现）、`mcp`（受控 MCP 连接、发现、SSRF Guard、per-user 凭据、健康检查）、`skills`（Skill middleware Backend）、`skillspec`（SKILL.md 解析/校验）、`store`（Eino CheckPointStore 的 PostgreSQL 适配）、`worker/executor/sweeper`（job runtime）、`event`（Kafka event/outbox 类型）、`credential`（JWT/api_key 加密）、`metrics`。内置工具 9 个：search_messages、get_conversation_context、send_message、read_file、get_topic_info、get_my_info、list_my_groups、get_group_members，以及隐藏系统工具 get_current_time。
 - `llm/` — 平台 LLM 接缝：扁平 `model_catalog` 的 CRUD/策展、bootstrap seed、provider `key_ref` 解析、可选的 `/v1/models` probe，以及运行时 direct endpoint 解析。不存在独立 LLM gateway 或 per-Agent virtual key。
@@ -38,12 +38,12 @@ nonoka-im 是一个 Go 实现的即时通讯（IM）系统，基于 Kratos v2 �
 
 ### 其他
 
-- `pkg/sdk/` — Go SDK（三层：HTTP Service → RealtimeClient WebSocket → ConversationManager），有自己的 README 和 DESIGN.md。`pkg/botsdk/` — External Bot 参考 SDK（HTTP client、Webhook 验签/去重、stream helper），协议见 `docs/bot-protocol.md`。
+- `pkg/sdk/` — Go SDK（三层：HTTP Service → RealtimeClient WebSocket → ConversationManager），有自己的 README 和 DESIGN.md。`pkg/botsdk/` — External Bot 参考 SDK（HTTP client、Webhook 验签/去重、stream helper），协议说明见 `pkg/botsdk/README.md`。
 - `web/app/` — 官方前端：`/developer` 是 External Bot Developer Console；Next.js 16 + React 19 + TypeScript + Tailwind v4 + shadcn/ui + zustand，pnpm 管理。**注意 Next.js 16 与训练数据中的旧版本有破坏性差异，改前端前必读 `web/app/AGENTS.md`。**
 - `examples/chatapp/` — SDK 示例聊天应用。
 - `api/im/v1/*.proto` — API 定义，同时生成 gRPC 与 HTTP 接口；`third_party/` 放第三方 proto。
 - `bin/` — 构建产物目录，**不要手改**。
-- `docs/` — 设计与审查文档（implementation_plan.md、PERFORMANCE_TUNING.md、phase0-* 等，多为历史记录；架构与阶段以 `REFACTOR.md` 和本文件“架构规范”为准）。
+- `docs/` — 当前设计与运维文档（operations、benchmarks、hot-group-fanout、search-backend、pgbouncer-sizing、agent-* 等）。历史重构/审查文档在 `docs/history/`，不保证与代码一致；架构约束以本文件“架构规范”和 `test/architecture` 为准。
 
 ## 架构规范（必须遵守）
 
@@ -56,7 +56,8 @@ nonoka-im 是 **模块化单体 + 异步 job worker**，不追求网络微服务
 | `cmd/nonoka-im` | `interface` / `service` | HTTP + gRPC + WebSocket；使用 `kratos.New`、wire、`internal/conf`、`internal/server`、`internal/service` |
 | `cmd/msgworker` | `job` | Kafka `im-messages` consumer；transport 是 Kafka，不是 HTTP/gRPC |
 | `cmd/agent-worker` | `job` | Kafka `agent-events` consumer + run worker + sweeper |
-| `cmd/nonoka-migrate` / `cmd/authz-migrate` | `task` | 一次性迁移/回填工具 |
+| `cmd/bot-worker` | `job` | Kafka `agent-events` consumer + Webhook delivery worker |
+| `cmd/nonoka-migrate` / `cmd/authz-migrate` / `cmd/search-index` | `task` | 一次性迁移、回填与索引重建工具 |
 
 ### 分层与依赖方向
 
@@ -64,7 +65,7 @@ nonoka-im 是 **模块化单体 + 异步 job worker**，不追求网络微服务
 client -> DTO -> service -> DO -> biz/app -> DO -> data -> PO -> storage
 ```
 
-- `internal/service`：只做 transport 适配与 DTO ↔ domain/app 转换；**不得 import `internal/data/*`、`internal/msgworker`、`internal/im/storage`**。
+- `internal/service`：只做 transport 适配与 DTO ↔ domain/app 转换；**不得 import `internal/data/*`、`internal/im/storage`**。
 - `internal/biz` / `internal/agent/app` / `internal/im/app`：usecase、领域对象、repository 接口、业务错误；不依赖 transport 或 storage 实现。
 - `internal/agent/domain`：纯实体/值对象；**不得 import gorm、mongo、eino、net/http**。
 - `internal/agent/port`：应用拥有的端口（Runtime 接口 + Run/Resume DTO + 错误分类）；不得 import `eino`/`data`。
@@ -74,15 +75,15 @@ client -> DTO -> service -> DO -> biz/app -> DO -> data -> PO -> storage
 
 硬性规则：
 
-- `agent/app` 不 import `agent/eino`、`data/*`、`msgworker`、`filestore`。
-- `service` 不 import `data/*`、`msgworker`；需要数据时通过 biz/app 接口。
+- `agent/app` 不 import `agent/eino`、`data/*`、`im/storage`。
+- `service` 不 import `data/*`、`im/storage`；需要数据时通过 biz/app 接口。
 - `data/im`、`data/agent`、`data/platform` 之间不要互相 import 具体 Store；跨子域通过 domain/port。
 - 新增 job 代码：`internal/<domain>/app` + `internal/<domain>/consumer`；不要再把逻辑堆进 `cmd/*/main.go`。
 
 ### 新功能落点
 
 - **新 HTTP API**：`api/...proto` → `make api` → `internal/service` DTO 转换 → `internal/biz`/`app` usecase → `internal/data` repository。
-- **新 Agent 工具**：`internal/agent/tools/catalog` 加 `Definition`（category/risk/default policy/side effect/summarize）→ `internal/agent/tools/builtin` 加 handler（或 `mcp`）→ 测试。不要在 `eino` 里写 `switch toolName`。新工具必须用 `utils.InferTool` + typed request structs；先查 Eino ADK/middleware，不要手写第二个 agent loop。审计见 `docs/agent-eino-audit.md`。
+- **新 Agent 工具**：`internal/agent/tools/catalog` 加 `Definition`（category/risk/default policy/side effect/summarize）→ `internal/agent/tools/builtin` 加 handler（或 `mcp`）→ 测试。不要在 `eino` 里写 `switch toolName`。新工具必须用 `utils.InferTool` + typed request structs；先查 Eino ADK/middleware，不要手写第二个 agent loop；敏感动作写入 `audit_events`。
 - **新 Agent 能力/策略**：优先放 `agent/domain`（纯规则）或 `agent/app`（编排）；`eino` 只做适配。
 - **新 Kafka job**：`cmd/<job>` 只装配；消费/执行/重试/清理拆到 `internal/<domain>/{consumer,app,worker}`。
 - **新存储**：row model + mapper 放 `internal/data/<domain>`；domain 保持无 tag；错误在 adapter 内翻译成 domain error。
@@ -112,17 +113,16 @@ app := kratos.New(
 修改边界相关代码时，优先补/更新 architecture tests（`go list -deps` 或 `golang.org/x/tools/go/packages`），至少覆盖：
 
 - `agent/domain` 不依赖 gorm/mongo/eino；
-- `agent/app` 不依赖 `eino`/`data`/`msgworker`；
-- `service` 不依赖 `data`/`msgworker`；
+- `agent/app` 不依赖 `eino`/`data`/`im/storage`；
+- `service` 不依赖 `data`/`im/storage`；
 - `data` 不依赖 `service`/`api`。
 
-### 当前迁移状态
+### 当前状态
 
-- Agent 子域已按 `domain/port/app/eino/tools/{catalog,builtin}` 分层；新增 Agent 代码遵循此结构。
-- Phase 0.5 已完成：`internal/msgworker`、`internal/filestore` 已删除；IM 代码在 `internal/im/...`，messaging 接缝为接口 + 适配器，job 应用统一使用 `kratos.App` + probe server。
-- Phase 1/2 已完成：direct OpenAI-compatible provider catalog、Tool Registry/CapabilityPreset/`auto|ask|deny`、MCP 自助（发现/认证/SSRF/健康/审核）、Skill 版本/校验/审核。SDK MCP/Skill 模块按决策推迟到 Phase 3。
-- 架构约束由 `test/architecture/architecture_test.go` 自动检查（`make test-arch`）；详细说明见 `docs/architecture.md`。
-- 详细阶段规划见 `REFACTOR.md`。
+- Agent 子域已按 `domain/port/app/eino/tools/{catalog,builtin}` 分层；新增 Agent 代码遵循此结构。direct OpenAI-compatible provider catalog、Tool Registry/CapabilityPreset/`auto|ask|deny`、MCP 自助（发现/认证/SSRF/健康/审核）、Skill 版本/校验/审核均已落地。
+- IM 代码在 `internal/im/...`，messaging 接缝为接口 + 适配器；job 应用统一使用 `kratos.App` + probe server。
+- 架构约束由 `test/architecture/architecture_test.go` 自动检查（`make test-arch`）；部署与健康检查见 `docs/operations.md`。
+- 历史重构计划与审查记录在 `docs/history/`，仅作背景参考。
 
 ## 工具链与常用命令
 
@@ -130,7 +130,7 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 
 ### 分支命名
 
-- 分支名不要带阶段标签（`p0` / `p1` / `phase1` 等），阶段属于 TODO 文档，不属于 git 历史。
+- 分支名不要带阶段标签（`p0` / `p1` / `phase1` 等），阶段属于规划文档，不属于 git 历史。
 - 使用 `feat/<topic>`、`fix/<topic>`、`refactor/<topic>`、`test/<topic>` 或 `chore/<topic>`，例如 `feat/trust-security`。
 
 - `make init` — 安装 protoc 插件 / kratos / wire。
@@ -189,8 +189,8 @@ agent 相关功能使用真实 LLM 测试：API Key 从项目根目录 `.env` �
 - 提交前：`go vet ./...` 通过、gofmt 干净、相关集成测试通过。
 - 改 `api/im/v1/*.proto` 后：`make api`；前端用到的话再跑 `web/app` 的 `pnpm proto:gen`。
 - 改依赖注入后：`make generate` 重新生成 wire 代码。
-- 目录边界：service 只做协议适配，业务进 `biz`/`app`，IM 存储在 `internal/im/storage/mongo`，平台存储进 `data`。完整规则见上文“架构规范”和 `docs/architecture.md`。
-- 文档（docs/）多为历史设计稿，与代码冲突时以代码为准。
+- 目录边界：service 只做协议适配，业务进 `biz`/`app`，IM 存储在 `internal/im/storage/mongo`，平台存储进 `data`。完整规则见上文“架构规范”。
+- 文档（docs/）以当前代码为准；`docs/history/` 是历史记录，与代码冲突时以代码为准。
 
 <!-- CODEGRAPH_START -->
 ## CodeGraph

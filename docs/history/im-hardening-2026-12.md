@@ -1,5 +1,8 @@
 # IM hardening — 2026-12
 
+> Historical document. It records a past hardening round and may not match the
+> current code. See [`docs/history/README.md`](README.md).
+
 This round closes the correctness/operations backlog recorded in
 `docs/im-review-2026-11.md` and records the first production-durability scale
 gate results. It is intentionally not backward compatible: old code paths that

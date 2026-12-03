@@ -1,11 +1,11 @@
 # Nonoka IM
 
-Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服务框架构建的即时通讯（IM）系统。它采用 Gateway + MsgWorker 分离架构：Gateway 专注维护 WebSocket 长连接，MsgWorker 负责消息的持久化、排序与推送，两者通过 Kafka 解耦。项目同时提供官方 Web 客户端（Next.js），实现开箱即用的聊天体验。
+Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) v2 构建的 Go 即时通讯（IM）系统，采用**模块化单体 + 异步 job worker** 形态：Gateway 维护 WebSocket 长连接并提供 HTTP/gRPC API，MsgWorker 负责消息持久化、排序与推送，`agent-worker` 执行 AI Agent run，`bot-worker` 投递外部 bot Webhook；进程之间通过 Kafka 解耦。仓库同时提供官方 Web 客户端（Next.js）与 Go SDK，实现开箱即用的聊天体验。
 
 ## 核心特性
 
-- **微服务骨架**：基于 Kratos，API 协议使用 Protobuf 定义，同时生成 gRPC 与 HTTP 接口。
-- **纯 WebSocket 接入**：客户端通过 WebSocket 进行认证、心跳、发送、拉取、ACK、已读回执等操作，使用统一的 Protobuf `Packet` 帧格式。
+- **模块化服务骨架**：基于 Kratos 工具箱组织进程，API 协议使用 Protobuf 定义，同时生成 gRPC 与 HTTP 接口；不要求每个进程都暴露 HTTP/gRPC 或注册服务发现。
+- **实时 WebSocket 接入**：客户端通过 WebSocket 进行认证、心跳、发送、拉取、ACK、已读回执等操作，使用统一的 Protobuf `Packet` 帧格式。
 - **Gateway 与 MsgWorker 解耦**：Gateway 将上行消息投递至 Kafka 后立即响应；MsgWorker 异步消费、生成序列号、落库并推送。
 - **多 Topic 模型**：统一使用 Topic 抽象单聊（`p2p_<uid1>_<uid2>`）、群聊（`grp_<groupId>`）与系统通知（`sys_<uid>`）。
 - **分布式 ID 与序列号**：
@@ -15,9 +15,8 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服�
   - 基于 `client_msg_id` + MongoDB 唯一索引实现幂等去重。
   - 推送失败时进入 Redis 延迟重试队列，按指数退避重试。
   - 自动向发送方发送 Send Receipt，向在线接收方发送 Delivery Receipt。
-- 支持消息撤回：发送方按 `topic_seq` 撤回，在线客户端收到 Recall Notice，离线拉取保留撤回状态。
-- 撤回默认限制为 2 分钟；群聊撤回会向在线群成员实时广播，服务端仍会再次校验窗口和发送者权限。
-  - Kafka 默认 3 分区；消费者按分区并行处理，失败消息本地重试后写入 `<topic>-dlq` 死信队列。
+- 支持消息撤回：发送方按 `topic_seq` 撤回，在线客户端收到 Recall Notice，离线拉取保留撤回状态；默认限制为 2 分钟，群聊撤回会向在线群成员实时广播，服务端仍会再次校验窗口和发送者权限。
+- **Kafka 消费**：分区按部署配置（本地默认 3，demo 为 12）；消费者使用 keyed worker pool，在保持 topic 内有序的同时并行处理，失败消息本地重试后写入 `<topic>-dlq` 死信队列。
 - **灵活分派策略**：DispatchService 支持一致性哈希（默认）与最小连接数策略，Gateway 节点通过 Redis 心跳自动发现。
 - **官方 Web 客户端**：基于 Next.js 16 + TypeScript + Tailwind CSS + shadcn/ui 构建，支持单聊、群聊、用户搜索、会话列表与实时消息推送（[web/app](web/app)）。
 - **Agent 平台**：直连 OpenAI-compatible provider（DeepSeek/OpenAI/OpenRouter/vLLM 等）；扁平模型目录保存 provider/base_url/key_ref，user/agent 每日与每月 runs/cost/token 配额、并发/工具轮次限制、可选 Redis rate limit、append-only 审计和可解释的 run 成本。
@@ -25,12 +24,12 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服�
 - **运营可观测性**：Agent run/queue/tool/MCP/approval/stream metrics、OTLP trace（demo 默认 Jaeger）、Run detail trace link、Admin DLQ 列表与幂等批量 replay，以及 Prometheus 告警规则和可选通用 JSON webhook。
 - **附件链路**：JWT 上传/下载 + 短 TTL 签名媒体 URL；Composer 支持粘贴/拖拽/多附件 tray；视觉模型走多模态 image part，非视觉模型明确降级。
 - **Go SDK 与示例应用**：提供开箱即用的 Go SDK（[pkg/sdk](pkg/sdk)）以及完整聊天示例（[examples/chatapp](examples/chatapp)）。
-- **External Bot SDK**：外部 bot 通过 bot token + 签名 Webhook 接收 mention/DM 事件，支持幂等发送、重试、投递日志和 ephemeral 流式回复；参考实现位于 [pkg/botsdk](pkg/botsdk)，协议见 [docs/bot-protocol.md](docs/bot-protocol.md)，示例见 [examples/bot](examples/bot)。
+- **External Bot SDK**：外部 bot 通过 bot token + 签名 Webhook 接收 mention/DM 事件，支持幂等发送、重试、投递日志和 ephemeral 流式回复；参考实现与协议说明位于 [pkg/botsdk](pkg/botsdk)，示例见 [examples/bot](examples/bot)。
 - **Developer Console**：`/developer` 管理 bot、token、Webhook、投递日志与 quickstart。
 - **多存储选型**：
-  - PostgreSQL：用户、认证数据。
-  - Redis：会话、序列号、群组成员、网关发现、消息状态、推送重试队列。
-  - MongoDB：消息体、Inbox、历史记录。
+  - PostgreSQL：用户、认证、会话摘要、Agent run/审批/用量/审计、外部 bot 投递。
+  - Redis：会话、序列号、群组成员、网关发现、推送重试队列、Agent run 流。
+  - MongoDB：消息体、Inbox、mention、历史记录与 topic 序列兜底。
 
 ## 技术栈
 
@@ -51,114 +50,108 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) 微服�
 ## 架构概览
 
 ```text
-┌─────────────────────────────────────────────────────────────────────┐
-│                           Client (Go SDK / JS / App)                 │
-└─────────────────────────────────┬───────────────────────────────────┘
-                                  │
-                                  ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│  HTTP API                  │  WebSocket Gateway                      │
-│  - POST /v1/auth/register  │  - 长连接管理                            │
-│  - POST /v1/auth/login     │  - 心跳 / 认证                           │
-│  - GET  /v1/dispatch/gateway│  - 上行消息 → Kafka                     │
-│  - POST /v1/message/send   │  - 下行推送 / ACK / Receipt             │
-│  - GET  /v1/message/pull   │                                         │
-└──────────────┬───────────────────────────────┬───────────────────────┘
-               │                               │
-               ▼                               ▼
-        ┌─────────────┐              ┌──────────────────┐
-        │  PostgreSQL │              │  Redis           │
-        │  (users)    │              │  (session/seq)   │
-        └─────────────┘              └────────┬─────────┘
-                                              │
-                                              ▼
-                                    ┌──────────────────┐
-                                    │   Kafka          │
-                                    │   im-messages    │
-                                    └────────┬─────────┘
-                                             │
-                                             ▼
-                              ┌──────────────────────────┐
-                              │      MsgWorker           │
-                              │  - 生成 msg_id/topic_seq │
-                              │  - MongoDB 落库          │
-                              │  - 在线用户推送          │
-                              │  - 推送失败重试          │
-                              └────────────┬─────────────┘
-                                           │
-                                           ▼
-                              ┌──────────────────────────┐
-                              │       MongoDB            │
-                              │  (messages / inbox)      │
-                              └──────────────────────────┘
+Browser / Go SDK / Bot
+        │ HTTP + WebSocket
+        ▼
+┌──────────────────────────────┐
+│ cmd/nonoka-im                │
+│  - HTTP / gRPC API           │
+│  - WebSocket Gateway         │
+│  - gRPC PushService          │
+└───────┬──────────────┬───────┘
+        │              │
+        │              └──────────────► Redis (sessions / seq / dispatch)
+        ▼
+  Kafka im-messages
+        │
+        ▼
+┌──────────────────────────────┐       ┌──────────────────────┐
+│ cmd/msgworker                │       │ PostgreSQL           │
+│  - keyed ordered dispatch    │◄─────►│ users / conversations│
+│  - topic_seq / msg_id        │       │ agent runs / audit   │
+│  - MongoDB write + fan-out   │       └──────────────────────┘
+└───────┬──────────────┬───────┘
+        │              │
+        ▼              ▼
+   MongoDB        Gateway gRPC push
+ (messages/inbox)
+
+Agent / bot path:
+IM mention/DM ──► Kafka agent-events ──► cmd/agent-worker (Eino + model_catalog)
+                                      └─► cmd/bot-worker (signed webhook delivery)
+Authorization: OpenFGA
 ```
+
+`cmd/nonoka-im` 与 `cmd/msgworker` 是 IM 主链路；`agent-worker`、`bot-worker` 各自使用独立 Kafka consumer group，可独立扩缩容。所有长运行进程提供 `/metrics`，job worker 还提供 `/healthz`、`/readyz`。
 
 ## 项目结构
 
 ```text
 .
-├── api/im/v1                  # Protobuf API 定义（auth / message / dispatch / push / packet）
+├── api/im/v1                  # Protobuf API 定义（auth / message / dispatch / push / packet / agent / bot）
 ├── cmd
 │   ├── nonoka-im              # 主服务入口：HTTP/gRPC API + WebSocket Gateway
-│   ├── msgworker              # 消息工作者入口：消费 Kafka、落库、推送
+│   ├── msgworker              # Kafka 消费、序列号、MongoDB 落库与推送
 │   ├── agent-worker           # Agent run 消费、执行、审批与 sweeper
-│   └── bot-worker             # 外部 bot Webhook 事件消费与投递
+│   ├── bot-worker             # 外部 bot Webhook 事件消费与投递
+│   ├── nonoka-migrate         # PostgreSQL schema 迁移
+│   ├── authz-migrate          # OpenFGA 模型/历史数据回填
+│   └── search-index           # 从 MongoDB 重建可选 Meilisearch 索引
 ├── internal
-│   ├── biz                    # 业务用例层（auth / group / conversation 等）
-│   ├── conf                   # 配置 Protobuf 与解析
-│   ├── data                   # 数据访问层（PostgreSQL / Redis / MongoDB）
-│   ├── gateway                # WebSocket Gateway 实现
-│   ├── msgworker              # Kafka 消费、序列号、存储、推送、重试
-│   ├── server                 # HTTP / gRPC 服务器注册
-│   └── service                # Kratos Service 实现（auth / message / dispatch / push / group / conversation）
-├── pkg/sdk                    # Go SDK（人类/Agent 客户端）
+│   ├── im/                    # IM domain/app/storage/consumer/push/seq/search
+│   ├── agent/                 # Agent domain/port/app/eino/tools/mcp/skills/worker
+│   ├── bot/                   # 外部 bot domain/app/worker/delivery/stream
+│   ├── llm/                   # model catalog 与 direct provider 解析
+│   ├── audit/                 # append-only 审计
+│   ├── gateway/               # WebSocket 连接、会话与上行 Kafka producer
+│   ├── service/               # Kratos transport 适配（DTO ↔ domain/app）
+│   ├── biz/                   # 共享 usecase 与消费侧接口
+│   ├── data/                  # PostgreSQL / Redis / MongoDB 仓储实现
+│   ├── messaging/             # IM 集成契约与适配器
+│   ├── realtime/              # Gateway 推送 / run stream 契约
+│   ├── kafka/                 # 共享 consumer/publisher、trace、DLQ
+│   ├── authz/                 # OpenFGA 封装
+│   └── server/ conf/ metrics/ topic/
+├── pkg/sdk                    # Go SDK（人类 / Agent 客户端）
 ├── pkg/botsdk                 # Go External Bot SDK
 ├── examples/chatapp           # 完整聊天示例
 ├── web/app                    # 官方 Web 客户端（Next.js App Router）
-│   ├── app                    # 页面路由（登录、注册、聊天）
-│   ├── components             # React 组件（聊天、认证、UI）
-│   ├── hooks                  # 业务 Hooks（实时连接、会话、列表）
-│   ├── lib                    # API 封装、WebSocket 客户端、Protobuf 生成代码
-│   ├── stores                 # Zustand 全局状态（auth、chat）
-│   └── types                  # TypeScript 类型
-├── deploy/compose             # Compose 拓扑定义（demo/scale/cluster/test）与部署参考
-├── configs                    # 配置文件
-├── test/integration           # 集成测试
+├── deploy/compose             # Compose 拓扑（demo/scale/cluster/test）与部署参考
+├── configs                    # 运行配置
+├── docs                       # 当前设计/运维文档；历史文档在 docs/history/
+├── test/integration           # 真实基础设施集成测试
 ├── docker-compose.yml         # include 包装：完整产品 demo（deploy/compose/demo.yml）
 ├── docker-compose.scale.yml   # include 包装：双网关 scale demo
 ├── docker-compose.cluster.yml # include 包装：Redis Cluster 压测栈
-└── docker-compose.test.yml    # include 包装：测试依赖（PostgreSQL + Redis + Kafka + MongoDB）
+└── docker-compose.test.yml    # include 包装：测试依赖（PostgreSQL + Redis + Kafka + MongoDB + OpenFGA）
 ```
 
 根目录的 `docker-compose*.yml` 只是薄 `include` 包装，实际拓扑位于 `deploy/compose/`；既有 `docker compose -f ...` 命令与 `make` 目标保持不变。每个拓扑使用独立的 repo 专属 Compose project（`nonoka-im-demo` / `nonoka-im-scale` / `nonoka-im-cluster` / `nonoka-im-test`），避免与机器上其他 Compose 项目冲突，也避免卷互相污染。从旧版本升级时请先按 `deploy/compose/README.md` 清理一次旧的 `nonoka-im` project 容器和卷。
 
 ## 快速开始
 
-### 1. 启动基础设施
+### 1. 一键启动完整栈
 
 ```bash
-# 启动 PostgreSQL、Redis、MongoDB、ZooKeeper、Kafka 和 OpenFGA
-docker compose -f docker-compose.yml up -d postgres redis mongodb zookeeper kafka openfga-postgres openfga-migrate openfga
+make demo
 ```
 
-> 若需要一键启动全部后端服务、中间件依赖与 Web 前端，可使用 `make demo`（停止并清理用 `make demo-down`），前端访问 <http://localhost:3001>。首次构建需要可访问 Go 模块代理（Dockerfile 默认使用 goproxy.cn，可用 `--build-arg GOPROXY=...` 覆盖）与 npm registry。
-
-也可以直接启动完整的默认 Compose：
+该命令构建并启动 PostgreSQL、Redis、MongoDB、Kafka、OpenFGA、`nonoka-im`、`msgworker`、`agent-worker`、`bot-worker` 与 Web 前端。前端在 <http://localhost:3001>，后端 HTTP 在 <http://localhost:8000>。停止并清理：
 
 ```bash
-docker compose -f docker-compose.yml up -d --build
+make demo-down
 ```
 
-如果本机的 `3000` 或 `5432` 已被其他服务占用，可以只改变宿主机映射端口，容器内部地址无需修改：
+首次构建需要能访问 Go 模块代理（Dockerfile 默认使用 goproxy.cn，可用 `--build-arg GOPROXY=...` 覆盖）与 npm registry。如果宿主端口被占用，可以只改映射端口：
 
 ```bash
 NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES_PORT=55432 \
   docker compose -f docker-compose.yml up -d --build
 ```
 
-在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后执行 `make demo`。该栈不再包含独立 LLM gateway：agent-worker 直连 provider 的 OpenAI-compatible API。模型目录保存 provider、base URL、上游 model key 与环境变量引用（`key_ref`），provider key 的值只存在于进程环境。`agent-worker` 运行时需要该 key；`nonoka-im` 管理台也用同一个环境变量展示 key readiness，生产部署应把同一 secret 注入这两个进程。Web 的 **Operator Console**（`/admin`）可创建/编辑/probe 模型、查看配额/用量、审计、MCP 与 Skill。默认 bootstrap 模型为 `deepseek-flash`，可用 `LLM_BOOTSTRAP_*` 覆盖。
+在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后，Agent 才能调用模型。模型目录保存 provider、base URL、上游 model key 与环境变量引用（`key_ref`），provider key 的值只存在于进程环境；`nonoka-im` 管理台与 `agent-worker` 必须拿到同一个 secret。没有 key 时 IM 仍可正常使用，Agent 只会在运行时报告模型不可用。Web 的 **Operator Console**（`/admin`）可创建/编辑/probe 模型、查看配额/用量、审计、MCP 与 Skill。默认 bootstrap 模型为 `deepseek-flash`，可用 `LLM_BOOTSTRAP_*` 覆盖。
 
-平台管理员通过 `AGENT_ADMIN_USER_IDS=<user-id>` 指定，启动时写入 OpenFGA `platform:global#admin`。注册用户后可重启 `nonoka-im` 让该用户获得平台管理权限：
+平台管理员通过 `AGENT_ADMIN_USER_IDS=<user-id>` 指定，启动时幂等写入 OpenFGA `platform:global#admin`。注册用户后可重启 `nonoka-im` 让该用户获得平台管理权限：
 
 ```bash
 AGENT_ADMIN_USER_IDS=<user-id> docker compose -f docker-compose.yml up -d nonoka-im
@@ -166,42 +159,47 @@ AGENT_ADMIN_USER_IDS=<user-id> docker compose -f docker-compose.yml up -d nonoka
 
 启动后打开 Web 的 **Agents** 页面创建并发布 Agent，再在私聊或已授权的群聊中触发它。
 
-### 2. 初始化 Kafka Topic
+### 2. 本地开发：只启动基础设施
 
 ```bash
+# PostgreSQL、Redis、MongoDB、ZooKeeper、Kafka、OpenFGA、Meilisearch、Jaeger
+docker compose -f docker-compose.yml up -d \
+  postgres redis mongodb zookeeper kafka \
+  openfga-postgres openfga-migrate openfga meilisearch jaeger
+
+# demo 的 Kafka 允许自动建 topic；手动运行时显式创建消息 topic
 docker exec nonoka_kafka kafka-topics \
   --bootstrap-server 127.0.0.1:9092 \
-  --create --topic im-messages \
-  --partitions 1 --replication-factor 1
+  --create --if-not-exists --topic im-messages \
+  --partitions 3 --replication-factor 1
 ```
 
-### 3. 构建后端
+### 3. 构建并启动后端
 
 ```bash
 make build
 ```
 
-### 4. 启动主服务
-
 ```bash
+# 终端 1：HTTP/gRPC API + WebSocket Gateway
 OPENFGA_API_URL=http://127.0.0.1:8080 \
 OPENFGA_AUTO_BOOTSTRAP=true \
 ./bin/nonoka-im -conf ./configs/config.yaml
+
+# 终端 2：消息消费、落库与推送
+./bin/msgworker -conf ./configs/config.yaml
 ```
 
 - HTTP API: [http://localhost:8000](http://localhost:8000)
 - gRPC: `localhost:9002`
 - WebSocket: `ws://localhost:8000/ws`
+- Prometheus: [http://localhost:8000/metrics](http://localhost:8000/metrics)
 
-### 5. 启动 MsgWorker
+> MsgWorker 通过 `server.grpc.addr` 或 `GATEWAY_GRPC_ADDR` 找到 Gateway；Agent / bot worker 分别使用 `configs/agent-worker.yaml` 与 `configs/bot-worker.yaml`，并读取各自的 Kafka consumer group。
 
-```bash
-./bin/msgworker -conf ./configs/config.yaml
-```
+OpenFGA 的开发 Compose 会自动创建或复用名为 `nonoka-im` 的 store，并写入仓库内的授权模型。生产环境应关闭 `OPENFGA_AUTO_BOOTSTRAP`，改用部署 Secret 固定 `OPENFGA_STORE_ID` 和 `OPENFGA_MODEL_ID`。
 
-> MsgWorker 依赖 `GATEWAY_GRPC_ADDR` 环境变量或配置中的 `server.grpc.addr` 来连接 Gateway 进行推送。
-
-### 6. 启动 Web 前端（本地开发）
+### 4. 启动 Web 前端（本地开发）
 
 `make demo` / `make demo-scale` 已包含 OpenFGA、后端、消息工作者和 Web 前端容器；以下步骤仅用于本地开发调试：
 
@@ -215,9 +213,7 @@ NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
 
 打开浏览器注册/登录后即可开始单聊或群聊。前端开发详情请参考 [web/app/README.md](web/app/README.md)。如果浏览器提示 `Failed to fetch` 或 `ERR_CONNECTION_REFUSED`，先检查后端是否监听 `127.0.0.1:8000`；这表示服务尚未启动，不是账号校验失败。
 
-OpenFGA 的开发 Compose 会自动创建或复用名为 `nonoka-im` 的 store，并写入仓库内的授权模型。生产环境应关闭 `OPENFGA_AUTO_BOOTSTRAP`，改用部署 Secret 固定 `OPENFGA_STORE_ID` 和 `OPENFGA_MODEL_ID`。
-
-### 7. 运行 SDK 示例
+### 5. 运行 SDK 示例
 
 ```bash
 cd examples/chatapp
@@ -228,7 +224,7 @@ go run ./cmd/client
 
 ### 示例演示：多 Worker 消费组扩容
 
-`msgworker` 是独立进程，多个实例共享 `consumer_group`，Kafka 会按 partition 自动分配负载。项目提供了三实例演示入口：
+`msgworker` 是独立进程，多个实例共享 `consumer_group`，Kafka 会按 partition 自动分配负载。项目提供了多实例演示入口：
 
 ```bash
 make demo-scale
@@ -236,15 +232,15 @@ docker compose -f docker-compose.scale.yml ps
 docker compose -f docker-compose.scale.yml logs -f msgworker
 ```
 
-该演示同时启动两个 gateway（nginx 负载均衡在 `http://localhost:18000`）与 Web 前端（`http://localhost:3001`），可直接注册两个账号互发消息验证跨网关节点投递。
-
-演示环境仍使用单 Kafka broker + 3 分区以降低资源占用；生产环境应扩展 broker 数量并将副本因子提高到 3。停止任一 worker 后，Kafka 会触发再均衡，其分区会被其他 worker 接管。
+该演示同时启动两个 gateway（nginx 负载均衡在 `http://localhost:18000`）与 Web 前端（`http://localhost:3001`），可直接注册两个账号互发消息验证跨网关节点投递。演示环境仍使用单 Kafka broker + 12 分区（`KAFKA_IM_PARTITIONS`）以降低资源占用；生产环境应扩展 broker 数量并将副本因子提高到 3。停止任一 worker 后，Kafka 会触发再均衡，其分区会被其他 worker 接管；消息并发还受 `msgworker.persist_workers` 等 keyed worker 参数控制，不再与 partition 数一一对应。
 
 ## 已知限制
 
 - 撤回目前按发送方 + `topic_seq` 授权；P2P 和群聊在线成员会收到通知，离线客户端在拉取历史消息时看到撤回状态。
-- Kafka Compose 示例使用单 broker、3 分区、单副本，生产环境应提高 broker/副本数并配置监控、认证与保留策略。
-- 集成测试依赖 PostgreSQL、Redis、MongoDB、Kafka；CI 的基础 Go 检查默认不启动外部依赖，完整集成测试请运行 `make test`。
+- Compose 拓扑是开发/演示参考，不是生产编排；demo 使用单 Kafka broker、12 分区、单副本，生产环境应提高 broker/副本数并配置监控、认证与保留策略。仓库当前不提供 Helm/Kubernetes 清单。
+- 消息搜索默认使用 MongoDB fallback，可切换 Meilisearch 或自定义后端；未启用搜索时搜索 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。详见 [docs/search-backend.md](docs/search-backend.md)。
+- Agent 运行依赖已配置的 OpenAI-compatible provider key；没有 `DEEPSEEK_API_KEY`（或对应 `key_ref`）时 Agent run 会失败，IM 主链路不受影响。
+- 集成测试依赖 PostgreSQL、Redis、MongoDB、Kafka、OpenFGA；CI 会启动测试依赖并跑完整 `go test ./...`，本地完整门禁请运行 `make test`。
 
 ## WebSocket 协议
 
@@ -252,7 +248,7 @@ docker compose -f docker-compose.scale.yml logs -f msgworker
 
 ```protobuf
 message Packet {
-  Command cmd = 1;      // HEARTBEAT / AUTH / PUBLISH / ACK / PULL / NOTIFY / ...
+  Command cmd = 1;      // HEARTBEAT / AUTH / PUBLISH / ACK / PULL / ...
   uint64 seq = 2;       // 请求-响应关联序号
   oneof payload {       // 根据 cmd 选择具体消息体
     AuthRequest auth_req = 10;
@@ -262,14 +258,21 @@ message Packet {
     PullRequest pull_req = 30;
     PullReply pull_reply = 31;
     AckRequest ack_req = 40;
-    MessagePush notify = 50;
+    AckBatchRequest ack_batch_req = 41;       // CMD_ACK_BATCH
+    NotifyBatch notify_batch = 51;            // CMD_NOTIFY_BATCH
     ReadReceipt read_receipt = 60;
     DeliveryReceipt delivery_receipt = 70;
     SendReceipt send_receipt = 80;
+    RecallRequest recall_req = 90;
+    RecallNotice recall_notice = 100;
+    BotStreamEvent bot_stream_event = 111;
+    AgentRunEventBatch agent_run_event_batch = 112;
     ErrorResponse error = 99;
   }
 }
 ```
+
+消息推送使用 `CMD_NOTIFY_BATCH`（每个 topic batch 一个 frame），客户端用 `CMD_ACK_BATCH` 批量确认；Agent run 流使用 `CMD_AGENT_RUN_EVENT_BATCH`，外部 bot 流式回复使用 `CMD_BOT_STREAM_EVENT`。
 
 完整协议定义见 [api/im/v1/packet.proto](api/im/v1/packet.proto)。
 
@@ -380,14 +383,14 @@ make test-deps-down
 
 ## 配置说明
 
-默认配置位于 [configs/config.yaml](configs/config.yaml)，关键字段说明：
+默认配置位于 [configs/config.yaml](configs/config.yaml)，关键字段说明（完整 schema 见 `internal/conf` 的 proto 定义）：
 
 ```yaml
 server:
   http:
     addr: 0.0.0.0:8000
   grpc:
-    addr: 0.0.0.0:9000
+    addr: 0.0.0.0:9002
 data:
   database:
     driver: postgres
@@ -397,6 +400,7 @@ data:
   mongodb:
     uri: mongodb://127.0.0.1:27017
     database: nonoka_im
+    write_concern: majority
   kafka:
     brokers:
       - 127.0.0.1:9092
@@ -412,7 +416,7 @@ gateway:
   read_timeout: 60s
 auth:
   jwt_secret: "change-me-in-production"
-  token_ttl: 168h
+  token_ttl: 86400s
 ```
 
 ## 部署
@@ -421,7 +425,7 @@ auth:
 
 ```bash
 docker build -t nonoka-im .
-docker run --rm -p 8000:8000 -p 9000:9000 -v $(pwd)/configs:/data/conf nonoka-im
+docker run --rm -p 8000:8000 -p 9002:9002 -v $(pwd)/configs:/data/conf nonoka-im
 ```
 
 ### 多 Gateway 节点
@@ -446,12 +450,14 @@ docker run --rm -p 8000:8000 -p 9000:9000 -v $(pwd)/configs:/data/conf nonoka-im
   frame，客户端只回一个 ACK frame；1000 人群默认按 recipient hash 拆成 4 条有序 lane。
   设计与容量结论见 [`docs/hot-group-fanout.md`](docs/hot-group-fanout.md)。
 - 纯性能门禁用 `make demo-perf`（不启动 web/agent/bot/search/jaeger，Kafka 4 CPU），
-  再用 `PROFILE=1 ./scripts/perf-gates.sh` 抓 pprof/cgroup；结果见
-  [`docs/perf-gates-2026-12.md`](docs/perf-gates-2026-12.md)。
+  再用 `PROFILE=1 ./scripts/perf-gates.sh` 抓 pprof/cgroup；运行手册见
+  [`docs/perf-gates-2026-12.md`](docs/perf-gates-2026-12.md)，方法与本仓库报告索引见
+  [`docs/benchmarks.md`](docs/benchmarks.md)。
 - 所有进程共享 `INTERNAL_PUSH_TOKEN`；Gateway 对内部 PushService fail closed。
 - Redis 支持 `single` / `sentinel` / `cluster`：设置 `data.redis.mode`、`addrs`、`master_name`；
   开发用 Sentinel 模板见 `deploy/compose/redis-sentinel.yml`。
 - 生产环境请设置 `OBSERVABILITY_PPROF_TOKEN` 或 `OBSERVABILITY_PPROF_DISABLED=1`。
+- 日常部署、健康检查、容量与已知限制见 [`docs/operations.md`](docs/operations.md)。
 - P2P/群聊压测基线、复现命令与调优前后对比见
   [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](test/loadtest/PERFORMANCE_REPORT_2026-11.md)。
 
@@ -484,9 +490,15 @@ cd cmd/nonoka-im && wire
 
 ## 相关文档
 
-- [SDK 使用说明](pkg/sdk/README.md)
-- [External Bot 协议](docs/bot-protocol.md)
+- [运维、健康检查与已知限制](docs/operations.md)
+- [Benchmark 方法与报告索引](docs/benchmarks.md)
+- [群消息 fan-out 设计](docs/hot-group-fanout.md)
+- [消息搜索后端](docs/search-backend.md)
+- [PostgreSQL / PgBouncer 容量](docs/pgbouncer-sizing.md)
+- [Go SDK 使用说明](pkg/sdk/README.md)
+- [External Bot SDK 与协议说明](pkg/botsdk/README.md)
 - [External Bot 示例](examples/bot/main.go)
+- [历史重构与审查文档](docs/history/README.md)
 
 ## 许可证
 
