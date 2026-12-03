@@ -1716,6 +1716,13 @@ paths:
                   in: query
                   schema:
                     type: string
+                - name: forward
+                  in: query
+                  description: |-
+                    forward forces incremental mode even when last_seq == 0. Use it for
+                     first-time gap recovery; without it both zero means backward history.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK

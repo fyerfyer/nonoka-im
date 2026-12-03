@@ -117,6 +117,9 @@ message PullRequest {
   uint64 last_seq = 2; // client last known seq, fetch messages with seq > last_seq
   int32 limit = 3;
   uint64 end_seq = 4; // exclusive upper bound; 0 = from the latest (backward history page)
+  // forward forces incremental mode even when last_seq == 0. Use it for
+  // first-time gap recovery; without it both zero means backward history.
+  bool forward = 5;
 }
 
 // SearchMessagesRequest is scoped to one topic. Query may be empty only when

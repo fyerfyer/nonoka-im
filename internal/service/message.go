@@ -87,6 +87,7 @@ func (s *MessageService) PullMessages(ctx context.Context, req *v1.PullRequest) 
 	result, err := s.query.Pull(ctx, app.PullRequest{
 		UserID: extractUserIDFromContext(ctx), Topic: req.Topic,
 		LastSeq: req.LastSeq, EndSeq: req.EndSeq, Limit: int(req.Limit),
+		Forward: req.GetForward(),
 	})
 	if err != nil {
 		if errors.Is(err, app.ErrAuthRequired) {

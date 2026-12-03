@@ -107,8 +107,14 @@ func (c *ConversationClient) SyncAndMark(ctx context.Context, afterSeq uint64, m
 	if err != nil {
 		return messages, cursor, err
 	}
-	if c.messages != nil && c.messages.client != nil && c.messages.client.Realtime != nil {
-		c.messages.client.Realtime.MarkSynced(c.Topic, cursor)
+	var lastApplied uint64
+	for _, message := range messages {
+		if message != nil && message.TopicSeq > lastApplied {
+			lastApplied = message.TopicSeq
+		}
+	}
+	if lastApplied > 0 && c.messages != nil && c.messages.client != nil && c.messages.client.Realtime != nil {
+		c.messages.client.Realtime.MarkSynced(c.Topic, lastApplied)
 	}
 	return messages, cursor, nil
 }

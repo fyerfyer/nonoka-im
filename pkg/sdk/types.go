@@ -117,6 +117,9 @@ type PullRequest struct {
 	LastSeq uint64
 	EndSeq  uint64
 	Limit   int32
+	// Forward forces incremental mode even when LastSeq is zero. Sync uses it
+	// to recover from the beginning of a topic.
+	Forward bool
 }
 
 // SearchRequest searches one conversation. Query may be empty only when

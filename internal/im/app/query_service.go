@@ -20,6 +20,9 @@ type PullRequest struct {
 	LastSeq uint64
 	EndSeq  uint64
 	Limit   int
+	// Forward forces incremental mode even when LastSeq is zero. Without it
+	// both zero means "latest backward history page".
+	Forward bool
 }
 
 // PullResult is the transport-neutral result of a pull.
@@ -102,7 +105,7 @@ func (s *QueryService) Pull(ctx context.Context, req PullRequest) (PullResult, e
 		limit = 50
 	}
 	topicType := domain.ParseTopicType(topic)
-	backward := req.EndSeq > 0 || req.LastSeq == 0
+	backward := !req.Forward && (req.EndSeq > 0 || req.LastSeq == 0)
 
 	var messages []domain.InboxMessage
 	var hasMore bool

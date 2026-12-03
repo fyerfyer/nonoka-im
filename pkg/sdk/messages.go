@@ -223,7 +223,7 @@ func (r *MessagesResource) Sync(ctx context.Context, topic string, afterSeq uint
 		if pageSize > 100 {
 			pageSize = 100
 		}
-		page, err := r.Pull(ctx, PullRequest{Topic: topic, LastSeq: cursor, Limit: pageSize})
+		page, err := r.Pull(ctx, PullRequest{Topic: topic, LastSeq: cursor, Limit: pageSize, Forward: true})
 		if err != nil {
 			return out, cursor, err
 		}
@@ -259,6 +259,9 @@ func (r *MessagesResource) Pull(ctx context.Context, req PullRequest) (*PullResu
 	query.Set("lastSeq", strconv.FormatUint(req.LastSeq, 10))
 	query.Set("limit", strconv.Itoa(int(req.Limit)))
 	query.Set("endSeq", strconv.FormatUint(req.EndSeq, 10))
+	if req.Forward {
+		query.Set("forward", "true")
+	}
 	var reply v1.PullReply
 	if err := r.http.doProto(ctx, http.MethodGet, "/v1/message/pull", query, nil, &reply); err != nil {
 		return nil, err
