@@ -457,11 +457,31 @@ func TestFinalizeCommitsReplyClientIDWithoutReceipt(t *testing.T) {
 type fakeRunStore struct {
 	completeCalls int
 	completeFails int
+	completeErr   error
 	turns         []domain.AgentTurn
 	values        map[string]interface{}
 	failures      []domain.Failure
+	current       *domain.AgentRun
+	afterComplete *domain.AgentRun
 }
 
+func (f *fakeRunStore) GetRun(_ context.Context, id uint64) (*domain.AgentRun, error) {
+	if f.afterComplete != nil && f.completeCalls > 0 {
+		copied := *f.afterComplete
+		if copied.ID == 0 {
+			copied.ID = id
+		}
+		return &copied, nil
+	}
+	if f.current != nil {
+		copied := *f.current
+		if copied.ID == 0 {
+			copied.ID = id
+		}
+		return &copied, nil
+	}
+	return &domain.AgentRun{ID: id, Status: domain.RunRunning, AttemptID: "attempt-1"}, nil
+}
 func (f *fakeRunStore) UpdateRunFenced(context.Context, uint64, string, map[string]interface{}) error {
 	return nil
 }
@@ -484,6 +504,9 @@ func (f *fakeRunStore) ParkRunForApproval(_ context.Context, _ *domain.AgentRun,
 }
 func (f *fakeRunStore) CompleteRun(_ context.Context, _ *domain.AgentRun, turn *domain.AgentTurn, _ *domain.AgentContextSnapshot, values map[string]interface{}) error {
 	f.completeCalls++
+	if f.completeErr != nil {
+		return f.completeErr
+	}
 	if f.completeCalls <= f.completeFails {
 		return errors.New("transient commit failure")
 	}
@@ -527,6 +550,133 @@ func TestHandleResolvedCompleteRunExhaustsRetries(t *testing.T) {
 	}
 	if len(store.turns) != 0 {
 		t.Fatalf("no turn must be committed when CompleteRun never succeeds: %+v", store.turns)
+	}
+	if len(store.failures) != 1 || store.failures[0].Code != "completion_failed" {
+		t.Fatalf("completion failure must be recorded once as completion_failed: %+v", store.failures)
+	}
+}
+
+// TestFinalizeAmbiguousCommitReconcilesCompleted covers a commit whose reply
+// reached the store but whose connection failed before the caller saw success.
+// The durable row says completed with our client ID, so this must be treated as
+// success and publish RunCompleted instead of a failure.
+func TestFinalizeAmbiguousCommitReconcilesCompleted(t *testing.T) {
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-ambiguous-ok", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	clientID := stableClientID(ev.EventID, 7)
+	store := &fakeRunStore{
+		completeErr: domain.ErrRunState,
+		afterComplete: &domain.AgentRun{
+			Status: domain.RunCompleted, ReplyMsgID: 55, ReplyClientMsgID: clientID,
+			InputTokens: 4, OutputTokens: 6,
+		},
+	}
+	sender := &recordingSender{receiptID: 55}
+	sink := &captureSink{}
+	h := &Harness{Store: store, Sender: sender, Stream: sink}
+	run := &domain.AgentRun{ID: 31, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "ok"}); err != nil {
+		t.Fatalf("committed completion must not fail: %v", err)
+	}
+	if store.completeCalls != 1 {
+		t.Fatalf("committed completion was retried: calls=%d", store.completeCalls)
+	}
+	if len(store.failures) != 0 {
+		t.Fatalf("committed completion was recorded as failure: %+v", store.failures)
+	}
+	var terminal []realtime.RunEvent
+	for _, event := range sink.events {
+		if event.Type == realtime.RunCompleted || event.Type == realtime.RunFailed || event.Type == realtime.RunCancelled {
+			terminal = append(terminal, event)
+		}
+	}
+	if len(terminal) != 1 || terminal[0].Type != realtime.RunCompleted {
+		t.Fatalf("terminal events = %+v, want one RunCompleted", terminal)
+	}
+	if terminal[0].ReplyMsgID != 55 || terminal[0].ClientMessageID != clientID {
+		t.Fatalf("completed event missing committed reply identity: %+v", terminal[0])
+	}
+}
+
+// TestFinalizeAmbiguousCommitPublishesActualFailure covers the other side of
+// the same ambiguity: the durable row is failed (for example cancelled or
+// reclaimed), so no RunCompleted may be emitted.
+func TestFinalizeAmbiguousCommitPublishesActualFailure(t *testing.T) {
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-ambiguous-fail", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	store := &fakeRunStore{
+		completeErr:   domain.ErrRunState,
+		afterComplete: &domain.AgentRun{Status: domain.RunFailed, ErrorCode: "access_denied", ErrorClass: "auth_denied"},
+	}
+	sink := &captureSink{}
+	h := &Harness{Store: store, Sender: &recordingSender{receiptID: 55}, Stream: sink}
+	run := &domain.AgentRun{ID: 32, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "ok"}); err == nil {
+		t.Fatal("a fenced-away failure must surface an error")
+	}
+	var terminal []realtime.RunEvent
+	for _, event := range sink.events {
+		if event.Type == realtime.RunCompleted || event.Type == realtime.RunFailed || event.Type == realtime.RunCancelled {
+			terminal = append(terminal, event)
+		}
+	}
+	if len(terminal) != 1 || terminal[0].Type != realtime.RunFailed || terminal[0].ErrorCode != "access_denied" {
+		t.Fatalf("terminal events = %+v, want one RunFailed/access_denied", terminal)
+	}
+}
+
+// TestHandleResolvedFailureEmitsOneTerminalEvent pins the failure path to the
+// finalizer: persistence and the terminal event happen exactly once.
+func TestHandleResolvedFailureEmitsOneTerminalEvent(t *testing.T) {
+	store := &fakeRunStore{}
+	sink := &captureSink{}
+	h := &Harness{
+		Store: store, Runtime: failingRuntime{err: errors.New("model exploded")},
+		Authorizer: &authorizerStub{}, Sender: &recordingSender{}, Stream: sink, MaxAttempts: 1,
+	}
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-one-terminal", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	run := &domain.AgentRun{ID: 33, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.HandleResolved(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, &domain.AgentSession{ID: 22}, nil, nil); err == nil {
+		t.Fatal("expected runtime failure")
+	}
+	if len(store.failures) != 1 {
+		t.Fatalf("FailRun calls = %d, want 1", len(store.failures))
+	}
+	var terminal []realtime.RunEvent
+	for _, event := range sink.events {
+		if event.Type == realtime.RunCompleted || event.Type == realtime.RunFailed || event.Type == realtime.RunCancelled {
+			terminal = append(terminal, event)
+		}
+	}
+	if len(terminal) != 1 || terminal[0].Type != realtime.RunFailed {
+		t.Fatalf("terminal events = %+v, want exactly one RunFailed", terminal)
+	}
+}
+
+// TestFinalizeRechecksFenceBeforeReply ensures a cancelled/reclaimed run never
+// posts a visible reply, and publishes the actual terminal state once.
+func TestFinalizeRechecksFenceBeforeReply(t *testing.T) {
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-fence", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	store := &fakeRunStore{current: &domain.AgentRun{Status: domain.RunCancelled, ErrorCode: "cancelled", AttemptID: ""}}
+	sender := &recordingSender{receiptID: 1}
+	sink := &captureSink{}
+	h := &Harness{Store: store, Sender: sender, Stream: sink}
+	run := &domain.AgentRun{ID: 34, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "must not send"}); err == nil {
+		t.Fatal("a run that lost its fence must not finalize")
+	}
+	if len(sender.sent) != 0 {
+		t.Fatalf("reply sent for a stale run: %v", sender.sent)
+	}
+	if store.completeCalls != 0 {
+		t.Fatalf("stale run committed %d times", store.completeCalls)
+	}
+	var terminal []realtime.RunEvent
+	for _, event := range sink.events {
+		if event.Type == realtime.RunCompleted || event.Type == realtime.RunFailed || event.Type == realtime.RunCancelled {
+			terminal = append(terminal, event)
+		}
+	}
+	if len(terminal) != 1 || terminal[0].Type != realtime.RunCancelled {
+		t.Fatalf("terminal events = %+v, want one RunCancelled", terminal)
 	}
 }
 

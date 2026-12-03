@@ -137,6 +137,21 @@ func (g *RunGuard) BeforeModel(ctx context.Context, turn int) error {
 	return g.allowProviderRequestLocked(ctx)
 }
 
+// ResetUsage clears the cumulative sample used for delta accounting. The
+// harness calls it before a summarization fallback because the second runtime
+// execution starts its cumulative usage counter at zero; keeping the old
+// sample would turn its deltas negative and silently undercount tokens. The
+// step counter intentionally keeps increasing so (run, attempt, step) usage
+// ledger rows remain unique.
+func (g *RunGuard) ResetUsage() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.last = port.Usage{}
+	g.mu.Unlock()
+}
+
 func (g *RunGuard) AfterModel(ctx context.Context, cumulative port.Usage) error {
 	if g == nil {
 		return nil

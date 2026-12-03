@@ -135,16 +135,17 @@ func (b *MessageTools) SendMessage(ctx context.Context, rc tools.RunContext, con
 	if len(content) > 64*1024 {
 		return fmt.Errorf("message too large")
 	}
-	// The client_msg_id is derived from the stable tool call identity, not a
-	// process-local counter: a resume or worker restart replays the same call
-	// with the same ID, while two distinct model tool calls get distinct IDs.
-	// A missing ID means the tool was invoked outside the Eino tool node, which
-	// is a wiring bug; fail closed instead of sending a possibly duplicate
-	// message.
-	if rc.ToolCallID == "" {
-		return fmt.Errorf("tool call id missing")
+	// The client_msg_id is derived from the run and the semantic content, not
+	// from the model-provided tool_call_id. A retried attempt inside the same
+	// run (or a resumed approval) reuses the same ID, so the IM idempotency
+	// layer deduplicates an accepted send even if the model re-emits the call
+	// with a different call ID. The ledger also dedupes (run, tool, args), so
+	// intentionally posting identical text twice in one run is already one
+	// semantic action.
+	if rc.RunID == 0 {
+		return fmt.Errorf("run id missing")
 	}
-	h := sha256.Sum256([]byte(rc.EventID + "\x00tool\x00" + rc.ToolCallID + "\x00" + content))
+	h := sha256.Sum256(fmt.Appendf(nil, "%d\x00send_message\x00%s", rc.RunID, content))
 	return b.Sender.Send(ctx, rc.Topic, content, "agent-tool-"+hex.EncodeToString(h[:16]))
 }
 

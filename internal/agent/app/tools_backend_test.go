@@ -25,13 +25,14 @@ func (r *idRecordingSender) SendCard(context.Context, string, string, string) (i
 	return 0, nil
 }
 
-// TestSendMessageDistinctIDsForIdenticalContent verifies that the model
-// posting the same text twice in one run produces two different client_msg_id
-// values, so the IM dedup layer (network-retry only) cannot drop one.
-func TestSendMessageDistinctIDsForIdenticalContent(t *testing.T) {
+// TestSendMessageStableIDForRetriedIdenticalContent verifies that a retry of
+// the same send inside one run (even with a new model tool_call_id) reuses the
+// client_msg_id so the IM dedup layer cannot post it twice. Different content
+// or a different run still gets a different ID.
+func TestSendMessageStableIDForRetriedIdenticalContent(t *testing.T) {
 	rec := &idRecordingSender{}
 	b := &MessageTools{Authorizer: &authorizerStub{}, Sender: rec}
-	rc := tools.RunContext{EventID: "evt-dup", Topic: "p2p_1_2", ActorUserID: 1, BotID: 2}
+	rc := tools.RunContext{RunID: 41, EventID: "evt-dup", Topic: "p2p_1_2", ActorUserID: 1, BotID: 2}
 	ctx := context.Background()
 
 	rc.ToolCallID = "call-1"
@@ -46,14 +47,33 @@ func TestSendMessageDistinctIDsForIdenticalContent(t *testing.T) {
 	if err := b.SendMessage(ctx, rc, "different content"); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.ids) != 3 {
-		t.Fatalf("expected 3 recorded client_msg_ids, got %v", rec.ids)
+	rc.RunID = 42
+	if err := b.SendMessage(ctx, rc, "same content"); err != nil {
+		t.Fatal(err)
 	}
-	if rec.ids[0] == rec.ids[1] {
-		t.Fatalf("identical content produced identical client_msg_id %q", rec.ids[0])
+	if len(rec.ids) != 4 {
+		t.Fatalf("expected 4 recorded client_msg_ids, got %v", rec.ids)
+	}
+	if rec.ids[0] != rec.ids[1] {
+		t.Fatalf("retried identical content changed client_msg_id: %q != %q", rec.ids[0], rec.ids[1])
 	}
 	if rec.ids[2] == rec.ids[0] {
 		t.Fatalf("content change did not affect client_msg_id: %q", rec.ids[2])
+	}
+	if rec.ids[3] == rec.ids[0] {
+		t.Fatalf("run change did not affect client_msg_id: %q", rec.ids[3])
+	}
+}
+
+func TestSendMessageRequiresRunID(t *testing.T) {
+	rec := &idRecordingSender{}
+	b := &MessageTools{Authorizer: &authorizerStub{}, Sender: rec}
+	rc := tools.RunContext{EventID: "evt", ToolCallID: "call-1", Topic: "p2p_1_2", ActorUserID: 1, BotID: 2}
+	if err := b.SendMessage(context.Background(), rc, "hello"); err == nil {
+		t.Fatal("missing run ID must fail closed instead of deriving a non-stable client id")
+	}
+	if len(rec.ids) != 0 {
+		t.Fatalf("no message may be sent without a run ID: %v", rec.ids)
 	}
 }
 

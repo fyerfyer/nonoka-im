@@ -13,8 +13,15 @@ import (
 
 const Topic = "agent-events"
 
+// eventWriter is the subset of the shared Kafka publisher used here. It is an
+// interface so the ordering key can be tested without a broker.
+type eventWriter interface {
+	Publish(ctx context.Context, key, value []byte, headers ...segmentio.Header) error
+	Close() error
+}
+
 type Publisher struct {
-	publisher *kafka.Publisher
+	publisher eventWriter
 }
 
 func NewPublisher(brokers []string, topic string) *Publisher {
@@ -33,10 +40,19 @@ func (p *Publisher) Publish(ctx context.Context, e messaging.MessageEvent) error
 	if traceparent := kafka.TraceParent(ctx); traceparent != "" {
 		headers = append(headers, segmentio.Header{Key: kafka.TraceParentHeader, Value: []byte(traceparent)})
 	}
-	// Session ordering is enforced by agent_runs claim fencing, not by Kafka.
-	// Keying by event ID spreads a hot topic across all partitions instead of
-	// pinning every trigger for one conversation to a single dispatch lane.
-	return p.publisher.Publish(ctx, []byte(e.EventID), b, headers...)
+	// Key by topic so every trigger for one conversation lands on the same
+	// partition and stays ordered. Keying by event ID would spread a hot topic
+	// across partitions, trading ordering for throughput; the tradeoff is that
+	// one very active topic pins a partition consumer. Correct per-conversation
+	// order (and the claim fence in agent_runs) is the safety property we keep.
+	return p.publisher.Publish(ctx, eventKey(e), b, headers...)
+}
+
+func eventKey(e messaging.MessageEvent) []byte {
+	if e.Topic != "" {
+		return []byte(e.Topic)
+	}
+	return []byte(e.EventID)
 }
 
 func (p *Publisher) Close() error { return p.publisher.Close() }
