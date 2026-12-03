@@ -47,7 +47,7 @@ func TestAgentMCPConnectionChangeRequiresReview(t *testing.T) {
 	shared := decodeMCPServer(t, httpPostAuth(t, testBaseURL+"/v1/mcp/servers", tokenOwner, map[string]any{
 		"name": "review-shared", "url": fixtureA.URL, "authType": "none", "visibility": "shared",
 	}))
-	if shared.ReviewStatus != "pending" || !shared.Enabled {
+	if shared.ReviewStatus != "pending" || shared.Enabled {
 		t.Fatalf("new shared server = %+v", shared)
 	}
 	approve := httpPostAuth(t, testBaseURL+"/v1/mcp/servers/"+int64Str(shared.ID)+"/review", tokenAdmin, map[string]any{"status": "approved"})

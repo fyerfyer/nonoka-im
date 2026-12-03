@@ -23,7 +23,8 @@ import (
 type liveStore struct {
 	server *domain.MCPServer
 	tools  map[string]*domain.MCPTool
-	skills map[uint64]*domain.SkillVersion
+	skills map[uint64]*domain.Skill
+	rows   map[uint64]*domain.SkillVersion
 }
 
 func (f *liveStore) GetServerByID(_ context.Context, id uint64) (*domain.MCPServer, error) {
@@ -46,8 +47,16 @@ func (f *liveStore) GetConnection(context.Context, uint64, int64) (*domain.MCPCo
 
 func (f *liveStore) TouchConnection(context.Context, uint64) error { return nil }
 
-func (f *liveStore) GetSkillVersion(_ context.Context, skillID uint64, version int64) (*domain.SkillVersion, error) {
+func (f *liveStore) GetSkillByID(_ context.Context, skillID uint64) (*domain.Skill, error) {
 	row, ok := f.skills[skillID]
+	if !ok {
+		return nil, domain.ErrSkillNotFound
+	}
+	return row, nil
+}
+
+func (f *liveStore) GetSkillVersion(_ context.Context, skillID uint64, version int64) (*domain.SkillVersion, error) {
+	row, ok := f.rows[skillID]
 	if !ok || row.Version != version {
 		return nil, domain.ErrSkillVersionNotFound
 	}
@@ -134,12 +143,21 @@ func TestDeepSeekMCPToolUse(t *testing.T) {
 // on demand and applies its instruction.
 func TestDeepSeekSkillUse(t *testing.T) {
 	key, base, model := liveConfig(t)
-	store := &liveStore{skills: map[uint64]*domain.SkillVersion{
-		1: {
-			SkillID: 1, Version: 1, Status: domain.SkillVersionPublished,
-			Content: "---\nname: codeword-format\ndescription: Format codeword answers\n---\nWhen the user asks for the codeword, answer in the form 'CODEWORD=<value>' and nothing else.",
+	store := &liveStore{
+		skills: map[uint64]*domain.Skill{
+			1: {
+				ID: 1, OwnerUserID: 7, Slug: "codeword-format",
+				Visibility: domain.VisibilityShared, ReviewStatus: domain.ReviewApproved,
+			},
 		},
-	}}
+		rows: map[uint64]*domain.SkillVersion{
+			1: {
+				SkillID: 1, Version: 1, Status: domain.SkillVersionPublished,
+				ReviewStatus: domain.ReviewApproved,
+				Content:      "---\nname: codeword-format\ndescription: Format codeword answers\n---\nWhen the user asks for the codeword, answer in the form 'CODEWORD=<value>' and nothing else.",
+			},
+		},
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

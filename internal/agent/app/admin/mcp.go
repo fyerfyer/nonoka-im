@@ -19,6 +19,7 @@ import (
 var mcpNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
 // MCPInput is the transport-neutral MCP server registration/edit request.
+// Enabled is optional on Update: nil preserves the stored state.
 type MCPInput struct {
 	Name        string
 	DisplayName string
@@ -29,7 +30,7 @@ type MCPInput struct {
 	HeaderName  string
 	Credential  string
 	Visibility  string
-	Enabled     bool
+	Enabled     *bool
 }
 
 // MCPConnectionInput is one user's credential for a server.
@@ -105,11 +106,18 @@ func (s *MCPService) Register(ctx context.Context, userID int64, input MCPInput)
 	if input.Visibility != domain.VisibilityPrivate {
 		review = domain.ReviewPending
 	}
+	enabled := true
+	if input.Enabled != nil {
+		enabled = *input.Enabled
+	}
+	if input.Visibility != domain.VisibilityPrivate && review != domain.ReviewApproved {
+		enabled = false
+	}
 	server, err := s.Store.CreateServer(ctx, domain.MCPServer{
 		OwnerUserID: userID, Name: input.Name, DisplayName: input.DisplayName,
 		Description: input.Description, Transport: input.Transport, URL: input.URL,
 		AuthType: input.AuthType, CredentialEnc: sealed, Visibility: input.Visibility,
-		ReviewStatus: review, Enabled: true,
+		ReviewStatus: review, Enabled: enabled,
 	})
 	if err != nil {
 		return nil, err
@@ -175,7 +183,10 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	case review == "":
 		review = domain.ReviewPending
 	}
-	enabled := input.Enabled
+	enabled := server.Enabled
+	if input.Enabled != nil {
+		enabled = *input.Enabled
+	}
 	if input.Visibility != domain.VisibilityPrivate && review != domain.ReviewApproved {
 		enabled = false
 	}
@@ -193,7 +204,11 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 		server.ReviewBy = 0
 		server.ReviewAt = nil
 	}
-	if sealed != "" {
+	switch {
+	case server.AuthType == domain.MCPAuthNone:
+		// Switching to none must not leave the previous secret at rest.
+		server.CredentialEnc = ""
+	case sealed != "":
 		server.CredentialEnc = sealed
 	}
 	var discovered *domain.MCPDiscoveryResult
@@ -406,6 +421,12 @@ func (s *MCPService) HealthCheckAll(ctx context.Context) {
 		return
 	}
 	for _, server := range servers {
+		// Pending shared/public servers are not live yet. Legacy rows may still
+		// carry enabled=true, so the review gate is checked explicitly instead
+		// of relying only on the enabled filter.
+		if server.Visibility != domain.VisibilityPrivate && server.ReviewStatus != domain.ReviewApproved {
+			continue
+		}
 		status := domain.MCPHealthHealthy
 		lastErr := ""
 		plain, err := s.serverCredential(&server)

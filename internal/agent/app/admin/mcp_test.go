@@ -13,6 +13,33 @@ type mcpTestStore struct {
 	PlatformStore // only MCP methods are exercised by these tests
 	server        domain.MCPServer
 	tools         []domain.MCPTool
+	deleted       bool
+}
+
+func (s *mcpTestStore) CreateServer(_ context.Context, spec domain.MCPServer) (*domain.MCPServer, error) {
+	s.server = spec
+	if s.server.ID == 0 {
+		s.server.ID = 1
+	}
+	created := s.server
+	return &created, nil
+}
+
+func (s *mcpTestStore) ListAllServers(context.Context, bool) ([]domain.MCPServer, error) {
+	if s.server.ID == 0 {
+		return nil, nil
+	}
+	return []domain.MCPServer{s.server}, nil
+}
+
+func (s *mcpTestStore) DeleteServer(_ context.Context, id uint64) error {
+	if s.server.ID != id {
+		return domain.ErrMCPNotFound
+	}
+	s.deleted = true
+	s.server = domain.MCPServer{}
+	s.tools = nil
+	return nil
 }
 
 func (s *mcpTestStore) GetServerByID(_ context.Context, id uint64) (*domain.MCPServer, error) {
@@ -53,8 +80,9 @@ func (s *mcpTestStore) ListTools(_ context.Context, _ uint64) ([]domain.MCPTool,
 }
 
 type mcpTestDiscovery struct {
-	tools []domain.MCPTool
-	err   error
+	tools  []domain.MCPTool
+	err    error
+	tested int
 }
 
 func (d *mcpTestDiscovery) Discover(_ context.Context, _ domain.MCPTarget) (*domain.MCPDiscoveryResult, error) {
@@ -64,7 +92,10 @@ func (d *mcpTestDiscovery) Discover(_ context.Context, _ domain.MCPTarget) (*dom
 	return &domain.MCPDiscoveryResult{Tools: d.tools}, nil
 }
 
-func (d *mcpTestDiscovery) Test(context.Context, domain.MCPTarget) error { return d.err }
+func (d *mcpTestDiscovery) Test(context.Context, domain.MCPTarget) error {
+	d.tested++
+	return d.err
+}
 
 type mcpTestSealer struct{}
 
@@ -102,10 +133,11 @@ func newMCPTestService(server domain.MCPServer) (*MCPService, *mcpTestStore) {
 }
 
 func mcpInputFor(server domain.MCPServer) MCPInput {
+	enabled := server.Enabled
 	return MCPInput{
 		Name: server.Name, DisplayName: server.DisplayName, Description: server.Description,
 		URL: server.URL, Transport: server.Transport, AuthType: server.AuthType,
-		Visibility: server.Visibility, Enabled: server.Enabled,
+		Visibility: server.Visibility, Enabled: &enabled,
 	}
 }
 
@@ -123,7 +155,6 @@ func TestUpdateSharedConnectionResetsReviewAndDisables(t *testing.T) {
 	svc, store := newMCPTestService(base)
 	input := mcpInputFor(base)
 	input.URL = "https://new.example.com/mcp"
-	input.Enabled = true
 
 	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
 	if err != nil {
@@ -178,7 +209,6 @@ func TestUpdateSharedConnectionChangesRequireReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _ := newMCPTestService(tc.base)
 			input := mcpInputFor(tc.base)
-			input.Enabled = true
 			tc.mutate(&input)
 			updated, err := svc.Update(context.Background(), tc.base.OwnerUserID, tc.base.ID, input)
 			if err != nil {
@@ -197,7 +227,6 @@ func TestUpdatePrivateServerKeepsApproval(t *testing.T) {
 	svc, _ := newMCPTestService(base)
 	input := mcpInputFor(base)
 	input.URL = "https://new.example.com/mcp"
-	input.Enabled = true
 
 	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
 	if err != nil {
@@ -213,7 +242,6 @@ func TestUpdateSharedMetadataKeepsApproval(t *testing.T) {
 	svc, _ := newMCPTestService(base)
 	input := mcpInputFor(base)
 	input.Description = "metadata only"
-	input.Enabled = true
 
 	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
 	if err != nil {
@@ -248,5 +276,125 @@ func TestApprovedSharedServerCanBeEnabled(t *testing.T) {
 	}
 	if !store.server.Enabled {
 		t.Fatal("approved shared server was not enabled")
+	}
+}
+
+func TestRegisterHonorsDisabledInput(t *testing.T) {
+	store := &mcpTestStore{}
+	svc := &MCPService{
+		Store:     store,
+		Authz:     mcpTestAuthz{},
+		Discovery: &mcpTestDiscovery{},
+		Sealer:    mcpTestSealer{},
+	}
+	disabled := false
+	server, err := svc.Register(context.Background(), 7, MCPInput{
+		Name: "disabled", URL: "https://example.com/mcp", Transport: domain.MCPTransportHTTP,
+		AuthType: domain.MCPAuthNone, Visibility: domain.VisibilityPrivate, Enabled: &disabled,
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if server.Enabled {
+		t.Fatal("register ignored enabled=false")
+	}
+}
+
+func TestRegisterForcesPendingSharedServerDisabled(t *testing.T) {
+	store := &mcpTestStore{}
+	svc := &MCPService{
+		Store:     store,
+		Authz:     mcpTestAuthz{},
+		Discovery: &mcpTestDiscovery{},
+		Sealer:    mcpTestSealer{},
+	}
+	enabled := true
+	server, err := svc.Register(context.Background(), 7, MCPInput{
+		Name: "pending", URL: "https://example.com/mcp", Transport: domain.MCPTransportHTTP,
+		AuthType: domain.MCPAuthNone, Visibility: domain.VisibilityShared, Enabled: &enabled,
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if server.ReviewStatus != domain.ReviewPending || server.Enabled {
+		t.Fatalf("pending shared server = %+v", server)
+	}
+}
+
+func TestUpdateWithoutEnabledPreservesState(t *testing.T) {
+	base := sharedServer()
+	base.Enabled = false
+	svc, store := newMCPTestService(base)
+	input := mcpInputFor(base)
+	input.Enabled = nil
+	input.Description = "metadata only"
+
+	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Enabled {
+		t.Fatal("omitted enabled re-enabled a disabled server")
+	}
+	if store.server.Enabled {
+		t.Fatal("omitted enabled changed the stored state")
+	}
+}
+
+func TestUpdatePersistsName(t *testing.T) {
+	base := sharedServer()
+	svc, store := newMCPTestService(base)
+	input := mcpInputFor(base)
+	input.Name = "renamed-server"
+
+	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Name != "renamed-server" || store.server.Name != "renamed-server" {
+		t.Fatalf("name not persisted: %+v", updated)
+	}
+}
+
+func TestUpdateAuthNoneClearsCredential(t *testing.T) {
+	base := sharedServer()
+	base.AuthType = domain.MCPAuthBearer
+	base.CredentialEnc = "sealed:old-token"
+	svc, store := newMCPTestService(base)
+	input := mcpInputFor(base)
+	input.AuthType = domain.MCPAuthNone
+	input.Credential = ""
+
+	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, input)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.CredentialEnc != "" || store.server.CredentialEnc != "" {
+		t.Fatalf("credential not cleared on auth=none: %+v", updated)
+	}
+}
+
+func TestDeleteServerRemovesResources(t *testing.T) {
+	base := sharedServer()
+	svc, store := newMCPTestService(base)
+	if err := svc.Delete(context.Background(), base.OwnerUserID, base.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if !store.deleted || store.server.ID != 0 || len(store.tools) != 0 {
+		t.Fatalf("server resources not deleted: deleted=%v server=%+v tools=%d", store.deleted, store.server, len(store.tools))
+	}
+}
+
+func TestHealthCheckSkipsPendingServers(t *testing.T) {
+	base := sharedServer()
+	base.ReviewStatus = domain.ReviewPending
+	base.Enabled = true // legacy row
+	store := &mcpTestStore{server: base}
+	discovery := &mcpTestDiscovery{}
+	svc := &MCPService{Store: store, Authz: mcpTestAuthz{}, Discovery: discovery, Sealer: mcpTestSealer{}}
+
+	svc.HealthCheckAll(context.Background())
+	if discovery.tested != 0 {
+		t.Fatalf("pending server was health-checked %d times", discovery.tested)
 	}
 }

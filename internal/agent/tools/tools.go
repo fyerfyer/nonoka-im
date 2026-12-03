@@ -145,12 +145,6 @@ func Authorize(ctx context.Context, guard Guard, r RunContext, tool, resourceTyp
 	return nil
 }
 
-// ExposedMCPName is the model-facing name of an MCP tool. Keeping the prefix
-// in one place prevents the management API and the runtime from drifting.
-func ExposedMCPName(server, toolName string) string {
-	return "mcp_" + server + "_" + toolName
-}
-
 // BoundStrings caps a list of textual tool results to maxChars while keeping
 // each item on a valid UTF-8 boundary. It is shared by the built-in tools and
 // the app-level tool backend so both apply the same budget rules.

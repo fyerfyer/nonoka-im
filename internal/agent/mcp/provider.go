@@ -141,6 +141,9 @@ func (p *Provider) Tools(ctx context.Context, bindings []port.MCPTool) ([]tool.B
 		if exposed == "" {
 			exposed = ExposedName(binding.ServerID, binding.Tool)
 		}
+		if !domain.ValidMCPExposedName(exposed) {
+			return nil, fmt.Errorf("mcp tool %d/%s has invalid exposed name %q; republish the agent", binding.ServerID, binding.Tool, exposed)
+		}
 		result = append(result, &guardedTool{
 			inner: raw, guard: p.ToolGuard, exposed: exposed,
 			serverID: binding.ServerID, serverName: mcpServerLabel(binding.ServerID, entry.server.Name),
@@ -266,11 +269,17 @@ func (p *Provider) entry(ctx context.Context, serverID uint64) (*clientEntry, er
 	if server.Visibility != domain.VisibilityPrivate && server.ReviewStatus != domain.ReviewApproved {
 		return nil, domain.ErrMCPReviewRequired
 	}
-	if server.Visibility == domain.VisibilityPrivate && run.ActorUserID != server.OwnerUserID && run.ActorUserID != 0 {
+	if server.Visibility == domain.VisibilityPrivate &&
+		(run.ActorUserID <= 0 || run.ActorUserID != server.OwnerUserID) {
 		return nil, fmt.Errorf("mcp server %q is private", server.Name)
 	}
 	target, err := p.targetForActor(ctx, server, run.ActorUserID)
 	if err != nil {
+		return nil, err
+	}
+	// Re-validate at runtime: an approved server whose URL later becomes
+	// unsafe must stop working even when a client is already cached.
+	if err := p.validateTarget(target); err != nil {
 		return nil, err
 	}
 	authHash := sha256.Sum256([]byte(target.AuthType + "\x00" + target.Credential))
@@ -423,6 +432,12 @@ func (p *Provider) openCredential(sealed string) (string, error) {
 }
 
 func (p *Provider) connect(ctx context.Context, target Target) (*mcpc.Client, []mcp.Tool, []tool.BaseTool, error) {
+	// Every connection path goes through this check so a discovery/health
+	// probe cannot be the only line of defense. The dialer still re-checks the
+	// resolved IP; this rejects an unsafe URL before any network work.
+	if err := p.validateTarget(target); err != nil {
+		return nil, nil, nil, err
+	}
 	timeout := p.Timeout
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -923,6 +938,16 @@ func truncateUTF8Bytes(s string, max int) string {
 	return string(b)
 }
 
+// toolDenied distinguishes a policy denial from an authorization outage. The
+// denial must be a non-infra typed error so it never opens the server circuit.
+func toolDenied(guard tools.Guard, err error) bool {
+	if errors.Is(err, authz.ErrDenied) {
+		return true
+	}
+	classifier, ok := guard.(tools.DeniedClassifier)
+	return ok && classifier.IsDenied(err)
+}
+
 // guardedTool renames an MCP tool to its exposed name and authorizes every
 // call through the shared guard. MCP tools carry no IM resource, so the
 // resource scope is "external".
@@ -954,8 +979,10 @@ func (g *guardedTool) InvokableRun(ctx context.Context, argumentsInJSON string, 
 		return "", fmt.Errorf("tool authorization unavailable")
 	}
 	if err := g.guard.CanExecuteTool(ctx, rc.ActorUserID, rc.AgentID, g.exposed, rc.Topic, "external", ""); err != nil {
-		if errors.Is(err, authz.ErrDenied) {
-			return "", fmt.Errorf("tool %s not authorized", g.exposed)
+		if toolDenied(g.guard, err) {
+			// Policy denials are terminal and say nothing about server health.
+			// The typed class keeps the MCP circuit breaker from opening.
+			return "", &port.Error{Class: port.ClassAuthDenied, Err: fmt.Errorf("tool %s not authorized", g.exposed)}
 		}
 		return "", &port.Error{Class: port.ClassTransientInfra, Err: err}
 	}
