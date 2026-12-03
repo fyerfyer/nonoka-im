@@ -143,7 +143,7 @@ msgworker:
   group_fanout_lanes: 4
   group_fanout_min_users: 250
   conversation_flush_interval: 1s
-  conversation_queue_size: 100000
+  conversation_queue_size: 10000
   conversation_workers: 4
 
 # No Meilisearch in this stack. Disabling search avoids an idle relay task and

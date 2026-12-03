@@ -10,17 +10,17 @@ Nonoka IM 是一个基于 [Kratos](https://github.com/go-kratos/kratos) v2 构�
 - **多 Topic 模型**：统一使用 Topic 抽象单聊（`p2p_<uid1>_<uid2>`）、群聊（`grp_<groupId>`）与系统通知（`sys_<uid>`）。
 - **分布式 ID 与序列号**：
   - `msg_id` 使用 Snowflake 生成，全局唯一。
-  - `topic_seq` 使用 Redis `INCR` + Lua 脚本保证每个 Topic 内单调递增，并备份到 MongoDB 兜底。
+  - `topic_seq` 由 MongoDB 的按 topic durable allocator 原子分配（P2P 每条、群聊每批一次）；Redis 只作为测试/嵌入模式的 fallback。每个消息持久化时使用分配到的连续 seq，Kafka rebalance 后不会复用低区间。
 - **消息可靠性**：
   - 基于 `client_msg_id` + MongoDB 唯一索引实现幂等去重。
-  - 推送失败时进入 Redis 延迟重试队列，按指数退避重试。
+  - 单聊/系统推送失败时进入 Redis 延迟重试队列并按指数退避重试；群聊推送是 best-effort，丢失的帧由客户端按 `topic_seq` gap/pull 恢复。
   - 自动向发送方发送 Send Receipt，向在线接收方发送 Delivery Receipt。
 - 支持消息撤回：发送方按 `topic_seq` 撤回，在线客户端收到 Recall Notice，离线拉取保留撤回状态；默认限制为 2 分钟，群聊撤回会向在线群成员实时广播，服务端仍会再次校验窗口和发送者权限。
 - **Kafka 消费**：分区按部署配置（本地默认 3，demo 为 12）；消费者使用 keyed worker pool，在保持 topic 内有序的同时并行处理，失败消息本地重试后写入 `<topic>-dlq` 死信队列。
 - **灵活分派策略**：DispatchService 支持一致性哈希（默认）与最小连接数策略，Gateway 节点通过 Redis 心跳自动发现。
 - **官方 Web 客户端**：基于 Next.js 16 + TypeScript + Tailwind CSS + shadcn/ui 构建，支持单聊、群聊、用户搜索、会话列表与实时消息推送（[web/app](web/app)）。
 - **Agent 平台**：直连 OpenAI-compatible provider（DeepSeek/OpenAI/OpenRouter/vLLM 等）；扁平模型目录保存 provider/base_url/key_ref，user/agent 每日与每月 runs/cost/token 配额、并发/工具轮次限制、可选 Redis rate limit、append-only 审计和可解释的 run 成本。
-- **消息搜索与引用**：按 topic 做 keyword search。默认使用 MongoDB `content_text` fallback（零额外依赖），可切换 Meilisearch 获得更好的分词/排序，也可实现 `SearchIndex` 接入自定义后端；消息写入通过事务 outbox 同步 Meilisearch 索引。Agent `search_messages` 复用同一服务，回答通过 `agent_run_citations` 记录来源，聊天 UI 渲染 source chips 并可跳转原消息。未启用搜索时 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。
+- **消息搜索与引用**：按 topic 做 keyword search。默认使用 MongoDB `content_text` fallback（零额外依赖），可切换 Meilisearch 获得更好的分词/排序，也可实现 `SearchIndex` 接入自定义后端；Meilisearch 索引通过 best-effort search outbox 维护，可由 `cmd/search-index` 重建。Agent `search_messages` 复用同一服务，回答通过 `agent_run_citations` 记录来源，聊天 UI 渲染 source chips 并可跳转原消息。未启用搜索时 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。
 - **运营可观测性**：Agent run/queue/tool/MCP/approval/stream metrics、OTLP trace（demo 默认 Jaeger）、Run detail trace link、Admin DLQ 列表与幂等批量 replay，以及 Prometheus 告警规则和可选通用 JSON webhook。
 - **附件链路**：JWT 上传/下载 + 短 TTL 签名媒体 URL；Composer 支持粘贴/拖拽/多附件 tray；视觉模型走多模态 image part，非视觉模型明确降级。
 - **Go SDK 与示例应用**：提供开箱即用的 Go SDK（[pkg/sdk](pkg/sdk)）以及完整聊天示例（[examples/chatapp](examples/chatapp)）。

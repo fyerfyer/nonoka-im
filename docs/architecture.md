@@ -124,12 +124,19 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
 - Kafka producer keys use `Murmur2Balancer`. FNV hashing of `p2p_*` keys
   clustered most traffic onto a few partitions; Murmur2 distributes evenly
   across the configured 12 partitions in demo/scale.
+- `im-messages` is keyed by topic for per-conversation persistence order.
+  `agent-events` is also keyed by topic (not event id): session ordering must
+  hold at dispatch time, even before all earlier runs exist in PostgreSQL.
+  A hot conversation therefore hashes to one dispatch lane; runs still execute
+  on independent worker pools.
 - The Kafka consumer uses `FetchMessage` plus an explicit commit only after
   the handler succeeds or the message is safely in the DLQ. A failed commit
   keeps the offsets pending; later batches must never implicitly skip them.
-- Topic sequence allocation uses Redis ranges, but every range refill is
-  guarded by a durable MongoDB high-water mark. Losing Redis therefore cannot
-  restart a topic at seq 1 and collide with persisted messages.
+- Topic sequence allocation uses a durable MongoDB per-topic allocator. A
+  single atomic pipeline update reserves the next sequence or batch; production
+  does not reuse a process-local range across Kafka rebalances, so a low cached
+  range cannot invert `topic_seq`. Redis `INCR` remains a fallback for tests and
+  small embedders only.
 - Gateway receipt/read/recall packets use the Redis peer bus (`im:gateway:fanout`)
   so a user connected to another gateway still receives them. Push worker
   queues are sharded by topic to preserve per-conversation order.

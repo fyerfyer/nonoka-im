@@ -10,6 +10,17 @@
 - 时间使用 RFC3339（Go `time.Time` 默认序列化）。
 - 不返回内部字段：派生的 `LastError`、`AttemptID`、密封密钥、prompt 原文、工具参数原文。
 
+## 1.1 64 位消息 ID
+
+- `msgId`、`replyMsgId`、`triggerMsgId` 和 citation `msgId` 是 64 位 Snowflake
+  值，可能超过 JavaScript 的 `2^53` 安全整数范围。
+- HTTP/protojson 和 Agent JSON 对这些字段一律返回十进制字符串；Web/JS
+  客户端必须按字符串比较和存储，禁止经过 `Number()`。
+- WebSocket 的 protobuf int64 在 JS 中会解码为 Long，客户端也必须转成精确
+  字符串。
+- ACK/已读回执以 `(topic, topic_seq)` 为权威定位键；客户端不需要回传
+  `msg_id`。服务端从存储取 canonical id 生成 delivery receipt。
+
 ## 2. 错误信封
 
 所有失败响应：
