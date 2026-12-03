@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 func TestClassifyExplicitAndUnknownErrors(t *testing.T) {
@@ -20,6 +22,7 @@ func TestClassifyExplicitAndUnknownErrors(t *testing.T) {
 		{name: "auth", err: fmt.Errorf("%w: denied", ErrAuthDenied), wantClass: ClassAuthDenied, retryable: false},
 		{name: "invalid config", err: ErrInvalidConfig, wantClass: ClassInvalidConfig, retryable: false},
 		{name: "timeout", err: context.DeadlineExceeded, wantClass: ClassTimeout, retryable: true},
+		{name: "messaging transient", err: messaging.Transient(errors.New("gateway 503")), wantClass: ClassTransientInfra, retryable: true},
 		{name: "canceled", err: context.Canceled, wantClass: ClassCanceled, retryable: false},
 		{name: "unknown defaults terminal", err: errors.New("boom"), wantClass: ClassInternal, retryable: false},
 	}

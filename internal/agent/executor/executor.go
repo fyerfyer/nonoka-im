@@ -396,7 +396,7 @@ func (e *Executor) resume(ctx context.Context, ev messaging.MessageEvent, run *d
 		})
 	}
 	ctx, resumeSpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/worker").Start(ctx, "agent.approval.resume")
-	decision, ok, err := e.Store.ConsumeApproval(ctx, approval.ID, run.AttemptID)
+	decision, ok, err := e.Store.ConsumeApproval(ctx, approval.ID, run.ID, run.AttemptID)
 	resumeSpan.End()
 	if err != nil {
 		return e.fail(ctx, run, port.ClassTransientInfra, "approval_consume_failed", err, true, true)

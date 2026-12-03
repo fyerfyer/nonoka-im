@@ -32,7 +32,7 @@ func PublicFailureMessage(code, raw string) string {
 		return "A tool used by the agent failed."
 	case "model_error":
 		return "The model provider returned an error. Please retry."
-	case "manual_retry":
+	case "manual_retry", "manual_retry_required":
 		return "This run may have already performed an action. Review the result before retrying."
 	default:
 		return "The agent run failed. Please try again."

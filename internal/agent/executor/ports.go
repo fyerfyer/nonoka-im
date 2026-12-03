@@ -18,7 +18,7 @@ type Store interface {
 	GetRun(ctx context.Context, id uint64) (*domain.AgentRun, error)
 	LoadRunState(ctx context.Context, run *domain.AgentRun) (*domain.AgentSession, *domain.AgentContextSnapshot, []domain.AgentTurn, error)
 	ApprovalForRun(ctx context.Context, runID uint64) (*domain.AgentApproval, error)
-	ConsumeApproval(ctx context.Context, id uint64, attemptID string) (string, bool, error)
+	ConsumeApproval(ctx context.Context, id, runID uint64, attemptID string) (string, bool, error)
 	UpdateRunFenced(ctx context.Context, id uint64, attemptID string, values map[string]interface{}) error
 	ReleaseRun(ctx context.Context, id uint64, attemptID string) (bool, error)
 	DeleteCheckpoint(ctx context.Context, checkpointID string) error

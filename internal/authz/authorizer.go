@@ -15,7 +15,9 @@ type Authorizer interface {
 	CanAccessTopic(context.Context, int64, string) error
 	CanReadFile(context.Context, int64, string) error
 	// CanExecuteTool authorizes one agent tool call for the actor. resourceType
-	// is "file" or "topic" (empty resourceRef means the current topic).
+	// is "file" (resourceRef is checked against currentTopic) or "topic"
+	// (empty resourceRef means the current topic). Implementations must fail
+	// closed when the resource belongs to another conversation.
 	CanExecuteTool(ctx context.Context, actorID, agentID int64, tool, currentTopic, resourceType, resourceRef string) error
 }
 

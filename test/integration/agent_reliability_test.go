@@ -366,6 +366,43 @@ func TestAgentRun_SideEffectBlocksAutomaticRetry(t *testing.T) {
 	}
 }
 
+// TestAgentRun_TimedOutWriteNotRetried verifies the pre-invocation side-effect
+// marker: a write tool that times out after its intent was recorded is not
+// requeued automatically, because the external effect may already exist.
+func TestAgentRun_TimedOutWriteNotRetried(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	store := agentdata.NewStore(ts.data.DB())
+	ctx := context.Background()
+	run := &domain.AgentRun{EventID: fmt.Sprintf("evt-timeout-write-%d", time.Now().UnixNano()), AgentID: 15, ActorUserID: 9, Topic: "p2p_9_15", MsgID: 1, TopicSeq: 1, Status: domain.RunQueued}
+	if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
+		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	claimed, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	// The ledger now records intent before invoking the tool.
+	if ok, err := store.MarkRunSideEffect(ctx, claimed.ID, claimed.AttemptID); err != nil || !ok {
+		t.Fatalf("mark side effect: ok=%v err=%v", ok, err)
+	}
+	if err := store.FailRun(ctx, claimed, domain.Failure{
+		Class: "timeout", Code: "timeout", Message: "tool call deadline exceeded", Retryable: true,
+	}, 5, nil); err != nil {
+		t.Fatalf("fail run: %v", err)
+	}
+	got, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if got.Status != domain.RunFailed || got.ErrorCode != domain.FailureCodeManualRetry || got.ErrorClass != domain.FailureClassSideEffect {
+		t.Fatalf("timed-out write must be terminal manual retry: status=%q class=%q code=%q", got.Status, got.ErrorClass, got.ErrorCode)
+	}
+	if got.NextAttemptAt != nil {
+		t.Fatalf("timed-out write must not be scheduled for another attempt: next=%v", got.NextAttemptAt)
+	}
+}
+
 // TestAgentSweeper_DoesNotRequeueCommittedSideEffect verifies the sweeper
 // cannot turn a crashed write-tool run into an automatic second execution.
 func TestAgentSweeper_DoesNotRequeueCommittedSideEffect(t *testing.T) {
@@ -473,9 +510,13 @@ func TestAgentApproval_ConsumeOnce(t *testing.T) {
 	defer ts.stop()
 	store := agentdata.NewStore(ts.data.DB())
 	ctx := context.Background()
-	run := &domain.AgentRun{EventID: fmt.Sprintf("evt-consume-%d", time.Now().UnixNano()), AgentID: 10, ActorUserID: 4, Topic: "p2p_4_10", MsgID: 1, Status: domain.RunWaitingApproval}
+	run := &domain.AgentRun{EventID: fmt.Sprintf("evt-consume-%d", time.Now().UnixNano()), AgentID: 10, ActorUserID: 4, Topic: "p2p_4_10", MsgID: 1, TopicSeq: 1, Status: domain.RunQueued}
 	if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
 		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	claimed, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
 	approval := &domain.AgentApproval{
 		RunID: run.ID, ToolCallID: "tool-1", Tool: "send_message", ArgsSummary: "summary", ArgsHash: "hash",
@@ -484,13 +525,55 @@ func TestAgentApproval_ConsumeOnce(t *testing.T) {
 	if err := store.CreateApproval(ctx, approval); err != nil {
 		t.Fatalf("create approval: %v", err)
 	}
-	decision, ok, err := store.ConsumeApproval(ctx, approval.ID, "attempt-1")
-	if err != nil || !ok || decision != domain.ApprovalApproved {
-		t.Fatalf("first consume: decision=%q ok=%v err=%v", decision, ok, err)
+	decision, consumed, err := store.ConsumeApproval(ctx, approval.ID, run.ID, claimed.AttemptID)
+	if err != nil || !consumed || decision != domain.ApprovalApproved {
+		t.Fatalf("first consume: decision=%q ok=%v err=%v", decision, consumed, err)
 	}
-	decision, ok, err = store.ConsumeApproval(ctx, approval.ID, "attempt-2")
-	if err != nil || ok {
-		t.Fatalf("second consume must fail: decision=%q ok=%v err=%v", decision, ok, err)
+	decision, consumed, err = store.ConsumeApproval(ctx, approval.ID, run.ID, claimed.AttemptID)
+	if err != nil || consumed {
+		t.Fatalf("second consume must fail: decision=%q ok=%v err=%v", decision, consumed, err)
+	}
+}
+
+// TestAgentApproval_CancelBeforeConsume covers the race where a user cancels a
+// run after an approval was granted but before the worker consumes it. The
+// approval must stay unconsumed and resume must not be allowed to run the tool.
+func TestAgentApproval_CancelBeforeConsume(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	store := agentdata.NewStore(ts.data.DB())
+	ctx := context.Background()
+	run := &domain.AgentRun{EventID: fmt.Sprintf("evt-cancel-consume-%d", time.Now().UnixNano()), AgentID: 11, ActorUserID: 5, Topic: "p2p_5_11", MsgID: 1, TopicSeq: 1, Status: domain.RunQueued}
+	if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
+		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	claimed, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	approval := &domain.AgentApproval{
+		RunID: run.ID, ToolCallID: "tool-cancel", Tool: "send_message", ArgsSummary: "summary", ArgsHash: "hash",
+		ApproverID: 5, Status: domain.ApprovalApproved, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := store.CreateApproval(ctx, approval); err != nil {
+		t.Fatalf("create approval: %v", err)
+	}
+	if err := store.SetRunAction(ctx, run.ID, "cancel", false); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	decision, consumed, err := store.ConsumeApproval(ctx, approval.ID, run.ID, claimed.AttemptID)
+	if err != nil {
+		t.Fatalf("consume after cancel: %v", err)
+	}
+	if consumed || decision != "" {
+		t.Fatalf("canceled run consumed approval: decision=%q ok=%v", decision, consumed)
+	}
+	got, err := store.GetApproval(ctx, approval.ID)
+	if err != nil {
+		t.Fatalf("get approval: %v", err)
+	}
+	if got.Status != domain.ApprovalApproved {
+		t.Fatalf("canceled run changed approval status to %q", got.Status)
 	}
 }
 

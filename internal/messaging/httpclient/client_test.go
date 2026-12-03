@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 func TestLookupMessageIDUsesBotReceiptEndpoint(t *testing.T) {
@@ -107,6 +109,54 @@ func TestSendAcceptedReturnsACKMessageID(t *testing.T) {
 	}
 	if lookups.Load() != 0 {
 		t.Fatalf("receipt lookups = %d, want 0", lookups.Load())
+	}
+}
+
+func TestSendAcceptedClassifiesRetryableStatuses(t *testing.T) {
+	cases := []struct {
+		status    int
+		transient bool
+	}{
+		{status: http.StatusTooManyRequests, transient: true},
+		{status: http.StatusInternalServerError, transient: true},
+		{status: http.StatusBadGateway, transient: true},
+		{status: http.StatusServiceUnavailable, transient: true},
+		{status: http.StatusBadRequest, transient: false},
+		{status: http.StatusForbidden, transient: false},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			client := &Client{
+				BaseURL: server.URL,
+				HTTP:    server.Client(),
+				Token:   func(context.Context) (string, error) { return "token", nil },
+			}
+			_, err := client.SendAccepted(context.Background(), "p2p_1_2", "hello", "client-1")
+			if err == nil {
+				t.Fatal("expected send error")
+			}
+			if got := messaging.IsTransient(err); got != tc.transient {
+				t.Fatalf("IsTransient(%v) = %v, want %v", err, got, tc.transient)
+			}
+		})
+	}
+}
+
+func TestSendAcceptedWrapsNetworkErrorsAsTransient(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Close()
+	client := &Client{
+		BaseURL: server.URL,
+		HTTP:    server.Client(),
+		Token:   func(context.Context) (string, error) { return "token", nil },
+	}
+	_, err := client.SendAccepted(context.Background(), "p2p_1_2", "hello", "client-1")
+	if err == nil || !messaging.IsTransient(err) {
+		t.Fatalf("network error must be transient, got %v", err)
 	}
 }
 

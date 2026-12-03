@@ -247,8 +247,10 @@ func (r *Engine) resolveTools(toolCtx context.Context, in port.Input) ([]tool.Ba
 		agentTools = append(agentTools, extra...)
 	}
 	// Wrap side-effecting tools before the approval wrapper so a resumed
-	// approval executes through the durable ledger. The catalog decides which
-	// built-ins are writes; approval-gated MCP tools are writes by policy.
+	// approval executes through the durable ledger. Only real writes are
+	// ledgered: the catalog marks built-in writes and the executor marks MCP
+	// write tools explicitly. Approval itself is not a side-effect signal, so
+	// an approval-gated read-only tool keeps normal retry behavior.
 	sideEffects := map[string]bool{}
 	if r.toolCatalog != nil {
 		for _, def := range r.toolCatalog.Definitions() {
@@ -256,9 +258,6 @@ func (r *Engine) resolveTools(toolCtx context.Context, in port.Input) ([]tool.Ba
 				sideEffects[def.Name] = true
 			}
 		}
-	}
-	for _, name := range in.ApprovalTools {
-		sideEffects[name] = true
 	}
 	for _, name := range in.SideEffectTools {
 		sideEffects[name] = true

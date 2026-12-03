@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // ErrorClass classifies a failed run so the worker can decide between an
@@ -67,6 +68,8 @@ func Classify(err error) (ErrorClass, bool) {
 		return ClassCanceled, false
 	case errors.Is(err, context.DeadlineExceeded):
 		return ClassTimeout, true
+	case messaging.IsTransient(err):
+		return ClassTransientInfra, true
 	case errors.As(err, new(*domain.QuotaError)):
 		return ClassQuota, false
 	case errors.As(err, new(*domain.BudgetError)):

@@ -348,6 +348,31 @@ func (a *OpenFGA) CanReadFile(ctx context.Context, userID int64, fileID string) 
 	return a.check(ctx, user(userID), "can_read", "file:"+fileID)
 }
 
+// CanReadFileInTopic additionally scopes a file read to the conversation that
+// triggered the run. The global file ACL is necessary but not sufficient: a
+// file shared into another conversation must not be exposed through an agent
+// tool in this one. The actor must still be able to access the current topic.
+// In P2P conversations the file owner may use their own upload; group
+// conversations require an explicit shared_topic tuple for the current group.
+func (a *OpenFGA) CanReadFileInTopic(ctx context.Context, userID int64, fileID, rawTopic string) error {
+	if userID <= 0 || fileID == "" {
+		return ErrDenied
+	}
+	t, err := topic.NormalizeTopic(rawTopic)
+	if err != nil {
+		return err
+	}
+	if err := a.CanAccessTopic(ctx, userID, t); err != nil {
+		return err
+	}
+	if topic.ParseType(t) == topic.TypeP2P {
+		if err := a.check(ctx, user(userID), "owner", "file:"+fileID); err == nil {
+			return nil
+		}
+	}
+	return a.check(ctx, "topic:"+t, "shared_topic", "file:"+fileID)
+}
+
 // CanManagePlatform authorizes deployment-level administration (model
 // services, platform review queues and policy). Platform admins are ordinary IM
 // users; the role lives in OpenFGA so it can be granted/revoked without a
@@ -568,9 +593,11 @@ func (a *OpenFGA) SetAgentToolBinding(ctx context.Context, agentID int64, tool s
 // binds the tool, and the actor may access the target resource within the
 // current topic scope. Any OpenFGA failure denies.
 //
-// resourceType is "file" (resourceRef is a file ID, checked with CanReadFile)
-// or "topic" (resourceRef must be empty or equal currentTopic, then checked
-// with CanAccessTopic, keeping topic-scoped tools on the current conversation).
+// resourceType is "file" (resourceRef is a file ID, checked with
+// CanReadFileInTopic so a run can only read files shared with its current
+// conversation) or "topic" (resourceRef must be empty or equal currentTopic,
+// then checked with CanAccessTopic, keeping topic-scoped tools on the current
+// conversation).
 func (a *OpenFGA) CanExecuteTool(ctx context.Context, actorID, agentID int64, tool, currentTopic, resourceType, resourceRef string) error {
 	if actorID <= 0 || agentID <= 0 || tool == "" {
 		return ErrDenied
@@ -583,10 +610,10 @@ func (a *OpenFGA) CanExecuteTool(ctx context.Context, actorID, agentID int64, to
 	}
 	switch resourceType {
 	case "file":
-		if resourceRef == "" {
+		if resourceRef == "" || currentTopic == "" {
 			return ErrDenied
 		}
-		return a.CanReadFile(ctx, actorID, resourceRef)
+		return a.CanReadFileInTopic(ctx, actorID, resourceRef, currentTopic)
 	case "topic":
 		if resourceRef != "" && resourceRef != currentTopic {
 			return ErrDenied

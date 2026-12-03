@@ -410,7 +410,7 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(sendCtx), 10*time.Second)
 	defer sendCancel()
 	replyCtx, replySpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(sendCtx, "agent.reply.submit")
-	replyMsgID, err := h.Sender.SendReply(replyCtx, ev.Topic, res.Text, clientID)
+	replyMsgID, err := h.sendReplyWithRetry(replyCtx, ev.Topic, res.Text, clientID)
 	replySpan.End()
 	if err != nil {
 		class, retryable := port.Classify(err)
@@ -459,6 +459,40 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 // completeRunAttempts and completeRunBackoff bound the final commit retries.
 var completeRunBackoff = []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, time.Second}
 
+// replySendBackoff bounds retries of a transient reply-send failure. The same
+// stable client message ID is reused, so a retry that races an already
+// accepted message is deduplicated by the gateway.
+var replySendBackoff = []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, time.Second}
+
+const replySendAttempts = 3
+
+// sendReplyWithRetry retries only typed transient transport failures (network
+// errors, gateway 429/5xx). Permanent 4xx responses are returned immediately:
+// retrying them cannot succeed and would delay the terminal run write.
+func (h *Harness) sendReplyWithRetry(ctx context.Context, topic, content, clientID string) (int64, error) {
+	var lastErr error
+	for attempt := 0; attempt < replySendAttempts; attempt++ {
+		msgID, err := h.Sender.SendReply(ctx, topic, content, clientID)
+		if err == nil {
+			return msgID, nil
+		}
+		lastErr = err
+		if !messaging.IsTransient(err) || attempt+1 >= replySendAttempts {
+			return 0, err
+		}
+		delay := replySendBackoff[0]
+		if attempt < len(replySendBackoff) {
+			delay = replySendBackoff[attempt]
+		}
+		select {
+		case <-ctx.Done():
+			return 0, lastErr
+		case <-time.After(delay):
+		}
+	}
+	return 0, lastErr
+}
+
 const completeRunAttempts = 3
 
 // withRetry runs op until it succeeds or completeRunAttempts is exhausted,
@@ -497,8 +531,8 @@ func (h *Harness) attachCurrentMessage(ctx context.Context, in *port.Input, ev m
 		in.Text += "\n[Image unavailable: attachment reader is not configured.]"
 		return
 	}
-	if err := h.Authorizer.CanReadFile(ctx, ev.SenderID, ev.FileID); err != nil {
-		in.Text += "\n[Image unavailable: the sender is not allowed to read this attachment.]"
+	if err := CanReadFileForTopic(ctx, h.Authorizer, ev.SenderID, ev.FileID, ev.Topic); err != nil {
+		in.Text += "\n[Image unavailable: the sender is not allowed to read this attachment in this conversation.]"
 		return
 	}
 	if ev.Size > maxInlineImageBytes {

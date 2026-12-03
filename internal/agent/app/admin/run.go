@@ -30,12 +30,34 @@ func (s *RunService) List(ctx context.Context, userID, agentID int64, limit, off
 	return s.Store.ListRunsPage(ctx, agentID, limit, offset)
 }
 
+// canAccessRunContent is the run-content privacy boundary. Run prompts,
+// tool outputs, citations and live events can contain private conversation
+// data, so only the user who triggered the run, the agent owner, or a
+// platform administrator may read them or act on the run. Editors/viewers may
+// manage the agent configuration and list run metadata but not inspect other
+// users' runs.
+func (s *RunService) canAccessRunContent(ctx context.Context, userID int64, run *domain.AgentRun) bool {
+	if run == nil || userID <= 0 {
+		return false
+	}
+	if userID == run.ActorUserID {
+		return true
+	}
+	if s.Authz == nil {
+		return false
+	}
+	if s.Authz.CanManagePlatform(ctx, userID) == nil {
+		return true
+	}
+	return s.Authz.CanOwnAgent(ctx, userID, run.AgentID) == nil
+}
+
 func (s *RunService) Get(ctx context.Context, userID int64, runID uint64) (*domain.AgentRun, []domain.AgentRunStep, []domain.ToolInvocation, []domain.AgentRunCitation, error) {
 	run, err := s.Store.GetRun(ctx, runID)
 	if err != nil {
 		return nil, nil, nil, nil, ErrNotFound
 	}
-	if userID != run.ActorUserID && s.Authz.CanManageAgent(ctx, userID, run.AgentID) != nil {
+	if !s.canAccessRunContent(ctx, userID, run) {
 		return nil, nil, nil, nil, ErrForbidden
 	}
 	steps, err := s.Store.ListRunSteps(ctx, runID)
@@ -68,7 +90,7 @@ func (s *RunService) GetByReply(ctx context.Context, userID, msgID int64, client
 	if err != nil || run == nil {
 		return nil, nil, ErrNotFound
 	}
-	if userID != run.ActorUserID && s.Authz.CanManageAgent(ctx, userID, run.AgentID) != nil {
+	if !s.canAccessRunContent(ctx, userID, run) {
 		return nil, nil, ErrForbidden
 	}
 	citations, err := s.Store.ListRunCitations(ctx, run.ID)
@@ -85,7 +107,7 @@ func (s *RunService) Events(ctx context.Context, userID int64, runID, afterSeq u
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	if userID != run.ActorUserID && s.Authz.CanManageAgent(ctx, userID, run.AgentID) != nil {
+	if !s.canAccessRunContent(ctx, userID, run) {
 		return nil, ErrForbidden
 	}
 	if s.EventStore == nil {
@@ -99,7 +121,7 @@ func (s *RunService) Act(ctx context.Context, userID int64, runID uint64, action
 	if err != nil {
 		return ErrNotFound
 	}
-	if userID != run.ActorUserID && s.Authz.CanManageAgent(ctx, userID, run.AgentID) != nil {
+	if !s.canAccessRunContent(ctx, userID, run) {
 		return ErrForbidden
 	}
 	if err := s.Store.SetRunAction(ctx, runID, action, acknowledgeSideEffect); err != nil {

@@ -22,7 +22,9 @@ type ToolInvocationStore interface {
 	FailToolInvocation(ctx context.Context, runID uint64, toolCallID, errorCode string) error
 }
 
-// SideEffectMarker records on the run that an external effect already happened.
+// SideEffectMarker records on the run that an external effect is about to
+// happen (and may already have happened). Implementations must fence on the
+// run attempt and return an error when the run was canceled or reclaimed.
 type SideEffectMarker func(ctx context.Context, rc RunContext) error
 
 // ledgerTool makes one side-effecting tool call at-most-once for a given
@@ -86,6 +88,17 @@ func (t *ledgerTool) InvokableRun(ctx context.Context, argumentsInJSON string, o
 		}
 	}
 
+	// Record the side-effect intent before invoking the tool. The marker is
+	// fenced by the run attempt, so a cancel (or a lost lease) between approval
+	// consumption and this call fails closed and never reaches the external
+	// effect. If the tool times out after committing remotely, the marker is
+	// already durable and FailRun makes the run manual-retry-only.
+	if t.mark != nil {
+		if err := t.mark(ctx, rc); err != nil {
+			return "", fmt.Errorf("side effect not authorized for this attempt: %w", err)
+		}
+	}
+
 	result, err := t.wrapped.InvokableRun(ctx, argumentsInJSON, opts...)
 	if err != nil {
 		_ = t.store.FailToolInvocation(ctx, rc.RunID, callID, "tool_error")
@@ -93,9 +106,6 @@ func (t *ledgerTool) InvokableRun(ctx context.Context, argumentsInJSON string, o
 	}
 	if err := t.store.CompleteToolInvocation(ctx, rc.RunID, callID, boundResult(result)); err != nil {
 		return "", err
-	}
-	if t.mark != nil {
-		_ = t.mark(ctx, rc)
 	}
 	return result, nil
 }

@@ -74,9 +74,10 @@ type AgentRun struct {
 	ReplyMsgID       int64
 	ReplyClientMsgID string
 	CheckpointID     string
-	// SideEffectAt records that a write tool already produced an external
-	// effect during this run. Retryable failures after this point are forced
-	// terminal until an operator explicitly acknowledges the risk.
+	// SideEffectAt records that a write tool was about to run (or already
+	// produced an external effect) during this run. It is written before the
+	// tool call, so a timeout or crash leaves the run non-retryable until an
+	// operator explicitly acknowledges the possible duplicate effect.
 	SideEffectAt     *time.Time
 	InputTokens      int
 	OutputTokens     int
