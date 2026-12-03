@@ -83,6 +83,8 @@ func groupError(err error) error {
 		return errors.NotFound("GROUP_NOT_FOUND", "group not found")
 	case stderrors.Is(err, app.ErrGroupForbidden):
 		return errors.Forbidden("GROUP_MEMBER_REQUIRED", "group membership required")
+	case stderrors.Is(err, app.ErrGroupOwnerCannotLeave):
+		return errors.BadRequest("GROUP_OWNER_CANNOT_LEAVE", "group owner cannot leave without transferring ownership")
 	default:
 		return err
 	}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -207,5 +208,29 @@ func TestMarkReadEmptyTopicIsNoop(t *testing.T) {
 	}
 	if len(reader.readStatus["p2p_1_2"]) != 0 {
 		t.Fatalf("empty topic should not update read flags: %v", reader.readStatus["p2p_1_2"])
+	}
+}
+
+type membershipCheckerStub struct {
+	member bool
+	err    error
+}
+
+func (s membershipCheckerStub) IsGroupMember(context.Context, string, int64) (bool, error) {
+	return s.member, s.err
+}
+
+func TestQueryServiceGroupReadRequiresDurableMembership(t *testing.T) {
+	svc := &QueryService{
+		Reader: newUnreadFixtureReader(), Authorizer: testAuthorizer{},
+		MemberChecker: membershipCheckerStub{member: false},
+	}
+	if _, err := svc.authorize(context.Background(), 1, "grp_g1"); !errors.Is(err, ErrTopicDenied) {
+		t.Fatalf("removed member authorize error = %v, want ErrTopicDenied", err)
+	}
+
+	svc.MemberChecker = membershipCheckerStub{member: true}
+	if _, err := svc.authorize(context.Background(), 1, "grp_g1"); err != nil {
+		t.Fatalf("durable member authorize failed: %v", err)
 	}
 }

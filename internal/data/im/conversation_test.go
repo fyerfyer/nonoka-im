@@ -140,6 +140,10 @@ func TestUpsertConversationsFlushesThousandRecipientsInOneStatement(t *testing.T
 		!strings.Contains(got.query, "EXCLUDED.last_seq > conversations.last_read_seq") {
 		t.Fatal("unread guard must compare both the stored tail and the stored read cursor")
 	}
+	if !strings.Contains(got.query, "LEAST(") ||
+		!strings.Contains(got.query, "GREATEST(0, EXCLUDED.last_seq - conversations.last_read_seq)") {
+		t.Fatal("unread delta must be clamped to the messages above the stored read cursor")
+	}
 
 	gotUsers, ok := got.args[5].Value.([]int64)
 	if !ok || len(gotUsers) != recipients {

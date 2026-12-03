@@ -89,7 +89,8 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	fileStore := provideFileStore(database)
-	fileService := provideIMFileService(fileStore, openFGA)
+	fileShareClaims := imdata.NewFileShareClaims(universalClient)
+	fileService := provideIMFileService(fileStore, openFGA, fileShareClaims)
 	messageService := provideIMMessageService(domainProducer, openFGA, fileService, logger, metrics)
 	store, err := provideMessageStorage(database, search, logger, metrics)
 	if err != nil {
@@ -104,7 +105,9 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	conversationRepo := imdata.NewConversationRepo(db, logger)
-	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, logger)
+	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
+	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
+	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupService, logger)
 	serviceMessageService := service.NewMessageService(messageService, queryService, logger)
 	string2 := provideNodeIDString()
 	sessionManager := gateway.NewSessionManager(universalClient, string2)
@@ -170,8 +173,6 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	outboxAdmin := provideOutboxAdmin(outboxService)
 	outboxAdminHTTP := service.NewOutboxAdminHTTP(outboxAdmin, openFGA, auditService)
 	grpcServer := server.NewGRPCServer(confServer, authService, dispatchService, serviceMessageService, userService, serviceConversationService, pushService, botHTTP, agentHTTP, outboxAdminHTTP, auth, logger)
-	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
-	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
 	appGroupService := provideIMGroupService(groupRepo, openFGA, groupService)
 	serviceGroupService := service.NewGroupService(appGroupService)
 	serviceFileService := service.NewFileService(fileService, logger)
@@ -417,8 +418,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (app.Search
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, logger log.Logger) *app.QueryService {
-	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, groups *group.Service, logger log.Logger) *app.QueryService {
+	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groups, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *app.QueryService) *app.ConversationService {
@@ -426,7 +427,7 @@ func provideIMConversationService(repo imdata.ConversationRepo, query *app.Query
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *group.Service) *app.GroupService {
-	return &app.GroupService{Repo: repo, Authorizer: authorizer, Invalidator: members}
+	return &app.GroupService{Repo: repo, Authorizer: authorizer, Invalidator: members, MemberChecker: repo}
 }
 
 // provideGroupMemberService builds the shared group-member cache. The gateway
@@ -436,8 +437,8 @@ func provideGroupMemberService(repo imdata.GroupMemberRepo, redisClient redis.Un
 	return group.NewService(repo, redisClient, logger)
 }
 
-func provideIMFileService(store *mongostore.FileStore, authorizer *authz.OpenFGA) *app.FileService {
-	return &app.FileService{Store: store, Authorizer: authorizer, MaxUpload: service.DefaultMaxUploadBytes}
+func provideIMFileService(store *mongostore.FileStore, authorizer *authz.OpenFGA, shareClaims *imdata.FileShareClaims) *app.FileService {
+	return &app.FileService{Store: store, Authorizer: authorizer, MaxUpload: service.DefaultMaxUploadBytes, ShareClaims: shareClaims}
 }
 
 func provideIMOutboxService(storage *mongostore.Store, logger log.Logger) *app.OutboxService {
@@ -797,6 +798,8 @@ func provideAuthRateLimiter(r redis.UniversalClient, auth *conf.Auth, logger log
 		limits.LoginIP = int64(auth.GetRateLimit().GetLoginIpPerMinute())
 		limits.LoginUser = int64(auth.GetRateLimit().GetLoginUserPerMinute())
 		limits.RegisterIP = int64(auth.GetRateLimit().GetRegisterIpPerMinute())
+		limits.RefreshIP = int64(auth.GetRateLimit().GetRefreshIpPerMinute())
+		limits.HTTPSendUser = int64(auth.GetRateLimit().GetHttpSendUserPerMinute())
 	}
 	return server.NewAuthRateLimiterWithLimits(r, limits, logger)
 }

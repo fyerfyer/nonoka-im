@@ -21,9 +21,9 @@ import (
 func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain.OutboxEvent) ([]int64, bool, error) {
 	if outbox == nil {
 		// Two inbox copies are written with one unordered InsertMany. The
-		// unique (user_id, client_msg_id) index plus the read-repair path in
-		// saveP2P make a retry idempotent without paying for a transaction on
-		// every human-to-human message.
+		// unique (user_id, topic, client_msg_id) index plus the read-repair
+		// path in saveP2P make a retry idempotent without paying for a
+		// transaction on every human-to-human message.
 		recipients, duplicate, err := s.saveP2P(ctx, msg)
 		if err != nil {
 			return nil, false, fmt.Errorf("persist p2p inbox messages: %w", err)

@@ -25,6 +25,7 @@ var (
 	ErrInvalidCursor          = errors.New("invalid cursor")
 	ErrGroupNotFound          = errors.New("group not found")
 	ErrGroupForbidden         = errors.New("group access denied")
+	ErrGroupOwnerCannotLeave  = errors.New("group owner cannot leave without transferring ownership")
 	ErrInvalidGroupName       = errors.New("group name is required")
 	ErrSearchUnavailable      = errors.New("search is not configured")
 	ErrInvalidSearchQuery     = errors.New("search query or has_file filter is required")
@@ -214,10 +215,16 @@ type GroupMemberReader interface {
 
 // GroupMemberCacheInvalidator drops any cached group member set after a
 // membership mutation. Implementations must invalidate both local and shared
-// caches; returning an error is non-fatal for the mutation itself but should
-// be logged by the caller.
+// caches.
 type GroupMemberCacheInvalidator interface {
 	InvalidateGroupMembers(ctx context.Context, groupID string) error
+}
+
+// GroupMembershipChecker verifies durable group membership. It is the fallback
+// after an authorizer grants access, so a failed OpenFGA revoke cannot leave a
+// removed member with read access indefinitely.
+type GroupMembershipChecker interface {
+	IsGroupMember(ctx context.Context, groupID string, userID int64) (bool, error)
 }
 
 // BotDirectory reports which users are bot accounts so push delivery and
@@ -237,6 +244,18 @@ type MessageProducer interface {
 // a message. Implementations are best-effort; failures must not block sending.
 type AttachmentSharer interface {
 	ShareToTopic(ctx context.Context, userID int64, msgType domain.MessageType, content []byte, topic string)
+}
+
+// ShareClaimer deduplicates repeated (file, topic) attachment shares before an
+// OpenFGA write. ClaimShare returns true for the caller that owns the write;
+// concurrent or repeated sends for the same pair return false. The claim is a
+// short lease so a crash before the tuple write cannot suppress sharing for
+// long; ConfirmShare extends it after a successful write. ReleaseShare removes
+// a claim when the authorization write failed so a retry can try again.
+type ShareClaimer interface {
+	ClaimShare(ctx context.Context, fileID, topic string) (bool, error)
+	ConfirmShare(ctx context.Context, fileID, topic string)
+	ReleaseShare(ctx context.Context, fileID, topic string)
 }
 
 // Pusher delivers messages and receipts to realtime gateway sessions.

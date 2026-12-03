@@ -280,8 +280,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (imapp.Sear
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, logger log.Logger) *imapp.QueryService {
-	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, groups *imgroup.Service, logger log.Logger) *imapp.QueryService {
+	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groups, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.QueryService) *imapp.ConversationService {
@@ -289,7 +289,7 @@ func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.Que
 }
 
 func provideIMGroupService(repo imdata.GroupRepo, authorizer *authz.OpenFGA, members *imgroup.Service) *imapp.GroupService {
-	return &imapp.GroupService{Repo: repo, Authorizer: authorizer, Invalidator: members}
+	return &imapp.GroupService{Repo: repo, Authorizer: authorizer, Invalidator: members, MemberChecker: repo}
 }
 
 // provideGroupMemberService builds the shared group-member cache. The gateway
@@ -299,8 +299,8 @@ func provideGroupMemberService(repo imdata.GroupMemberRepo, redisClient redis.Un
 	return imgroup.NewService(repo, redisClient, logger)
 }
 
-func provideIMFileService(store *mongostore.FileStore, authorizer *authz.OpenFGA) *imapp.FileService {
-	return &imapp.FileService{Store: store, Authorizer: authorizer, MaxUpload: service.DefaultMaxUploadBytes}
+func provideIMFileService(store *mongostore.FileStore, authorizer *authz.OpenFGA, shareClaims *imdata.FileShareClaims) *imapp.FileService {
+	return &imapp.FileService{Store: store, Authorizer: authorizer, MaxUpload: service.DefaultMaxUploadBytes, ShareClaims: shareClaims}
 }
 
 func provideIMOutboxService(storage *mongostore.Store, logger log.Logger) *imapp.OutboxService {

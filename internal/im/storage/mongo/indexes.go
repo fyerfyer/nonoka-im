@@ -96,12 +96,22 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create inbox topic/seq index: %w", err)
 	}
 
-	// Unique index on client_msg_id + user_id for inbox deduplication.
-	// Uses user_id (not sender_id) because both sender and receiver have
-	// separate inbox entries for the same message, and they must not
-	// conflict with each other.
+	// Unique index on user_id + topic + client_msg_id for inbox deduplication.
+	// The topic is part of the key: a client id is only idempotent within one
+	// conversation, and the same id may legitimately be reused in a different
+	// P2P/group topic. Uses user_id (not sender_id) because both sender and
+	// receiver have separate inbox entries for the same message, and they must
+	// not conflict with each other.
+	//
+	// Existing deployments have the same index name with the old
+	// (user_id, client_msg_id) key spec; createIndex detects the conflict,
+	// drops the old index and rebuilds it with the topic included.
 	if err := s.createIndex(ctx, CollectionInboxes, "inbox_client_msg_id_dedup", mongo.IndexModel{
-		Keys: bson.D{{Key: "user_id", Value: 1}, {Key: "client_msg_id", Value: 1}},
+		Keys: bson.D{
+			{Key: "user_id", Value: 1},
+			{Key: "topic", Value: 1},
+			{Key: "client_msg_id", Value: 1},
+		},
 		Options: options.Index().SetUnique(true).SetPartialFilterExpression(
 			bson.M{"client_msg_id": bson.M{"$exists": true}},
 		),
@@ -125,9 +135,15 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		return fmt.Errorf("create mention_inbox index: %w", err)
 	}
 
-	// Unique index on user_id + client_msg_id for mention inbox deduplication.
+	// Unique index on user_id + topic + client_msg_id for mention inbox
+	// deduplication. As with the main inbox, a client id is only idempotent
+	// within one conversation.
 	if err := s.createIndex(ctx, CollectionMentionInboxes, "mention_client_msg_id_dedup", mongo.IndexModel{
-		Keys: bson.D{{Key: "user_id", Value: 1}, {Key: "client_msg_id", Value: 1}},
+		Keys: bson.D{
+			{Key: "user_id", Value: 1},
+			{Key: "topic", Value: 1},
+			{Key: "client_msg_id", Value: 1},
+		},
 		Options: options.Index().SetUnique(true).SetPartialFilterExpression(
 			bson.M{"client_msg_id": bson.M{"$exists": true}},
 		),
