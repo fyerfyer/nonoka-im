@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/fyerfyer/nonoka-im/internal/im/domain"
@@ -43,6 +44,24 @@ func (a *fileAuthorizerStub) SetFileSharedTopic(_ context.Context, fileID, topic
 		delete(a.shared, fileID)
 	}
 	return nil
+}
+
+func TestFileService_ValidateMediaRequiresOwner(t *testing.T) {
+	store := &fileStoreStub{files: map[string]FileObject{
+		"owner-file": {ID: "owner-file", OwnerID: 7},
+	}}
+	svc := &FileService{Store: store}
+	content, _ := json.Marshal(map[string]string{"file_id": "owner-file"})
+	if err := svc.ValidateMedia(context.Background(), 7, domain.MessageTypeImage, content); err != nil {
+		t.Fatalf("owner media rejected: %v", err)
+	}
+	if err := svc.ValidateMedia(context.Background(), 8, domain.MessageTypeImage, content); !errors.Is(err, ErrInvalidMessageContent) {
+		t.Fatalf("non-owner media error = %v, want ErrInvalidMessageContent", err)
+	}
+	missing, _ := json.Marshal(map[string]string{"file_id": "missing"})
+	if err := svc.ValidateMedia(context.Background(), 7, domain.MessageTypeFile, missing); !errors.Is(err, ErrInvalidMessageContent) {
+		t.Fatalf("missing media error = %v, want ErrInvalidMessageContent", err)
+	}
 }
 
 func TestFileService_ShareToTopicRequiresOwnership(t *testing.T) {

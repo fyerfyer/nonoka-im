@@ -23,7 +23,7 @@ func TestGateway_Kafka_Publish_Basic(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "kafka-basic-user", "123456")
+	token, _ := registerAndLogin(t, "kafka-basic-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -104,7 +104,7 @@ func TestGateway_Kafka_Publish_Content(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "kafka-content-user", "123456")
+	token, userID := registerAndLogin(t, "kafka-content-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -201,7 +201,7 @@ func TestGateway_Kafka_ConcurrentPublish(t *testing.T) {
 	userIDs := make([]int64, concurrency)
 	for i := 0; i < concurrency; i++ {
 		username := "kafka-concurrent-user-" + string(rune('a'+i%26)) + string(rune('0'+i/26))
-		tokens[i], userIDs[i] = registerAndLogin(t, username, "123456")
+		tokens[i], userIDs[i] = registerAndLogin(t, username, "pass123456")
 	}
 
 	// Create reader BEFORE any publish to capture only test messages
@@ -314,7 +314,7 @@ func TestGateway_Kafka_PartitionAffinity(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, uid := registerAndLogin(t, "kafka-affinity-user", "123456")
+	token, uid := registerAndLogin(t, "kafka-affinity-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -424,7 +424,7 @@ func TestGateway_Kafka_Publish_DifferentTopics(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "kafka-multi-topic-user", "123456")
+	token, userID := registerAndLogin(t, "kafka-multi-topic-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -521,7 +521,7 @@ func TestGateway_Kafka_BatchSend(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "kafka-batch-user", "123456")
+	token, _ := registerAndLogin(t, "kafka-batch-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -595,7 +595,7 @@ func TestGateway_Kafka_SendReceipt(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "kafka-receipt-user", "123456")
+	token, _ := registerAndLogin(t, "kafka-receipt-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()

@@ -59,7 +59,7 @@ func TestFile_UploadDownloadRoundTrip(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	_, userID := registerAndLogin(t, "file-roundtrip", "123456")
+	_, userID := registerAndLogin(t, "file-roundtrip", "pass123456")
 	token := generateJWTToken(userID, ts.authConf.JwtSecret)
 
 	content := []byte("hello attachment 你好")
@@ -157,7 +157,7 @@ func TestFile_UploadSizeLimit(t *testing.T) {
 	const small = 64
 	ts.fileSvc.MaxUploadBytes = small
 
-	_, userID := registerAndLogin(t, "file-limit", "123456")
+	_, userID := registerAndLogin(t, "file-limit", "pass123456")
 	token := generateJWTToken(userID, ts.authConf.JwtSecret)
 
 	big := make([]byte, small+1)
@@ -184,8 +184,8 @@ func TestFile_SignedMediaURL(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token1, user1 := registerAndLogin(t, "signed-a", "123456")
-	token2, user2 := registerAndLogin(t, "signed-b", "123456")
+	token1, user1 := registerAndLogin(t, "signed-a", "pass123456")
+	token2, user2 := registerAndLogin(t, "signed-b", "pass123456")
 	_ = user1
 	content := []byte("signed media bytes")
 	up := uploadFileMultipart(t, token1, "pic.png", "image/png", content)
@@ -308,8 +308,8 @@ func TestFile_MediaMessageEndToEnd(t *testing.T) {
 	defer ts.stop()
 
 	ctx := t.Context()
-	token1, user1 := registerAndLogin(t, "media-a", "123456")
-	token2, user2 := registerAndLogin(t, "media-b", "123456")
+	token1, user1 := registerAndLogin(t, "media-a", "pass123456")
+	token2, user2 := registerAndLogin(t, "media-b", "pass123456")
 
 	if user1 > user2 {
 		user1, user2 = user2, user1
@@ -323,7 +323,11 @@ func TestFile_MediaMessageEndToEnd(t *testing.T) {
 		t.Fatalf("sender connect failed: %v", err)
 	}
 
-	meta := `{"url":"/v1/files/abc123","name":"pic.png","size":123,"mime":"image/png"}`
+	uploaded, err := sender.Files.Upload(ctx, "pic.png", []byte("png-bytes"))
+	if err != nil {
+		t.Fatalf("upload media file failed: %v", err)
+	}
+	meta := fmt.Sprintf(`{"file_id":%q,"url":%q,"name":"pic.png","size":9,"mime":"image/png"}`, uploaded.FileID, uploaded.URL)
 	if _, err := sender.Messages.Send(ctx, sdk.SendRequest{Topic: topic, Type: sdk.MessageTypeImage, Content: []byte(meta)}); err != nil {
 		t.Fatalf("send image message failed: %v", err)
 	}

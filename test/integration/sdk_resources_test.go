@@ -13,8 +13,8 @@ func TestSDKResourcesEndToEnd(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	ownerToken, ownerID := registerAndLogin(t, "sdk-resources-owner", "123456")
-	otherToken, otherID := registerAndLogin(t, "sdk-resources-other", "123456")
+	ownerToken, ownerID := registerAndLogin(t, "sdk-resources-owner", "pass123456")
+	otherToken, otherID := registerAndLogin(t, "sdk-resources-other", "pass123456")
 	_ = otherToken
 
 	client := newTestSDKClient(t, ownerToken, "sdk-resources")

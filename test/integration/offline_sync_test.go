@@ -600,7 +600,7 @@ func TestGateway_Pull_EmptyResult(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	_, userID := registerAndLogin(t, "pull-empty-user", "123456")
+	_, userID := registerAndLogin(t, "pull-empty-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -775,8 +775,8 @@ func TestMsgWorker_GroupMention_PushToOnlineUser(t *testing.T) {
 	defer worker.Stop(context.Background())
 
 	// 4. Create sender and mentioned user
-	_, senderID := registerAndLogin(t, "mention-sender", "123456")
-	_, mentionedID := registerAndLogin(t, "mention-receiver", "123456")
+	_, senderID := registerAndLogin(t, "mention-sender", "pass123456")
+	_, mentionedID := registerAndLogin(t, "mention-receiver", "pass123456")
 
 	// 5. Connect mentioned user via WebSocket
 	wsConn := wsConnect(t)

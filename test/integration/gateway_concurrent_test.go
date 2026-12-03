@@ -35,7 +35,7 @@ func TestGateway_Concurrent_Auth(t *testing.T) {
 
 			// Each goroutine registers and logs in a unique user
 			username := "concurrent-auth-user-" + string(rune('a'+idx%26)) + "-" + string(rune('0'+idx/26))
-			token, _ := registerAndLogin(t, username, "123456")
+			token, _ := registerAndLogin(t, username, "pass123456")
 
 			wsConn := wsConnect(t)
 			defer wsConn.Close()
@@ -91,7 +91,7 @@ func TestGateway_Concurrent_SameUser_MultiDevice(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "concurrent-same-user", "123456")
+	token, userID := registerAndLogin(t, "concurrent-same-user", "pass123456")
 
 	const concurrency = 20
 	var wg sync.WaitGroup
@@ -177,7 +177,7 @@ func TestGateway_Concurrent_Heartbeat(t *testing.T) {
 	conns := make([]*websocket.Conn, concurrency)
 	for i := range concurrency {
 		username := "heartbeat-user-" + string(rune('a'+i%26))
-		token, _ := registerAndLogin(t, username, "123456")
+		token, _ := registerAndLogin(t, username, "pass123456")
 
 		wsConn := wsConnect(t)
 		conns[i] = wsConn
@@ -249,7 +249,7 @@ func TestGateway_Concurrent_Publish(t *testing.T) {
 	userIDs := make([]int64, concurrency)
 	for i := range concurrency {
 		username := "publish-user-" + string(rune('a'+i%26))
-		token, uid := registerAndLogin(t, username, "123456")
+		token, uid := registerAndLogin(t, username, "pass123456")
 		userIDs[i] = uid
 
 		wsConn := wsConnect(t)
@@ -325,7 +325,7 @@ func TestGateway_Concurrent_RapidMessages(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "rapid-user", "123456")
+	token, _ := registerAndLogin(t, "rapid-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -388,7 +388,7 @@ func TestGateway_MixedTraffic(t *testing.T) {
 	conns := make([]*websocket.Conn, clientCount)
 	for i := range clientCount {
 		username := "mixed-user-" + string(rune('a'+i%26))
-		token, _ := registerAndLogin(t, username, "123456")
+		token, _ := registerAndLogin(t, username, "pass123456")
 
 		wsConn := wsConnect(t)
 		conns[i] = wsConn

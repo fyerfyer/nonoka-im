@@ -654,7 +654,7 @@ services:
     ports: ["8001:8000"]
     volumes: [../../configs:/data/conf:ro]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/metrics > /dev/null"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/healthz > /dev/null"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -690,7 +690,7 @@ services:
     ports: ["8002:8000"]
     volumes: [../../configs:/data/conf:ro]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/metrics > /dev/null"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/healthz > /dev/null"]
       interval: 5s
       timeout: 5s
       retries: 24

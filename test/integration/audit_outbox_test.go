@@ -301,7 +301,7 @@ func TestAgentAuditFailureDoesNotFailCommittedActions(t *testing.T) {
 
 	installAuditFailureTrigger(t, ts, "agent.publish", "agent.delete")
 
-	token, _ := registerAndLogin(t, "audit-outbox-owner", "123456")
+	token, _ := registerAndLogin(t, "audit-outbox-owner", "pass123456")
 	created := createManagedAgent(t, token, "audit-outbox-agent", "initial instructions")
 
 	pub := httpPostAuth(t, testBaseURL+"/v1/agents/"+int64Str(created.ID)+"/publish", token, map[string]any{

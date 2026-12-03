@@ -75,6 +75,8 @@ auth:
     login_ip_per_minute: 1000
     login_user_per_minute: 1000
     register_ip_per_minute: 1000
+    refresh_ip_per_minute: 1000
+    http_send_user_per_minute: 1000
 msgworker:
   session_cache_ttl: 5s
   receipt_batch_size: 32

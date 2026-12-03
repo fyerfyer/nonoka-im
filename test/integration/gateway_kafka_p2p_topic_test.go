@@ -16,8 +16,8 @@ func TestGateway_Kafka_P2PTopicCanonical(t *testing.T) {
 	ts := setupTestServer(t, true)
 	defer ts.stop()
 
-	token1, userID1 := registerAndLogin(t, "kafka-p2p-user1", "123456")
-	_, userID2 := registerAndLogin(t, "kafka-p2p-user2", "123456")
+	token1, userID1 := registerAndLogin(t, "kafka-p2p-user1", "pass123456")
+	_, userID2 := registerAndLogin(t, "kafka-p2p-user2", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()

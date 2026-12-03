@@ -14,7 +14,7 @@ func TestAgentToolsRegistryAndPolicies(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "tools-registry-owner", "123456")
+	token, _ := registerAndLogin(t, "tools-registry-owner", "pass123456")
 
 	registry := httpGet(t, testBaseURL+"/v1/agent-tools", token)
 	regBody, _ := io.ReadAll(registry.Body)

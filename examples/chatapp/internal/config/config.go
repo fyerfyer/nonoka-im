@@ -43,7 +43,7 @@ func Load() *Config {
 		GatewayWSURL:              getEnv("CHAT_GATEWAY_WS", "ws://127.0.0.1:18000/ws"),
 		BaseURL:                   getEnv("CHAT_BASE_URL", "http://127.0.0.1:18000"),
 		Username:                  getEnv("CHAT_USERNAME", "demo-user"),
-		Password:                  getEnv("CHAT_PASSWORD", "123456"),
+		Password:                  getEnv("CHAT_PASSWORD", "pass123456"),
 		DeviceID:                  getEnv("CHAT_DEVICE_ID", "demo-device"),
 		PeerUserID:                getEnvInt64("CHAT_PEER_ID", 0),
 		HeartbeatInterval:         getEnvDuration("CHAT_HEARTBEAT_INTERVAL", 30*time.Second),

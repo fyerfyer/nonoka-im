@@ -12,20 +12,22 @@ import (
 // Typed usecase errors. Transport adapters map these to protocol error codes
 // instead of parsing strings.
 var (
-	ErrAuthRequired         = errors.New("authentication required")
-	ErrInvalidTopic         = errors.New("invalid topic")
-	ErrTopicDenied          = errors.New("topic access denied")
-	ErrMessageTooLarge      = errors.New("message too large")
-	ErrTooManyMentions      = errors.New("too many mentioned users")
-	ErrClientMsgIDReq       = errors.New("client_msg_id is required")
-	ErrDeliveryFailed       = errors.New("message delivery failed")
-	ErrBatchPushUnsupported = errors.New("batch push messages is not supported by the configured pusher")
-	ErrInvalidCursor        = errors.New("invalid cursor")
-	ErrGroupNotFound        = errors.New("group not found")
-	ErrGroupForbidden       = errors.New("group access denied")
-	ErrInvalidGroupName     = errors.New("group name is required")
-	ErrSearchUnavailable    = errors.New("search is not configured")
-	ErrInvalidSearchQuery   = errors.New("search query or has_file filter is required")
+	ErrAuthRequired           = errors.New("authentication required")
+	ErrInvalidTopic           = errors.New("invalid topic")
+	ErrTopicDenied            = errors.New("topic access denied")
+	ErrMessageTooLarge        = errors.New("message too large")
+	ErrUnsupportedMessageType = domain.ErrUnsupportedMessageType
+	ErrInvalidMessageContent  = domain.ErrInvalidMessageContent
+	ErrTooManyMentions        = errors.New("too many mentioned users")
+	ErrClientMsgIDReq         = errors.New("client_msg_id is required")
+	ErrDeliveryFailed         = errors.New("message delivery failed")
+	ErrBatchPushUnsupported   = errors.New("batch push messages is not supported by the configured pusher")
+	ErrInvalidCursor          = errors.New("invalid cursor")
+	ErrGroupNotFound          = errors.New("group not found")
+	ErrGroupForbidden         = errors.New("group access denied")
+	ErrInvalidGroupName       = errors.New("group name is required")
+	ErrSearchUnavailable      = errors.New("search is not configured")
+	ErrInvalidSearchQuery     = errors.New("search query or has_file filter is required")
 	// ErrIdempotencyConflict is the transport-mappable alias of the domain
 	// conflict returned when a client_msg_id is reused for a different payload.
 	ErrIdempotencyConflict = domain.ErrIdempotencyConflict

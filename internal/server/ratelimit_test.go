@@ -101,6 +101,38 @@ func TestAuthRateLimiter_RegisterIPWindow(t *testing.T) {
 	}
 }
 
+func TestAuthRateLimiter_RefreshIPWindow(t *testing.T) {
+	l, _ := newTestLimiter(t)
+	ctx := context.Background()
+	for i := 0; i < defaultRefreshIPLimit; i++ {
+		ok, err := l.Allow(ctx, "/api.im.v1.AuthService/RefreshToken", "10.0.0.1", "")
+		if err != nil || !ok {
+			t.Fatalf("attempt %d: expected allowed, got ok=%v err=%v", i+1, ok, err)
+		}
+	}
+	if ok, _ := l.Allow(ctx, "/api.im.v1.AuthService/RefreshToken", "10.0.0.1", ""); ok {
+		t.Fatal("expected refresh attempt over the IP window to be denied")
+	}
+}
+
+func TestAuthRateLimiter_SendUserWindow(t *testing.T) {
+	l, _ := newTestLimiter(t)
+	ctx := context.Background()
+	for i := 0; i < defaultSendUserLimit; i++ {
+		ok, err := l.AllowSend(ctx, 42)
+		if err != nil || !ok {
+			t.Fatalf("attempt %d: expected allowed, got ok=%v err=%v", i+1, ok, err)
+		}
+	}
+	if ok, _ := l.AllowSend(ctx, 42); ok {
+		t.Fatal("expected HTTP send over the per-user window to be denied")
+	}
+	// Another user has an independent window.
+	if ok, err := l.AllowSend(ctx, 43); err != nil || !ok {
+		t.Fatalf("other user should be allowed: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestAuthRateLimiter_WindowExpiry(t *testing.T) {
 	l, mr := newTestLimiter(t)
 	ctx := context.Background()
@@ -127,9 +159,9 @@ func TestAuthRateLimiter_OtherOperationsUnlimited(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 100; i++ {
-		ok, err := l.Allow(ctx, "/api.im.v1.AuthService/RefreshToken", "10.0.0.1", "")
+		ok, err := l.Allow(ctx, "/api.im.v1.AuthService/Logout", "10.0.0.1", "")
 		if err != nil || !ok {
-			t.Fatalf("refresh must not be rate limited: ok=%v err=%v", ok, err)
+			t.Fatalf("unmatched operation must not be rate limited: ok=%v err=%v", ok, err)
 		}
 	}
 }

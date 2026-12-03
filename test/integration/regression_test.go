@@ -117,8 +117,8 @@ func TestGateway_Kafka_Pull_NormalizesP2PTopic(t *testing.T) {
 	defer ts.stop()
 
 	ctx := context.Background()
-	token1, user1 := registerAndLogin(t, "pull-norm-1", "123456")
-	token2, user2 := registerAndLogin(t, "pull-norm-2", "123456")
+	token1, user1 := registerAndLogin(t, "pull-norm-1", "pass123456")
+	token2, user2 := registerAndLogin(t, "pull-norm-2", "pass123456")
 
 	// Build canonical and non-canonical topics. The canonical form is
 	// p2p_<min(user1,user2)>_<max(user1,user2)>.

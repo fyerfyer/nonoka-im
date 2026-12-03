@@ -119,6 +119,29 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 	)
 }
 
+// validateRuntimeConfig rejects the known demo secrets in a production
+// profile. Local demos keep working with a loud warning, but an operator who
+// sets NONOKA_ENV=production gets a fail-closed startup instead of an
+// internet-facing JWT key that is published in the repository.
+func validateRuntimeConfig(bc *conf.Bootstrap, logger log.Logger) {
+	helper := log.NewHelper(logger)
+	secret := ""
+	if bc != nil && bc.Auth != nil {
+		secret = strings.TrimSpace(bc.Auth.JwtSecret)
+	}
+	weak := len(secret) < 32 ||
+		strings.Contains(strings.ToLower(secret), "change-me") ||
+		strings.Contains(strings.ToLower(secret), "do-not-use-in-production")
+	production := strings.EqualFold(strings.TrimSpace(os.Getenv("NONOKA_ENV")), "production")
+	if !weak {
+		return
+	}
+	if production {
+		helper.Fatalf("auth.jwt_secret is a demo/weak secret; set a random 32+ byte value before NONOKA_ENV=production")
+	}
+	helper.Warnf("auth.jwt_secret is a demo/weak secret; do not expose this deployment to the internet")
+}
+
 func main() {
 	flag.Parse()
 	if nodeID != "" {
@@ -149,6 +172,7 @@ func main() {
 	if err := c.Scan(&bc); err != nil {
 		panic(err)
 	}
+	validateRuntimeConfig(&bc, logger)
 
 	app, cleanup, err := wireApp(bc.Server, bc.Data, bc.Auth, bc.Dispatch, bc.Gateway, bc.Search, logger)
 	if err != nil {

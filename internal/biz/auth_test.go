@@ -151,6 +151,22 @@ func mustRegister(t *testing.T, uc *AuthUsecase, username, password string) *Use
 	return user
 }
 
+func TestAuthRegisterRejectsInvalidCredentials(t *testing.T) {
+	uc := newTestAuthUsecase(newFakeAuthRepo())
+	if _, err := uc.Register(context.Background(), "ab", "pass123456"); err == nil {
+		t.Fatal("expected too-short username to be rejected")
+	}
+	if _, err := uc.Register(context.Background(), "bad name", "pass123456"); err == nil {
+		t.Fatal("expected username with whitespace to be rejected")
+	}
+	if _, err := uc.Register(context.Background(), "valid-user", "short"); err == nil {
+		t.Fatal("expected too-short password to be rejected")
+	}
+	if _, err := uc.Register(context.Background(), "  valid-user  ", "pass123456"); err != nil {
+		t.Fatalf("username with surrounding spaces should be trimmed: %v", err)
+	}
+}
+
 func TestAuthSearchUsers(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
@@ -178,8 +194,8 @@ func TestAuthSearchUsers(t *testing.T) {
 func TestAuthRefresh_ConcurrentRotationHasOneWinner(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
-	mustRegister(t, uc, "alice", "123456")
-	userID, _, refreshToken, err := uc.Login(context.Background(), "alice", "123456", "dev-1")
+	mustRegister(t, uc, "alice", "pass123456")
+	userID, _, refreshToken, err := uc.Login(context.Background(), "alice", "pass123456", "dev-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +231,9 @@ func TestAuthRefresh_ConcurrentRotationHasOneWinner(t *testing.T) {
 func TestAuthLogin_IssuesRefreshToken(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
-	mustRegister(t, uc, "alice", "123456")
+	mustRegister(t, uc, "alice", "pass123456")
 
-	userID, accessToken, refreshToken, err := uc.Login(context.Background(), "alice", "123456", "dev-1")
+	userID, accessToken, refreshToken, err := uc.Login(context.Background(), "alice", "pass123456", "dev-1")
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
@@ -240,7 +256,7 @@ func TestAuthLogin_IssuesRefreshToken(t *testing.T) {
 	}
 
 	// Logging in again replaces the previous refresh token.
-	_, _, refreshToken2, err := uc.Login(context.Background(), "alice", "123456", "dev-1")
+	_, _, refreshToken2, err := uc.Login(context.Background(), "alice", "pass123456", "dev-1")
 	if err != nil {
 		t.Fatalf("second Login failed: %v", err)
 	}
@@ -254,7 +270,7 @@ func TestAuthLogin_IssuesRefreshToken(t *testing.T) {
 
 func TestAuthLogin_WrongPassword_NoRefreshToken(t *testing.T) {
 	uc := newTestAuthUsecase(newFakeAuthRepo())
-	mustRegister(t, uc, "bob", "123456")
+	mustRegister(t, uc, "bob", "pass123456")
 
 	_, _, _, err := uc.Login(context.Background(), "bob", "wrong", "dev-1")
 	if !errors.IsUnauthorized(err) {
@@ -265,9 +281,9 @@ func TestAuthLogin_WrongPassword_NoRefreshToken(t *testing.T) {
 func TestAuthRefresh_RotatesTokenPair(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
-	mustRegister(t, uc, "carol", "123456")
+	mustRegister(t, uc, "carol", "pass123456")
 
-	userID, _, refresh1, err := uc.Login(context.Background(), "carol", "123456", "dev-1")
+	userID, _, refresh1, err := uc.Login(context.Background(), "carol", "pass123456", "dev-1")
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
@@ -304,7 +320,7 @@ func TestAuthRefresh_RotatesTokenPair(t *testing.T) {
 func TestAuthRefresh_Rejections(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
-	user := mustRegister(t, uc, "dave", "123456")
+	user := mustRegister(t, uc, "dave", "pass123456")
 
 	if _, _, _, err := uc.Refresh(context.Background(), user.ID, "dev-1", ""); !errors.IsUnauthorized(err) {
 		t.Fatalf("expected Unauthorized for empty token, got %v", err)
@@ -314,7 +330,7 @@ func TestAuthRefresh_Rejections(t *testing.T) {
 		t.Fatalf("expected Unauthorized for unknown token, got %v", err)
 	}
 	// Token from another device must not validate.
-	_, _, refreshOther, err := uc.Login(context.Background(), "dave", "123456", "dev-2")
+	_, _, refreshOther, err := uc.Login(context.Background(), "dave", "pass123456", "dev-2")
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
@@ -326,9 +342,9 @@ func TestAuthRefresh_Rejections(t *testing.T) {
 func TestAuthLogout_RevokesRefreshToken(t *testing.T) {
 	repo := newFakeAuthRepo()
 	uc := newTestAuthUsecase(repo)
-	mustRegister(t, uc, "erin", "123456")
+	mustRegister(t, uc, "erin", "pass123456")
 
-	userID, _, refreshToken, err := uc.Login(context.Background(), "erin", "123456", "dev-1")
+	userID, _, refreshToken, err := uc.Login(context.Background(), "erin", "pass123456", "dev-1")
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
@@ -350,9 +366,9 @@ func TestAuthLogin_RefreshStorageError(t *testing.T) {
 	repo := newFakeAuthRepo()
 	repo.saveHashErr = errors.InternalServer("REDIS_ERROR", "boom")
 	uc := newTestAuthUsecase(repo)
-	mustRegister(t, uc, "frank", "123456")
+	mustRegister(t, uc, "frank", "pass123456")
 
-	if _, _, _, err := uc.Login(context.Background(), "frank", "123456", "dev-1"); err == nil {
+	if _, _, _, err := uc.Login(context.Background(), "frank", "pass123456", "dev-1"); err == nil {
 		t.Fatalf("expected error when refresh storage fails")
 	}
 }

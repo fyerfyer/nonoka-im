@@ -41,7 +41,8 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 		).Match(func(ctx context.Context, operation string) bool {
 			switch operation {
 			case "/api.im.v1.AuthService/Login",
-				"/api.im.v1.AuthService/Register":
+				"/api.im.v1.AuthService/Register",
+				"/api.im.v1.AuthService/RefreshToken":
 				return true
 			}
 			return false
@@ -82,6 +83,13 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 		}
 		return true
 	}).Build())
+	if rateLimiter != nil {
+		middlewares = append(middlewares, selector.Server(
+			rateLimiter.SendMiddleware(),
+		).Match(func(_ context.Context, operation string) bool {
+			return operation == "/api.im.v1.MessageService/SendMessage"
+		}).Build())
+	}
 	middlewares = append(middlewares, func(next middleware.Handler) middleware.Handler {
 		return func(ctx context.Context, req interface{}) (interface{}, error) {
 			claims, ok := jwtMiddleware.FromContext(ctx)
@@ -203,6 +211,8 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 	}
 	if system != nil {
 		r := srv.Route("/")
+		r.GET("/healthz", system.Healthz)
+		r.GET("/readyz", system.Readyz)
 		r.GET("/v1/admin/gateways", system.ListGateways)
 	}
 
@@ -213,7 +223,18 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 
 	// Register Prometheus metrics and pprof endpoints for observability.
 	if m != nil {
-		srv.Handle("/metrics", m.Handler())
+		metricsHandler := m.Handler()
+		if token := strings.TrimSpace(os.Getenv("OBSERVABILITY_METRICS_TOKEN")); token != "" {
+			metricsHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !pprofTokenMatches(r, token) {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				m.Handler().ServeHTTP(w, r)
+			})
+		}
+		srv.Handle("/metrics", metricsHandler)
 	}
 	for pattern, handler := range pprofHandlers() {
 		srv.HandleFunc(pattern, handler)

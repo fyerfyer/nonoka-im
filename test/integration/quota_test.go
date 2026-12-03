@@ -123,11 +123,11 @@ func TestQuota_AdminAPIAndAudit(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	adminToken, adminID := registerAndLogin(t, "quota-admin", "123456")
+	adminToken, adminID := registerAndLogin(t, "quota-admin", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(t.Context(), adminID, true); err != nil {
 		t.Fatalf("grant admin: %v", err)
 	}
-	userToken, _ := registerAndLogin(t, "quota-user", "123456")
+	userToken, _ := registerAndLogin(t, "quota-user", "pass123456")
 
 	put := httpPutAuth(t, testBaseURL+"/v1/admin/quotas/user/4242", adminToken, map[string]any{
 		"maxConcurrentRuns": 1, "dailyRuns": 7, "dailyTokens": 1000, "dailyCostUsd": 1.5, "maxToolTurns": 4,

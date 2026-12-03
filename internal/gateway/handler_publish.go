@@ -68,6 +68,10 @@ func publishErrorCode(err error) int32 {
 		return 4008
 	case errors.Is(err, imapp.ErrTooManyMentions):
 		return 4010
+	case errors.Is(err, imapp.ErrUnsupportedMessageType):
+		return 4011
+	case errors.Is(err, imapp.ErrInvalidMessageContent):
+		return 4012
 	case errors.Is(err, imapp.ErrClientMsgIDReq):
 		return 4007
 	case errors.Is(err, imapp.ErrIdempotencyConflict):
@@ -89,6 +93,10 @@ func publishErrorMessage(err error) string {
 		return "message too large"
 	case errors.Is(err, imapp.ErrTooManyMentions):
 		return "too many mentioned users"
+	case errors.Is(err, imapp.ErrUnsupportedMessageType):
+		return "message type is not accepted from clients"
+	case errors.Is(err, imapp.ErrInvalidMessageContent):
+		return "invalid media message content"
 	case errors.Is(err, imapp.ErrClientMsgIDReq):
 		return "client_msg_id required"
 	case errors.Is(err, imapp.ErrIdempotencyConflict):

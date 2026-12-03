@@ -16,7 +16,7 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "agent-model-owner", "123456")
+	token, userID := registerAndLogin(t, "agent-model-owner", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(t.Context(), userID, true); err != nil {
 		t.Fatalf("grant platform admin: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestAgentModelConfigLifecycle(t *testing.T) {
 	}
 
 	// Non-admin catalog hides disabled/uncurated models and admin-only fields.
-	tokenUser, _ := registerAndLogin(t, "agent-model-user", "123456")
+	tokenUser, _ := registerAndLogin(t, "agent-model-user", "pass123456")
 	userResp := httpGet(t, testBaseURL+"/v1/models", tokenUser)
 	userBody, _ := io.ReadAll(userResp.Body)
 	userResp.Body.Close()

@@ -23,8 +23,8 @@ func main() {
 	defer client.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	_, _ = client.Auth.Register(ctx, "testuser123", "123456")
-	pair, err := client.Auth.Login(ctx, "testuser123", "123456", "test-device")
+	_, _ = client.Auth.Register(ctx, "testuser123", "pass123456")
+	pair, err := client.Auth.Login(ctx, "testuser123", "pass123456", "test-device")
 	cancel()
 	if err != nil {
 		fmt.Printf("Login failed: %v\n", err)

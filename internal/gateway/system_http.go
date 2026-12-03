@@ -73,6 +73,34 @@ type gatewayListReply struct {
 // ListGateways returns the live gateway nodes discovered from Redis
 // heartbeats. A Redis outage is reported as a degraded 200 response so the
 // operator console can distinguish "no gateways" from "registry unavailable".
+// Healthz is a cheap liveness endpoint. It must not fail because a shared
+// dependency is slow; restarting every gateway would make a dependency outage
+// worse.
+func (s *SystemHTTP) Healthz(c khttp.Context) error {
+	c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.Response().WriteHeader(http.StatusOK)
+	_, _ = c.Response().Write([]byte("ok"))
+	return nil
+}
+
+// Readyz is a dependency-aware admission check. It intentionally does not
+// look at connection count: a busy but healthy gateway must stay in the load
+// balancer, while a gateway that cannot reach Redis should be removed.
+func (s *SystemHTTP) Readyz(c khttp.Context) error {
+	ctx, cancel := context.WithTimeout(c.Request().Context(), time.Second)
+	defer cancel()
+	if s.redis == nil || s.redis.Ping(ctx).Err() != nil {
+		c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
+		c.Response().WriteHeader(http.StatusServiceUnavailable)
+		_, _ = c.Response().Write([]byte("redis unavailable"))
+		return nil
+	}
+	c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.Response().WriteHeader(http.StatusOK)
+	_, _ = c.Response().Write([]byte("ready"))
+	return nil
+}
+
 func (s *SystemHTTP) ListGateways(c khttp.Context) error {
 	h := c.Middleware(func(ctx context.Context, _ interface{}) (interface{}, error) {
 		uid := extractUserIDFromContext(ctx)

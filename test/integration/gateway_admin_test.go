@@ -14,11 +14,11 @@ func TestGatewayAdminList(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	adminToken, adminID := registerAndLogin(t, "gateway-admin", "123456")
+	adminToken, adminID := registerAndLogin(t, "gateway-admin", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(context.Background(), adminID, true); err != nil {
 		t.Fatalf("grant platform admin: %v", err)
 	}
-	userToken, _ := registerAndLogin(t, "gateway-viewer", "123456")
+	userToken, _ := registerAndLogin(t, "gateway-viewer", "pass123456")
 
 	resp := httpGet(t, testBaseURL+"/v1/admin/gateways", userToken)
 	defer resp.Body.Close()

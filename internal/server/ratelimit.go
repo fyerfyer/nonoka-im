@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/go-kratos/kratos/v2/middleware"
+	jwtMiddleware "github.com/go-kratos/kratos/v2/middleware/auth/jwt"
 	"github.com/go-kratos/kratos/v2/transport"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
+	jwt5 "github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -22,17 +25,21 @@ import (
 const (
 	rateLimitWindow = time.Minute
 
-	defaultLoginIPLimit    = 10 // im:rl:login:ip:{ip}
-	defaultLoginUserLimit  = 5  // im:rl:login:user:{username}
-	defaultRegisterIPLimit = 5  // im:rl:register:ip:{ip}
+	defaultLoginIPLimit    = 10  // im:rl:login:ip:{ip}
+	defaultLoginUserLimit  = 5   // im:rl:login:user:{username}
+	defaultRegisterIPLimit = 5   // im:rl:register:ip:{ip}
+	defaultRefreshIPLimit  = 10  // im:rl:refresh:ip:{ip}
+	defaultSendUserLimit   = 300 // im:rl:send:user:{user_id}
 )
 
 // AuthRateLimits configures the fixed windows. Zero fields use secure
 // defaults; values are requests per minute.
 type AuthRateLimits struct {
-	LoginIP    int64
-	LoginUser  int64
-	RegisterIP int64
+	LoginIP      int64
+	LoginUser    int64
+	RegisterIP   int64
+	RefreshIP    int64
+	HTTPSendUser int64
 }
 
 func (l AuthRateLimits) withDefaults() AuthRateLimits {
@@ -44,6 +51,12 @@ func (l AuthRateLimits) withDefaults() AuthRateLimits {
 	}
 	if l.RegisterIP <= 0 {
 		l.RegisterIP = defaultRegisterIPLimit
+	}
+	if l.RefreshIP <= 0 {
+		l.RefreshIP = defaultRefreshIPLimit
+	}
+	if l.HTTPSendUser <= 0 {
+		l.HTTPSendUser = defaultSendUserLimit
 	}
 	return l
 }
@@ -91,6 +104,38 @@ func (l *AuthRateLimiter) Middleware() middleware.Middleware {
 	}
 }
 
+// SendMiddleware applies the shared per-user HTTP send window. It must run
+// after JWT authentication so the user ID is available.
+func (l *AuthRateLimiter) SendMiddleware() middleware.Middleware {
+	return func(next middleware.Handler) middleware.Handler {
+		return func(ctx context.Context, req interface{}) (interface{}, error) {
+			if l == nil || l.redis == nil {
+				return next(ctx, req)
+			}
+			userID := userIDFromContext(ctx)
+			if userID <= 0 {
+				return next(ctx, req)
+			}
+			allowed, err := l.AllowSend(ctx, userID)
+			if err != nil {
+				l.log.Warnf("send rate limiter error (allowing request): %v", err)
+			}
+			if !allowed {
+				return nil, errors.New(429, "RATE_LIMITED", "too many messages, please slow down")
+			}
+			return next(ctx, req)
+		}
+	}
+}
+
+// AllowSend applies the fixed window for the HTTP message-send fallback.
+func (l *AuthRateLimiter) AllowSend(ctx context.Context, userID int64) (bool, error) {
+	if l == nil || l.redis == nil || userID <= 0 {
+		return true, nil
+	}
+	return l.allowN(ctx, "im:rl:send:user:"+strconv.FormatInt(userID, 10), l.limits.HTTPSendUser)
+}
+
 // Allow reports whether a request may proceed. username is only used for
 // the login-per-account window. Unknown/unmatched operations are always
 // allowed.
@@ -114,25 +159,54 @@ func (l *AuthRateLimiter) Allow(ctx context.Context, operation, ip, username str
 		return true, nil
 	case "/api.im.v1.AuthService/Register":
 		return l.allowN(ctx, "im:rl:register:ip:"+ip, l.limits.RegisterIP)
+	case "/api.im.v1.AuthService/RefreshToken":
+		return l.allowN(ctx, "im:rl:refresh:ip:"+ip, l.limits.RefreshIP)
 	default:
 		return true, nil
 	}
 }
 
-// allowN implements one fixed window: INCR the key, set the expiry on the
-// first hit, deny once the count exceeds limit.
+// allowNScript increments and sets the window atomically. A crash between
+// INCR and EXPIRE would otherwise leave a key with no TTL and permanently
+// lock out the caller.
+const allowNScript = `
+local n = redis.call('incr', KEYS[1])
+if n == 1 then
+  redis.call('pexpire', KEYS[1], ARGV[1])
+end
+return n
+`
+
+// allowN implements one fixed window atomically.
 func (l *AuthRateLimiter) allowN(ctx context.Context, key string, limit int64) (bool, error) {
-	n, err := l.redis.Incr(ctx, key).Result()
+	n, err := l.redis.Eval(ctx, allowNScript, []string{key}, rateLimitWindow.Milliseconds()).Int64()
 	if err != nil {
 		// Fail open on Redis errors.
 		return true, err
 	}
-	if n == 1 {
-		if err := l.redis.Expire(ctx, key, rateLimitWindow).Err(); err != nil {
-			return true, err
-		}
-	}
 	return n <= limit, nil
+}
+
+func userIDFromContext(ctx context.Context) int64 {
+	claims, ok := jwtMiddleware.FromContext(ctx)
+	if !ok {
+		return 0
+	}
+	mapped, ok := claims.(jwt5.MapClaims)
+	if !ok {
+		return 0
+	}
+	switch value := mapped["user_id"].(type) {
+	case float64:
+		return int64(value)
+	case int64:
+		return value
+	case string:
+		id, _ := strconv.ParseInt(value, 10, 64)
+		return id
+	default:
+		return 0
+	}
 }
 
 // clientIP extracts the client IP from the HTTP request, stripping the port.

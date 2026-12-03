@@ -38,14 +38,14 @@ func TestMessageServiceSendValidation(t *testing.T) {
 	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 1}); !errors.Is(err, ErrClientMsgIDReq) {
 		t.Fatalf("expected client id error, got %v", err)
 	}
-	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "bad", ClientMsgID: "c"}); !errors.Is(err, ErrInvalidTopic) {
+	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "bad", Type: domain.MessageTypeText, ClientMsgID: "c"}); !errors.Is(err, ErrInvalidTopic) {
 		t.Fatalf("expected invalid topic, got %v", err)
 	}
-	tooLarge := SendRequest{ActorID: 1, Topic: "p2p_1_2", ClientMsgID: "c", Content: []byte(strings.Repeat("x", maxContentSize+1))}
+	tooLarge := SendRequest{ActorID: 1, Topic: "p2p_1_2", Type: domain.MessageTypeText, ClientMsgID: "c", Content: []byte(strings.Repeat("x", maxContentSize+1))}
 	if _, err := svc.Send(context.Background(), tooLarge); !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("expected message too large, got %v", err)
 	}
-	result, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "p2p_2_1", ClientMsgID: "c1", Content: []byte("hi")})
+	result, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "p2p_2_1", Type: domain.MessageTypeText, ClientMsgID: "c1", Content: []byte("hi")})
 	if err != nil {
 		t.Fatalf("send failed: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestMessageServiceSendValidation(t *testing.T) {
 
 func TestMessageServiceSendDenied(t *testing.T) {
 	svc := &MessageService{Producer: &testProducer{}, Authorizer: testAuthorizer{deny: true}}
-	_, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "grp_123", ClientMsgID: "c"})
+	_, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "grp_123", Type: domain.MessageTypeText, ClientMsgID: "c"})
 	if !errors.Is(err, ErrTopicDenied) {
 		t.Fatalf("expected topic denied, got %v", err)
 	}
@@ -65,14 +65,14 @@ func TestMessageServiceSendDenied(t *testing.T) {
 func TestMessageServiceP2PUsesDeterministicACL(t *testing.T) {
 	producer := &testProducer{}
 	svc := &MessageService{Producer: producer, Authorizer: testAuthorizer{deny: true}}
-	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "p2p_1_2", ClientMsgID: "c"}); err != nil {
+	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 1, Topic: "p2p_1_2", Type: domain.MessageTypeText, ClientMsgID: "c"}); err != nil {
 		t.Fatalf("P2P send should not consult the group authorizer: %v", err)
 	}
 	if producer.sent == nil {
 		t.Fatal("message was not produced")
 	}
 	// A user outside the deterministic topic must still be rejected.
-	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 3, Topic: "p2p_1_2", ClientMsgID: "c2"}); !errors.Is(err, ErrTopicDenied) {
+	if _, err := svc.Send(context.Background(), SendRequest{ActorID: 3, Topic: "p2p_1_2", Type: domain.MessageTypeText, ClientMsgID: "c2"}); !errors.Is(err, ErrTopicDenied) {
 		t.Fatalf("expected outsider denial, got %v", err)
 	}
 }

@@ -12,7 +12,7 @@ func TestAgentVersionsRestoreAndPublishNote(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "agent-version-owner", "123456")
+	token, _ := registerAndLogin(t, "agent-version-owner", "pass123456")
 	created := createManagedAgent(t, token, "version-agent", "first instructions")
 	publishManagedAgent(t, token, created.ID, created.Revision, "initial release")
 
@@ -74,8 +74,8 @@ func TestAgentShareRolesAndOwnerOnlyDestructiveActions(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	ownerToken, _ := registerAndLogin(t, "agent-role-owner", "123456")
-	editorToken, editorID := registerAndLogin(t, "agent-role-editor", "123456")
+	ownerToken, _ := registerAndLogin(t, "agent-role-owner", "pass123456")
+	editorToken, editorID := registerAndLogin(t, "agent-role-editor", "pass123456")
 	created := createManagedAgent(t, ownerToken, "role-agent", "instructions")
 
 	share := httpPutAuth(t, testBaseURL+"/v1/agents/"+int64Str(created.ID)+"/shares", ownerToken, map[string]any{

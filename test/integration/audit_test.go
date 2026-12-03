@@ -57,11 +57,11 @@ func TestAudit_APIRequiresAdminAndRecordsMetadata(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	adminToken, adminID := registerAndLogin(t, "audit-admin", "123456")
+	adminToken, adminID := registerAndLogin(t, "audit-admin", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(t.Context(), adminID, true); err != nil {
 		t.Fatalf("grant admin: %v", err)
 	}
-	userToken, _ := registerAndLogin(t, "audit-user", "123456")
+	userToken, _ := registerAndLogin(t, "audit-user", "pass123456")
 
 	// Non-admin cannot read the audit log.
 	resp := httpGet(t, testBaseURL+"/v1/admin/audit-events", userToken)

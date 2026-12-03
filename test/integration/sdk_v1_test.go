@@ -14,8 +14,8 @@ func TestSDKRealtimeSendAndIdempotency(t *testing.T) {
 	defer ts.stop()
 
 	ctx := t.Context()
-	token1, user1 := registerAndLogin(t, "sdk-v1-sender", "123456")
-	token2, user2 := registerAndLogin(t, "sdk-v1-receiver", "123456")
+	token1, user1 := registerAndLogin(t, "sdk-v1-sender", "pass123456")
+	token2, user2 := registerAndLogin(t, "sdk-v1-receiver", "pass123456")
 
 	sender := newTestSDKClient(t, token1, "sdk-sender")
 	defer sender.Close()

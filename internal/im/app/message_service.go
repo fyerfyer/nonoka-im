@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/im/domain"
@@ -28,6 +32,10 @@ type SendRequest struct {
 	ClientMsgID  string
 	Timestamp    int64
 	MentionedIDs []int64
+	// AllowServerTypes is set only by trusted internal senders (Agent bot
+	// credentials). Ordinary clients must never be able to create AgentCard
+	// or other platform-only messages.
+	AllowServerTypes bool
 }
 
 // SendResult is returned after Kafka accepted the message.
@@ -84,12 +92,32 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 	if req.ClientMsgID == "" {
 		return SendResult{}, ErrClientMsgIDReq
 	}
+	if !req.Type.IsValid() {
+		return SendResult{}, fmt.Errorf("%w: %d", ErrUnsupportedMessageType, req.Type)
+	}
+	if !req.Type.IsClientSendable() {
+		if !(req.AllowServerTypes && req.Type.IsServerOnly()) {
+			return SendResult{}, fmt.Errorf("%w: %d", ErrUnsupportedMessageType, req.Type)
+		}
+	}
 	normalized, err := domain.NormalizeTopic(req.Topic)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("%w: %v", ErrInvalidTopic, err)
 	}
 	if len(req.Content) > maxContentSize {
 		return SendResult{}, ErrMessageTooLarge
+	}
+	if req.Type == domain.MessageTypeImage || req.Type == domain.MessageTypeFile {
+		if err := validateMediaContent(req.Content); err != nil {
+			return SendResult{}, err
+		}
+		if validator, ok := s.Attachments.(interface {
+			ValidateMedia(context.Context, int64, domain.MessageType, []byte) error
+		}); ok {
+			if err := validator.ValidateMedia(ctx, req.ActorID, req.Type, req.Content); err != nil {
+				return SendResult{}, err
+			}
+		}
 	}
 	if len(req.MentionedIDs) > maxMentionedUsers {
 		return SendResult{}, ErrTooManyMentions
@@ -549,6 +577,49 @@ func (s *MessageService) groupMentions(ctx context.Context, msg *domain.Message)
 		return nil, nil, fmt.Errorf("get group members for mention filtering: %w", err)
 	}
 	return members, filterMentions(members, msg.MentionedUserIDs), nil
+}
+
+type mediaContentPayload struct {
+	FileID string `json:"file_id"`
+	URL    string `json:"url"`
+	Name   string `json:"name"`
+	Mime   string `json:"mime"`
+	Size   int64  `json:"size"`
+}
+
+// validateMediaContent enforces the JSON media contract before Kafka accepts a
+// message. Without it a client can push an invalid image/file payload that
+// every recipient fails to render, and a malformed file_id could become a path
+// or query fragment in clients.
+func validateMediaContent(content []byte) error {
+	if len(bytes.TrimSpace(content)) == 0 {
+		return fmt.Errorf("%w: image/file content is required", ErrInvalidMessageContent)
+	}
+	var media mediaContentPayload
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	if err := decoder.Decode(&media); err != nil {
+		return fmt.Errorf("%w: media content must be a JSON object", ErrInvalidMessageContent)
+	}
+	fileID := strings.TrimSpace(media.FileID)
+	rawURL := strings.TrimSpace(media.URL)
+	if fileID == "" && rawURL == "" {
+		return fmt.Errorf("%w: file_id or url is required", ErrInvalidMessageContent)
+	}
+	if fileID != "" {
+		if len(fileID) > 128 || strings.ContainsAny(fileID, "/?#\\\x00\r\n\t ") {
+			return fmt.Errorf("%w: invalid file_id", ErrInvalidMessageContent)
+		}
+	}
+	if rawURL != "" {
+		if strings.HasPrefix(rawURL, "/") {
+			return nil
+		}
+		parsed, err := url.Parse(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("%w: url must be http(s) or an absolute server path", ErrInvalidMessageContent)
+		}
+	}
+	return nil
 }
 
 // filterMentions keeps only IDs present in members, preserving order and

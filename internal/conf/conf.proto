@@ -131,6 +131,11 @@ message AuthRateLimit {
   int32 login_ip_per_minute = 1;
   int32 login_user_per_minute = 2;
   int32 register_ip_per_minute = 3;
+  // Refresh is public but still needs brute-force/slowloris protection.
+  int32 refresh_ip_per_minute = 4;
+  // Shared per-user limit for the HTTP message-send fallback. Normal clients
+  // use the WebSocket token bucket; this bounds scripts that bypass it.
+  int32 http_send_user_per_minute = 5;
 }
 
 message GatewayNode {

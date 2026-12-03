@@ -18,7 +18,7 @@ func TestOutboxAdmin_ReplayBatchAndAudit(t *testing.T) {
 	defer ts.stop()
 	ctx := t.Context()
 
-	adminToken, adminID := registerAndLogin(t, "outbox-admin", "123456")
+	adminToken, adminID := registerAndLogin(t, "outbox-admin", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(ctx, adminID, true); err != nil {
 		t.Fatalf("grant admin: %v", err)
 	}

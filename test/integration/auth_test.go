@@ -30,7 +30,7 @@ func TestAuth_Register_Success(t *testing.T) {
 
 	resp := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "alice",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	defer resp.Body.Close()
 
@@ -50,7 +50,7 @@ func TestAuth_Register_DuplicateUsername(t *testing.T) {
 	// First registration should succeed
 	resp1 := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "bob",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	resp1.Body.Close()
 	assertStatusCode(t, resp1, http.StatusOK)
@@ -93,7 +93,7 @@ func TestAuth_Login_Success(t *testing.T) {
 	// Register first
 	respReg := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "charlie",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	respReg.Body.Close()
 	assertStatusCode(t, respReg, http.StatusOK)
@@ -101,7 +101,7 @@ func TestAuth_Login_Success(t *testing.T) {
 	// Login
 	resp := httpPost(t, testBaseURL+"/v1/auth/login", map[string]string{
 		"username": "charlie",
-		"password": "123456",
+		"password": "pass123456",
 		"deviceId": "web-001",
 	})
 	defer resp.Body.Close()
@@ -125,7 +125,7 @@ func TestAuth_Login_InvalidPassword(t *testing.T) {
 	// Register
 	respReg := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "dave",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	respReg.Body.Close()
 	assertStatusCode(t, respReg, http.StatusOK)
@@ -155,7 +155,7 @@ func TestAuth_Login_NonExistentUser(t *testing.T) {
 
 	resp := httpPost(t, testBaseURL+"/v1/auth/login", map[string]string{
 		"username": "nobody",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	defer resp.Body.Close()
 
@@ -214,14 +214,14 @@ func registerAndLoginFull(t *testing.T, username string) *v1.LoginReply {
 	t.Helper()
 	respReg := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": username,
-		"password": "123456",
+		"password": "pass123456",
 	})
 	respReg.Body.Close()
 	assertStatusCode(t, respReg, http.StatusOK)
 
 	resp := httpPost(t, testBaseURL+"/v1/auth/login", map[string]string{
 		"username": username,
-		"password": "123456",
+		"password": "pass123456",
 		"deviceId": "web-it",
 	})
 	defer resp.Body.Close()

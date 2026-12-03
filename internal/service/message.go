@@ -39,6 +39,7 @@ func (s *MessageService) SendMessage(ctx context.Context, req *v1.SendMessageReq
 	result, err := s.sender.Send(ctx, app.SendRequest{
 		ActorID: userID, Topic: req.Topic, Type: domain.MessageType(req.MsgType),
 		Content: req.Content, ClientMsgID: req.ClientMsgId, MentionedIDs: req.MentionedUserIds,
+		AllowServerTypes: isAgentBotContext(ctx),
 	})
 	if err != nil {
 		return nil, messageError(err)
@@ -153,6 +154,10 @@ func messageError(err error) error {
 		return kerrors.BadRequest("MESSAGE_TOO_LARGE", "message too large")
 	case errors.Is(err, app.ErrTooManyMentions):
 		return kerrors.BadRequest("TOO_MANY_MENTIONS", "too many mentioned users")
+	case errors.Is(err, app.ErrUnsupportedMessageType):
+		return kerrors.BadRequest("UNSUPPORTED_MESSAGE_TYPE", "message type is not accepted from clients")
+	case errors.Is(err, app.ErrInvalidMessageContent):
+		return kerrors.BadRequest("INVALID_MESSAGE_CONTENT", "invalid media message content")
 	case errors.Is(err, app.ErrDeliveryFailed):
 		return kerrors.InternalServer("DELIVERY_FAILED", "message delivery failed")
 	case errors.Is(err, app.ErrIdempotencyConflict):
@@ -160,6 +165,22 @@ func messageError(err error) error {
 	default:
 		return kerrors.InternalServer("INTERNAL", err.Error())
 	}
+}
+
+// isAgentBotContext reports whether the request is authenticated with the
+// short-lived Agent bot credential. Only that trusted path may emit
+// platform-only message types such as approval cards.
+func isAgentBotContext(ctx context.Context) bool {
+	claims, ok := jwtMiddleware.FromContext(ctx)
+	if !ok {
+		return false
+	}
+	mapped, ok := claims.(jwt5.MapClaims)
+	if !ok {
+		return false
+	}
+	scope, _ := mapped["scope"].(string)
+	return scope == "agent:send"
 }
 
 // extractUserIDFromContext extracts user_id from JWT claims in context.

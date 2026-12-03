@@ -339,8 +339,13 @@ type AuthRateLimit struct {
 	LoginIpPerMinute    int32                  `protobuf:"varint,1,opt,name=login_ip_per_minute,json=loginIpPerMinute,proto3" json:"login_ip_per_minute,omitempty"`
 	LoginUserPerMinute  int32                  `protobuf:"varint,2,opt,name=login_user_per_minute,json=loginUserPerMinute,proto3" json:"login_user_per_minute,omitempty"`
 	RegisterIpPerMinute int32                  `protobuf:"varint,3,opt,name=register_ip_per_minute,json=registerIpPerMinute,proto3" json:"register_ip_per_minute,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Refresh is public but still needs brute-force/slowloris protection.
+	RefreshIpPerMinute int32 `protobuf:"varint,4,opt,name=refresh_ip_per_minute,json=refreshIpPerMinute,proto3" json:"refresh_ip_per_minute,omitempty"`
+	// Shared per-user limit for the HTTP message-send fallback. Normal clients
+	// use the WebSocket token bucket; this bounds scripts that bypass it.
+	HttpSendUserPerMinute int32 `protobuf:"varint,5,opt,name=http_send_user_per_minute,json=httpSendUserPerMinute,proto3" json:"http_send_user_per_minute,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *AuthRateLimit) Reset() {
@@ -390,6 +395,20 @@ func (x *AuthRateLimit) GetLoginUserPerMinute() int32 {
 func (x *AuthRateLimit) GetRegisterIpPerMinute() int32 {
 	if x != nil {
 		return x.RegisterIpPerMinute
+	}
+	return 0
+}
+
+func (x *AuthRateLimit) GetRefreshIpPerMinute() int32 {
+	if x != nil {
+		return x.RefreshIpPerMinute
+	}
+	return 0
+}
+
+func (x *AuthRateLimit) GetHttpSendUserPerMinute() int32 {
+	if x != nil {
+		return x.HttpSendUserPerMinute
 	}
 	return 0
 }
@@ -2022,11 +2041,13 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\vbcrypt_cost\x18\x04 \x01(\x05R\n" +
 	"bcryptCost\x128\n" +
 	"\n" +
-	"rate_limit\x18\x05 \x01(\v2\x19.kratos.api.AuthRateLimitR\trateLimit\"\xa6\x01\n" +
+	"rate_limit\x18\x05 \x01(\v2\x19.kratos.api.AuthRateLimitR\trateLimit\"\x93\x02\n" +
 	"\rAuthRateLimit\x12-\n" +
 	"\x13login_ip_per_minute\x18\x01 \x01(\x05R\x10loginIpPerMinute\x121\n" +
 	"\x15login_user_per_minute\x18\x02 \x01(\x05R\x12loginUserPerMinute\x123\n" +
-	"\x16register_ip_per_minute\x18\x03 \x01(\x05R\x13registerIpPerMinute\"s\n" +
+	"\x16register_ip_per_minute\x18\x03 \x01(\x05R\x13registerIpPerMinute\x121\n" +
+	"\x15refresh_ip_per_minute\x18\x04 \x01(\x05R\x12refreshIpPerMinute\x128\n" +
+	"\x19http_send_user_per_minute\x18\x05 \x01(\x05R\x15httpSendUserPerMinute\"s\n" +
 	"\vGatewayNode\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +

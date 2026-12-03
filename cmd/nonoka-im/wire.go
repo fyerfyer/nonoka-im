@@ -660,6 +660,8 @@ func provideAuthRateLimiter(r redis.UniversalClient, auth *conf.Auth, logger log
 		limits.LoginIP = int64(auth.GetRateLimit().GetLoginIpPerMinute())
 		limits.LoginUser = int64(auth.GetRateLimit().GetLoginUserPerMinute())
 		limits.RegisterIP = int64(auth.GetRateLimit().GetRegisterIpPerMinute())
+		limits.RefreshIP = int64(auth.GetRateLimit().GetRefreshIpPerMinute())
+		limits.HTTPSendUser = int64(auth.GetRateLimit().GetHttpSendUserPerMinute())
 	}
 	return server.NewAuthRateLimiterWithLimits(r, limits, logger)
 }

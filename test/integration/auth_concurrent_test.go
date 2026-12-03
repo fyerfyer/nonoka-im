@@ -28,7 +28,7 @@ func TestAuth_Register_Concurrent_DuplicateUsername(t *testing.T) {
 
 			resp := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 				"username": "concurrent-user",
-				"password": "123456",
+				"password": "pass123456",
 			})
 			defer resp.Body.Close()
 
@@ -76,7 +76,7 @@ func TestAuth_Login_Concurrent_SameUser(t *testing.T) {
 	// Register user first
 	respReg := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "concurrent-login-user",
-		"password": "123456",
+		"password": "pass123456",
 	})
 	respReg.Body.Close()
 	assertStatusCode(t, respReg, http.StatusOK)
@@ -94,7 +94,7 @@ func TestAuth_Login_Concurrent_SameUser(t *testing.T) {
 
 			resp := httpPost(t, testBaseURL+"/v1/auth/login", map[string]string{
 				"username": "concurrent-login-user",
-				"password": "123456",
+				"password": "pass123456",
 			})
 			defer resp.Body.Close()
 

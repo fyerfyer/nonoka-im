@@ -109,9 +109,9 @@ func TestAuthz_P2PFirstSendEstablishesParticipants(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenA, userA := registerAndLogin(t, "authz-p2p-a", "123456")
-	tokenB, userB := registerAndLogin(t, "authz-p2p-b", "123456")
-	tokenC, userC := registerAndLogin(t, "authz-p2p-c", "123456")
+	tokenA, userA := registerAndLogin(t, "authz-p2p-a", "pass123456")
+	tokenB, userB := registerAndLogin(t, "authz-p2p-b", "pass123456")
+	tokenC, userC := registerAndLogin(t, "authz-p2p-c", "pass123456")
 
 	lo, hi := min(userA, userB), max(userA, userB)
 	topic := fmt.Sprintf("p2p_%d_%d", lo, hi)
@@ -167,9 +167,9 @@ func TestAuthz_GroupNonMemberDenied(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, userOwner := registerAndLogin(t, "authz-grp-owner", "123456")
-	tokenMember, userMember := registerAndLogin(t, "authz-grp-member", "123456")
-	tokenOutsider, _ := registerAndLogin(t, "authz-grp-outsider", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "authz-grp-owner", "pass123456")
+	tokenMember, userMember := registerAndLogin(t, "authz-grp-member", "pass123456")
+	tokenOutsider, _ := registerAndLogin(t, "authz-grp-outsider", "pass123456")
 
 	groupID, topic := createGroupHTTP(t, tokenOwner, "authz-group", userOwner, userMember)
 
@@ -235,8 +235,8 @@ func TestAuthz_FileDownloadPermissions(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, userOwner := registerAndLogin(t, "authz-file-owner", "123456")
-	tokenOther, userOther := registerAndLogin(t, "authz-file-other", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "authz-file-owner", "pass123456")
+	tokenOther, userOther := registerAndLogin(t, "authz-file-other", "pass123456")
 
 	content := []byte("authz secret attachment")
 	resp := uploadFileMultipart(t, tokenOwner, "secret.txt", "text/plain", content)
@@ -305,8 +305,8 @@ func TestAuthz_AgentShareLifecycle(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, _ := registerAndLogin(t, "authz-agent-owner", "123456")
-	tokenB, userB := registerAndLogin(t, "authz-agent-userb", "123456")
+	tokenOwner, _ := registerAndLogin(t, "authz-agent-owner", "pass123456")
+	tokenB, userB := registerAndLogin(t, "authz-agent-userb", "pass123456")
 
 	// Owner creates an agent and becomes its OpenFGA owner.
 	createResp := httpPostAuth(t, testBaseURL+"/v1/agents", tokenOwner, map[string]any{

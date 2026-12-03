@@ -25,8 +25,8 @@ func TestAgentToolReadFileAuthorization(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, userOwner := registerAndLogin(t, "tool-file-owner", "123456")
-	_, userOther := registerAndLogin(t, "tool-file-other", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "tool-file-owner", "pass123456")
+	_, userOther := registerAndLogin(t, "tool-file-other", "pass123456")
 
 	// Owner uploads a text attachment.
 	var buf bytes.Buffer

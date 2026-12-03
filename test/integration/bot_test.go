@@ -39,7 +39,7 @@ func TestBotAPI_CreateSendAndStream(t *testing.T) {
 	defer ts.stop()
 	ctx := t.Context()
 
-	userToken, userID := registerAndLogin(t, "bot-owner", "123456")
+	userToken, userID := registerAndLogin(t, "bot-owner", "pass123456")
 	bot := createTestBot(t, userToken, "Support Bot")
 	botUserID := mustInt64(t, bot.BotUserID)
 	topicName := p2pTopic(userID, botUserID)
@@ -129,7 +129,7 @@ func TestBotDelivery_WebhookSignatureAndIdempotency(t *testing.T) {
 	defer ts.stop()
 	ctx := t.Context()
 
-	userToken, userID := registerAndLogin(t, "bot-owner-delivery", "123456")
+	userToken, userID := registerAndLogin(t, "bot-owner-delivery", "pass123456")
 	bot := createTestBot(t, userToken, "Delivery Bot")
 	botUserID := mustInt64(t, bot.BotUserID)
 	topicName := p2pTopic(userID, botUserID)

@@ -1,6 +1,15 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// Message validation errors. Transport adapters map these to stable API codes.
+var (
+	ErrUnsupportedMessageType = errors.New("unsupported message type")
+	ErrInvalidMessageContent  = errors.New("invalid message content")
+)
 
 // MessageType mirrors the wire MsgType enum without importing the generated
 // protobuf package into the domain layer.
@@ -14,6 +23,31 @@ const (
 	MessageTypeVoice       MessageType = 4
 	MessageTypeAgentCard   MessageType = 5
 )
+
+// IsValid reports whether the wire message type is known to this build.
+func (t MessageType) IsValid() bool {
+	switch t {
+	case MessageTypeText, MessageTypeImage, MessageTypeFile, MessageTypeVoice, MessageTypeAgentCard:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsClientSendable reports whether an ordinary user may create this type.
+// Voice is reserved for a future media pipeline and AgentCard is emitted only
+// by the Agent platform; neither is accepted from client uploads.
+func (t MessageType) IsClientSendable() bool {
+	switch t {
+	case MessageTypeText, MessageTypeImage, MessageTypeFile:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsServerOnly reports whether the type may only be produced by the platform.
+func (t MessageType) IsServerOnly() bool { return t == MessageTypeAgentCard }
 
 // Message is one persisted IM message. It is used for both group messages
 // (read fan-out) and inbox entries; InboxMessage adds the per-user fields.

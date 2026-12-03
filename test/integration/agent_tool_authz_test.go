@@ -52,8 +52,8 @@ func TestAuthz_AgentToolExecution(t *testing.T) {
 	defer ts.stop()
 	ctx := context.Background()
 
-	tokenOwner, userOwner := registerAndLogin(t, "tool-authz-owner", "123456")
-	_, userMember := registerAndLogin(t, "tool-authz-member", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "tool-authz-owner", "pass123456")
+	_, userMember := registerAndLogin(t, "tool-authz-member", "pass123456")
 
 	agentID := createPublishedAgent(t, tokenOwner, "tool-authz-agent", "test agent", []string{"search_messages"})
 
@@ -122,9 +122,9 @@ func TestAuthz_FileVisibility(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, _ := registerAndLogin(t, "file-authz-owner", "123456")
-	tokenMember, userMember := registerAndLogin(t, "file-authz-member", "123456")
-	tokenViewer, userViewer := registerAndLogin(t, "file-authz-viewer", "123456")
+	tokenOwner, _ := registerAndLogin(t, "file-authz-owner", "pass123456")
+	tokenMember, userMember := registerAndLogin(t, "file-authz-member", "pass123456")
+	tokenViewer, userViewer := registerAndLogin(t, "file-authz-viewer", "pass123456")
 
 	fileID := uploadTextFile(t, tokenOwner, "visible.txt", "shared content")
 

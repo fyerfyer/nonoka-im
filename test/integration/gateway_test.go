@@ -42,7 +42,7 @@ func TestGateway_Auth_Success(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "auth-user", "123456")
+	token, _ := registerAndLogin(t, "auth-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -148,7 +148,7 @@ func TestGateway_Auth_DoubleAuth(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "double-auth-user", "123456")
+	token, _ := registerAndLogin(t, "double-auth-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -199,7 +199,7 @@ func TestGateway_Heartbeat(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "heartbeat-user", "123456")
+	token, userID := registerAndLogin(t, "heartbeat-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -291,7 +291,7 @@ func TestGateway_Publish_WithAuth(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "publish-user", "123456")
+	token, _ := registerAndLogin(t, "publish-user", "pass123456")
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
@@ -349,7 +349,7 @@ func TestGateway_MultiDevice_SameUser(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "multi-device-user", "123456")
+	token, userID := registerAndLogin(t, "multi-device-user", "pass123456")
 
 	// Connect from device 1
 	ws1 := wsConnect(t)
@@ -412,7 +412,7 @@ func TestGateway_ReplacedDeviceConnectionCleanup(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "replaced-device-user", "123456")
+	token, userID := registerAndLogin(t, "replaced-device-user", "pass123456")
 	connect := func() *websocket.Conn {
 		conn := wsConnect(t)
 		wsSendPacket(t, conn, &v1.Packet{
@@ -450,7 +450,7 @@ func TestGateway_ConnectionClose_Cleanup(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, userID := registerAndLogin(t, "cleanup-user", "123456")
+	token, userID := registerAndLogin(t, "cleanup-user", "pass123456")
 
 	wsConn := wsConnect(t)
 

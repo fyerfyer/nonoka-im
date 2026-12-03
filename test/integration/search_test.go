@@ -24,9 +24,9 @@ func TestMessageSearch_IsolationAndFilters(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	aliceToken, aliceID := registerAndLogin(t, "search-alice", "123456")
-	_, bobID := registerAndLogin(t, "search-bob", "123456")
-	eveToken, eveID := registerAndLogin(t, "search-eve", "123456")
+	aliceToken, aliceID := registerAndLogin(t, "search-alice", "pass123456")
+	_, bobID := registerAndLogin(t, "search-bob", "pass123456")
+	eveToken, eveID := registerAndLogin(t, "search-eve", "pass123456")
 	topic := fmt.Sprintf("p2p_%d_%d", aliceID, bobID)
 	otherTopic := fmt.Sprintf("p2p_%d_%d", aliceID, eveID)
 
@@ -120,8 +120,8 @@ func TestAgentSearchTool_RecordsCitations(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	aliceToken, aliceID := registerAndLogin(t, "search-tool-alice", "123456")
-	_, bobID := registerAndLogin(t, "search-tool-bob", "123456")
+	aliceToken, aliceID := registerAndLogin(t, "search-tool-alice", "pass123456")
+	_, bobID := registerAndLogin(t, "search-tool-bob", "pass123456")
 	topic := fmt.Sprintf("p2p_%d_%d", aliceID, bobID)
 	ctx := context.Background()
 	for _, userID := range []int64{aliceID, bobID} {
@@ -170,9 +170,9 @@ func TestMessageSearch_MongoBackend(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	_, aliceID := registerAndLogin(t, "mongo-search-alice", "123456")
-	_, bobID := registerAndLogin(t, "mongo-search-bob", "123456")
-	_, eveID := registerAndLogin(t, "mongo-search-eve", "123456")
+	_, aliceID := registerAndLogin(t, "mongo-search-alice", "pass123456")
+	_, bobID := registerAndLogin(t, "mongo-search-bob", "pass123456")
+	_, eveID := registerAndLogin(t, "mongo-search-eve", "pass123456")
 	topic := fmt.Sprintf("p2p_%d_%d", aliceID, bobID)
 	ctx := context.Background()
 	for _, pair := range []struct {
@@ -244,8 +244,8 @@ func TestMessageSearch_RecallRemovesDocument(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	aliceToken, aliceID := registerAndLogin(t, "search-recall-alice", "123456")
-	_, bobID := registerAndLogin(t, "search-recall-bob", "123456")
+	aliceToken, aliceID := registerAndLogin(t, "search-recall-alice", "pass123456")
+	_, bobID := registerAndLogin(t, "search-recall-bob", "pass123456")
 	topic := fmt.Sprintf("p2p_%d_%d", aliceID, bobID)
 	ctx := context.Background()
 	for _, uid := range []int64{aliceID, bobID} {

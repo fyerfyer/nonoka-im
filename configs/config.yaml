@@ -71,7 +71,11 @@ gateway:
   msg_rate_limit:
     msg_per_sec: 10
     burst: 20
-  allowed_origins: []
+  allowed_origins:
+    - http://localhost:3001
+    - http://127.0.0.1:3001
+    - http://localhost:5173
+    - http://127.0.0.1:5173
   cors_origins:
     - "*"
 auth:
@@ -91,6 +95,8 @@ auth:
     login_ip_per_minute: 10
     login_user_per_minute: 5
     register_ip_per_minute: 5
+    refresh_ip_per_minute: 10
+    http_send_user_per_minute: 300
 msgworker:
   session_cache_ttl: 5s
   receipt_batch_size: 32

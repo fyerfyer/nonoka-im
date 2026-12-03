@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/fyerfyer/nonoka-im/internal/conf"
 
@@ -88,7 +90,41 @@ func (uc *AuthUsecase) SearchUsers(ctx context.Context, prefix string, limit int
 	return uc.repo.SearchUsersByPrefix(ctx, prefix, limit)
 }
 
+func validateUsername(username string) error {
+	if !utf8.ValidString(username) {
+		return errors.BadRequest("INVALID_USERNAME", "username must be valid UTF-8")
+	}
+	n := utf8.RuneCountInString(username)
+	if n < 3 || n > 32 {
+		return errors.BadRequest("INVALID_USERNAME", "username must be 3-32 characters")
+	}
+	for _, r := range username {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '-' {
+			continue
+		}
+		return errors.BadRequest("INVALID_USERNAME", "username may contain letters, digits, _, . and -")
+	}
+	return nil
+}
+
+func validatePassword(password string) error {
+	if len(password) < 8 || len(password) > 128 {
+		return errors.BadRequest("WEAK_PASSWORD", "password must be 8-128 characters")
+	}
+	if strings.TrimSpace(password) == "" {
+		return errors.BadRequest("WEAK_PASSWORD", "password must not be blank")
+	}
+	return nil
+}
+
 func (uc *AuthUsecase) Register(ctx context.Context, username, password string) (*User, error) {
+	username = strings.TrimSpace(username)
+	if err := validateUsername(username); err != nil {
+		return nil, err
+	}
+	if err := validatePassword(password); err != nil {
+		return nil, err
+	}
 	// Pre-check if username already exists to return a friendly error
 	existing, err := uc.repo.GetUserByUsername(ctx, username)
 	if err != nil && !errors.Is(err, errors.NotFound("USER_NOT_FOUND", "user not found")) {

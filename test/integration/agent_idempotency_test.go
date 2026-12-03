@@ -17,7 +17,7 @@ func TestAgentCreateIdempotencyReplays(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	token, _ := registerAndLogin(t, "agent-idem-owner", "123456")
+	token, _ := registerAndLogin(t, "agent-idem-owner", "pass123456")
 	key := "agent-create-" + time.Now().Format("150405.000000000")
 	payload := map[string]any{
 		"name":        "idempotent-agent",

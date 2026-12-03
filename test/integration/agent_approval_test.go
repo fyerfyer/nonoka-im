@@ -92,8 +92,8 @@ func TestAgentApprovalLifecycle(t *testing.T) {
 	defer ts.stop()
 	ctx := context.Background()
 
-	tokenOwner, userOwner := registerAndLogin(t, "approval-owner", "123456")
-	tokenOther, _ := registerAndLogin(t, "approval-other", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "approval-owner", "pass123456")
+	tokenOther, _ := registerAndLogin(t, "approval-other", "pass123456")
 
 	agentID := createPublishedAgent(t, tokenOwner, "approval-agent", "test agent", nil)
 	store := agentdata.NewStore(ts.data.DB())
@@ -171,7 +171,7 @@ func TestAgentApprovalConcurrentOneShot(t *testing.T) {
 	defer ts.stop()
 	ctx := context.Background()
 
-	tokenOwner, userOwner := registerAndLogin(t, "approval-conc-owner", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "approval-conc-owner", "pass123456")
 	agentID := createPublishedAgent(t, tokenOwner, "approval-conc-agent", "test agent", nil)
 	store := agentdata.NewStore(ts.data.DB())
 
@@ -224,8 +224,8 @@ func TestAgentDelete(t *testing.T) {
 	defer ts.stop()
 	ctx := context.Background()
 
-	tokenOwner, userOwner := registerAndLogin(t, "agent-del-owner", "123456")
-	tokenOther, _ := registerAndLogin(t, "agent-del-other", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "agent-del-owner", "pass123456")
+	tokenOther, _ := registerAndLogin(t, "agent-del-other", "pass123456")
 
 	agentID := createPublishedAgent(t, tokenOwner, "agent-del", "test agent", nil)
 	store := agentdata.NewStore(ts.data.DB())
@@ -278,7 +278,7 @@ func TestBotSendDisabledAgent(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, _ := registerAndLogin(t, "bot-send-owner", "123456")
+	tokenOwner, _ := registerAndLogin(t, "bot-send-owner", "pass123456")
 
 	create := httpPostAuth(t, testBaseURL+"/v1/agents", tokenOwner, map[string]any{
 		"name":        "bot-send-agent",

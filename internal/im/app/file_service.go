@@ -103,6 +103,49 @@ func (s *FileService) Share(ctx context.Context, userID int64, fileID string, ta
 	return nil
 }
 
+// ValidateMedia checks that an image/file send references a file the sender
+// owns, or a plain URL that needs no attachment ACL. It is called before Kafka
+// acceptance so clients cannot create messages that every recipient will fail
+// to open.
+func (s *FileService) ValidateMedia(ctx context.Context, userID int64, msgType domain.MessageType, content []byte) error {
+	if msgType != domain.MessageTypeImage && msgType != domain.MessageTypeFile {
+		return nil
+	}
+	fileID := mediaFileID(content)
+	if fileID == "" || s.Store == nil {
+		return nil
+	}
+	file, err := s.Store.GetMeta(ctx, fileID)
+	if err != nil {
+		return fmt.Errorf("%w: attachment not found", ErrInvalidMessageContent)
+	}
+	if file.OwnerID != userID {
+		return fmt.Errorf("%w: only the attachment owner can send it", ErrInvalidMessageContent)
+	}
+	return nil
+}
+
+func mediaFileID(content []byte) string {
+	var meta struct {
+		FileID string `json:"file_id"`
+		URL    string `json:"url"`
+	}
+	if err := json.Unmarshal(content, &meta); err != nil {
+		return ""
+	}
+	fileID := strings.TrimSpace(meta.FileID)
+	if fileID == "" {
+		fileID = strings.TrimPrefix(strings.TrimSpace(meta.URL), "/v1/files/")
+		if fileID == strings.TrimSpace(meta.URL) {
+			return ""
+		}
+	}
+	if strings.ContainsAny(fileID, "/?#") {
+		return ""
+	}
+	return fileID
+}
+
 // ShareToTopic grants topic participants read access to attachments referenced
 // by an image/file message. It is best-effort and never blocks sending.
 func (s *FileService) ShareToTopic(ctx context.Context, userID int64, msgType domain.MessageType, content []byte, topic string) {

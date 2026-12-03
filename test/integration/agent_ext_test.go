@@ -33,9 +33,9 @@ func TestAgentMCPAndSkillSelfService(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	tokenOwner, userOwner := registerAndLogin(t, "ext-owner", "123456")
-	tokenOther, userOther := registerAndLogin(t, "ext-other", "123456")
-	tokenAdmin, userAdmin := registerAndLogin(t, "ext-admin", "123456")
+	tokenOwner, userOwner := registerAndLogin(t, "ext-owner", "pass123456")
+	tokenOther, userOther := registerAndLogin(t, "ext-other", "pass123456")
+	tokenAdmin, userAdmin := registerAndLogin(t, "ext-admin", "pass123456")
 	if err := ts.openFGA.SetPlatformAdmin(t.Context(), userAdmin, true); err != nil {
 		t.Fatalf("grant platform admin: %v", err)
 	}
