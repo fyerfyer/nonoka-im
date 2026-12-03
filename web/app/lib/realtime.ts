@@ -1,7 +1,8 @@
 import { api } from "@/lib/proto/im";
 import { dispatchApi, refreshAuth, forceReLogin } from "@/lib/api";
-import type { RunEvent } from "@/lib/api/agents";
+import type { RunCitation, RunEvent } from "@/lib/api/agents";
 import { generateClientMsgId } from "@/lib/uuid";
+import { idString } from "@/lib/ids";
 
 const { Packet, Command, AgentRunEventType, BotStreamEventType } = api.im.v1;
 
@@ -20,7 +21,8 @@ export type RealtimeEventType =
   | "error";
 
 export interface RealtimeMessage {
-  msgId: number;
+  // Snowflake ID as an exact decimal string; absent when the wire value is 0.
+  msgId?: string;
   topic: string;
   senderId: number;
   msgType: number;
@@ -33,7 +35,7 @@ export interface RealtimeMessage {
 
 export interface SendReceiptPayload {
   clientMsgId: string;
-  msgId: number;
+  msgId?: string;
   topic: string;
   topicSeq: number;
   timestamp: number;
@@ -42,7 +44,7 @@ export interface SendReceiptPayload {
 export interface DeliveryReceiptPayload {
   topic: string;
   topicSeq: number;
-  msgId: number;
+  msgId?: string;
 }
 
 export interface ReadReceiptPayload {
@@ -51,7 +53,7 @@ export interface ReadReceiptPayload {
   readerId: number;
 }
 
-export interface RecallPayload { topic: string; topicSeq: number; msgId: number; senderId: number; recalledAt: number; }
+export interface RecallPayload { topic: string; topicSeq: number; msgId?: string; senderId: number; recalledAt: number; }
 
 export interface BotStreamPayload {
   streamId: string;
@@ -62,7 +64,7 @@ export interface BotStreamPayload {
   botUserId: number;
   delta?: string;
   clientMsgId?: string;
-  replyMsgId?: number;
+  replyMsgId?: string;
   timestampMs?: number;
 }
 
@@ -90,6 +92,19 @@ const BOT_STREAM_TYPES: Record<number, BotStreamPayload["type"]> = {
 
 function agentRunEventPayload(e: api.im.v1.AgentRunEvent.$Shape): RunEvent {
   const type = RUN_EVENT_TYPES[Number(e.type)] || "heartbeat";
+  const citations = (e.citations || []).flatMap((citation) => {
+    const msgId = idString(citation.msgId);
+    if (!msgId) return [];
+    return [
+      {
+        msgId,
+        topic: citation.topic || "",
+        topicSeq: Number(citation.topicSeq),
+        senderId: Number(citation.senderId),
+        snippet: citation.snippet || undefined,
+      } satisfies RunCitation,
+    ];
+  });
   return {
     runId: Number(e.runId),
     seq: Number(e.seq),
@@ -98,14 +113,15 @@ function agentRunEventPayload(e: api.im.v1.AgentRunEvent.$Shape): RunEvent {
     agentId: Number(e.agentId),
     botUserId: Number(e.botUserId),
     actorUserId: Number(e.actorUserId),
-    triggerMsgId: Number(e.triggerMsgId) || undefined,
+    triggerMsgId: idString(e.triggerMsgId),
     delta: e.delta || undefined,
     tool: e.tool || undefined,
     toolCallId: e.toolCallId || undefined,
     summary: e.summary || undefined,
     status: e.status || undefined,
     approvalId: Number(e.approvalId) || undefined,
-    replyMsgId: Number(e.replyMsgId) || undefined,
+    replyMsgId: idString(e.replyMsgId),
+    citations: citations.length > 0 ? citations : undefined,
     clientMessageId: e.clientMsgId || undefined,
     errorCode: e.errorCode || undefined,
     errorClass: e.errorClass || undefined,
@@ -324,11 +340,22 @@ export class RealtimeClient extends EventTarget {
     );
   }
 
-  recallMessage(topic: string, topicSeq: number, msgId = 0) {
-    this.send(Packet.create({ cmd: Command.CMD_RECALL, seq: this.nextSeq(), recallReq: { topic, topicSeq, msgId } }));
+  // Recall is resolved by (topic, topicSeq) on the server, so the 64-bit
+  // msg_id is deliberately left at its proto default (0). Sending a JS number
+  // here could lose precision and target the wrong message.
+  recallMessage(topic: string, topicSeq: number) {
+    this.send(
+      Packet.create({
+        cmd: Command.CMD_RECALL,
+        seq: this.nextSeq(),
+        recallReq: { topic, topicSeq },
+      })
+    );
   }
 
-  sendAckBatch(acks: Array<{ msgId: number; topic: string; topicSeq: number }>) {
+  // ACK is resolved by (topic, topicSeq); msg_id is omitted (proto default 0)
+  // rather than round-tripping a 64-bit Snowflake through a JS number.
+  sendAckBatch(acks: Array<{ topic: string; topicSeq: number }>) {
     if (acks.length === 0) return;
     this.send(
       Packet.create({
@@ -421,7 +448,7 @@ export class RealtimeClient extends EventTarget {
       // acknowledge the whole batch with one frame instead of N ACK frames.
       if (Number(pkt.cmd) === Command.CMD_NOTIFY_BATCH && pkt.notifyBatch) {
         const batch = pkt.notifyBatch;
-        const acks: Array<{ msgId: number; topic: string; topicSeq: number }> = [];
+        const acks: Array<{ topic: string; topicSeq: number }> = [];
         for (const n of batch.messages || []) {
           const content =
             n.content instanceof Uint8Array
@@ -430,7 +457,7 @@ export class RealtimeClient extends EventTarget {
               ? n.content
               : "";
           this.dispatch("message", {
-            msgId: Number(n.msgId),
+            msgId: idString(n.msgId),
             topic: n.topic,
             senderId: Number(n.senderId),
             msgType: n.msgType,
@@ -443,8 +470,7 @@ export class RealtimeClient extends EventTarget {
               : undefined,
           } as RealtimeMessage);
           acks.push({
-            msgId: Number(n.msgId),
-            topic: n.topic || "",
+            topic: n.topic || batch.topic || "",
             topicSeq: Number(n.topicSeq),
           });
         }
@@ -456,7 +482,7 @@ export class RealtimeClient extends EventTarget {
         const r = pkt.sendReceipt;
         this.dispatch("sendReceipt", {
           clientMsgId: r.clientMsgId,
-          msgId: Number(r.msgId),
+          msgId: idString(r.msgId),
           topic: r.topic,
           topicSeq: Number(r.topicSeq),
           timestamp: Number(r.timestamp),
@@ -469,7 +495,7 @@ export class RealtimeClient extends EventTarget {
         this.dispatch("deliveryReceipt", {
           topic: r.topic,
           topicSeq: Number(r.topicSeq),
-          msgId: Number(r.msgId),
+          msgId: idString(r.msgId),
         } as DeliveryReceiptPayload);
         return;
       }
@@ -486,7 +512,13 @@ export class RealtimeClient extends EventTarget {
 
       if (Number(pkt.cmd) === Command.CMD_RECALL && pkt.recallNotice) {
         const r = pkt.recallNotice;
-        this.dispatch("recall", { topic: r.topic, topicSeq: Number(r.topicSeq), msgId: Number(r.msgId), senderId: Number(r.senderId), recalledAt: Number(r.recalledAt) } as RecallPayload);
+        this.dispatch("recall", {
+          topic: r.topic,
+          topicSeq: Number(r.topicSeq),
+          msgId: idString(r.msgId),
+          senderId: Number(r.senderId),
+          recalledAt: Number(r.recalledAt),
+        } as RecallPayload);
         return;
       }
 
@@ -501,7 +533,7 @@ export class RealtimeClient extends EventTarget {
           botUserId: Number(e.botUserId),
           delta: e.delta || undefined,
           clientMsgId: e.clientMsgId || undefined,
-          replyMsgId: Number(e.replyMsgId) || undefined,
+          replyMsgId: idString(e.replyMsgId),
           timestampMs: Number(e.timestampMs) || undefined,
         } as BotStreamPayload);
         return;

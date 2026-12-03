@@ -307,7 +307,11 @@ export function useConversation(topic: string | null) {
     sendFileMessage,
     retryMessage,
     markRead,
-    recallMessage: (msg: ChatMessage) => { if (topic && msg.topicSeq) realtimeClient.recallMessage(topic, msg.topicSeq, msg.msgId); },
+    // The server resolves the canonical message by (topic, topicSeq); do not
+    // send the 64-bit msgId from JS.
+    recallMessage: (msg: ChatMessage) => {
+      if (topic && msg.topicSeq) realtimeClient.recallMessage(topic, msg.topicSeq);
+    },
   };
 }
 

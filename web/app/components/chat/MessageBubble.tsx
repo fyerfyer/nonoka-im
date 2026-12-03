@@ -9,6 +9,7 @@ import { segmentMentions, MentionMember } from "@/lib/mentions";
 import { AgentApprovalCard, MSG_TYPE_AGENT_CARD } from "./AgentApprovalCard";
 import { SourceChips } from "./SourceChips";
 import { agentApi, type RunCitation } from "@/lib/api/agents";
+import { hasId, idString } from "@/lib/ids";
 import { toast } from "sonner";
 import {
   Bot,
@@ -62,14 +63,17 @@ export function MessageBubble({
   const citations = message.citations ?? loadedCitations;
 
   const loadSources = async () => {
-    if ((!message.msgId && !message.clientMsgId) || loadingSources) return;
+    const msgId = idString(message.msgId);
+    if ((!msgId && !message.clientMsgId) || loadingSources) return;
     setLoadingSources(true);
     try {
+      // Prefer the client message id: it is the idempotency key the run was
+      // created with. Fall back to the exact Snowflake string.
       if (message.clientMsgId) {
         const run = await agentApi.runByClientMsgId(message.clientMsgId);
         setLoadedCitations(run.citations ?? []);
-      } else {
-        const run = await agentApi.runByReply(Number(message.msgId));
+      } else if (msgId) {
+        const run = await agentApi.runByReply(msgId);
         setLoadedCitations(run.citations ?? []);
       }
     } catch {
@@ -180,7 +184,7 @@ export function MessageBubble({
           {citations && citations.length > 0 && (
             <SourceChips citations={citations} onJump={onJumpToCitation} />
           )}
-          {!citations && senderIsAgent && !message.streaming && (message.msgId || message.clientMsgId) && (
+          {!citations && senderIsAgent && !message.streaming && (hasId(message.msgId) || message.clientMsgId) && (
             <button
               type="button"
               className="mt-1 text-[10px] text-muted-foreground underline-offset-2 hover:underline"
