@@ -127,8 +127,8 @@ msgworker:
   # ~48 concurrent writers and degraded at 96: more in-flight work past that
   # point raises latency without raising throughput. Keep per-topic order
   # through the keyed mailbox.
-  persist_workers: 16
-  mailbox_queue_size: 256
+  consumer_workers: 16
+  consumer_inflight_per_worker: 256
   # Ordered delivery lanes split one batch's recipients by user ID. Every
   # user stays on one lane, and chunks are processed sequentially, so per-user
   # topic_seq order is preserved. 1000 recipients with 250 minimum users gives

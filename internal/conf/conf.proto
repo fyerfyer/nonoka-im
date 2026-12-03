@@ -200,11 +200,11 @@ message MsgworkerConfig {
   // Max number of group messages to batch before MongoDB insert. Batching is
   // opportunistic: the keyed dispatcher drains whatever is already queued.
   int32 group_batch_size = 4;
-  // Number of concurrent persistence workers. This is independent of the
+  // Number of concurrent keyed consumer workers. This is independent of the
   // Kafka partition count; each topic is still processed in order.
-  int32 persist_workers = 6;
-  // Bounded queue per persistence worker.
-  int32 mailbox_queue_size = 7;
+  int32 consumer_workers = 6;
+  // Bounded in-flight messages per consumer worker.
+  int32 consumer_inflight_per_worker = 7;
   // Maximum number of ordered delivery lanes for one group push batch.
   // Recipients are split by user ID; a user always maps to one lane, so
   // per-user topic_seq order is preserved.

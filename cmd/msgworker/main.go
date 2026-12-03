@@ -234,10 +234,10 @@ func main() {
 
 	consumerCfg := kafkaConsumerConfig(bc.Data.Kafka)
 	if bc.Msgworker != nil {
-		if workers := int(bc.Msgworker.GetPersistWorkers()); workers > 0 {
+		if workers := int(bc.Msgworker.GetConsumerWorkers()); workers > 0 {
 			consumerCfg.WorkerCount = workers
 		}
-		if mailbox := int(bc.Msgworker.GetMailboxQueueSize()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
+		if mailbox := int(bc.Msgworker.GetConsumerInflightPerWorker()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
 			consumerCfg.MaxInflight = consumerCfg.WorkerCount * mailbox
 		}
 	}

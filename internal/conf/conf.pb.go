@@ -774,11 +774,11 @@ type MsgworkerConfig struct {
 	// Max number of group messages to batch before MongoDB insert. Batching is
 	// opportunistic: the keyed dispatcher drains whatever is already queued.
 	GroupBatchSize int32 `protobuf:"varint,4,opt,name=group_batch_size,json=groupBatchSize,proto3" json:"group_batch_size,omitempty"`
-	// Number of concurrent persistence workers. This is independent of the
+	// Number of concurrent keyed consumer workers. This is independent of the
 	// Kafka partition count; each topic is still processed in order.
-	PersistWorkers int32 `protobuf:"varint,6,opt,name=persist_workers,json=persistWorkers,proto3" json:"persist_workers,omitempty"`
-	// Bounded queue per persistence worker.
-	MailboxQueueSize int32 `protobuf:"varint,7,opt,name=mailbox_queue_size,json=mailboxQueueSize,proto3" json:"mailbox_queue_size,omitempty"`
+	ConsumerWorkers int32 `protobuf:"varint,6,opt,name=consumer_workers,json=consumerWorkers,proto3" json:"consumer_workers,omitempty"`
+	// Bounded in-flight messages per consumer worker.
+	ConsumerInflightPerWorker int32 `protobuf:"varint,7,opt,name=consumer_inflight_per_worker,json=consumerInflightPerWorker,proto3" json:"consumer_inflight_per_worker,omitempty"`
 	// Maximum number of ordered delivery lanes for one group push batch.
 	// Recipients are split by user ID; a user always maps to one lane, so
 	// per-user topic_seq order is preserved.
@@ -854,16 +854,16 @@ func (x *MsgworkerConfig) GetGroupBatchSize() int32 {
 	return 0
 }
 
-func (x *MsgworkerConfig) GetPersistWorkers() int32 {
+func (x *MsgworkerConfig) GetConsumerWorkers() int32 {
 	if x != nil {
-		return x.PersistWorkers
+		return x.ConsumerWorkers
 	}
 	return 0
 }
 
-func (x *MsgworkerConfig) GetMailboxQueueSize() int32 {
+func (x *MsgworkerConfig) GetConsumerInflightPerWorker() int32 {
 	if x != nil {
-		return x.MailboxQueueSize
+		return x.ConsumerInflightPerWorker
 	}
 	return 0
 }
@@ -2073,14 +2073,14 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aGateway\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
-	"gatewayUrl\"\xff\x04\n" +
+	"gatewayUrl\"\x94\x05\n" +
 	"\x0fMsgworkerConfig\x12E\n" +
 	"\x11session_cache_ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0fsessionCacheTtl\x12,\n" +
 	"\x12receipt_batch_size\x18\x02 \x01(\x05R\x10receiptBatchSize\x12M\n" +
 	"\x15receipt_batch_timeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x13receiptBatchTimeout\x12(\n" +
-	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12'\n" +
-	"\x0fpersist_workers\x18\x06 \x01(\x05R\x0epersistWorkers\x12,\n" +
-	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x12,\n" +
+	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12)\n" +
+	"\x10consumer_workers\x18\x06 \x01(\x05R\x0fconsumerWorkers\x12?\n" +
+	"\x1cconsumer_inflight_per_worker\x18\a \x01(\x05R\x19consumerInflightPerWorker\x12,\n" +
 	"\x12group_fanout_lanes\x18\b \x01(\x05R\x10groupFanoutLanes\x123\n" +
 	"\x16group_fanout_min_users\x18\r \x01(\x05R\x13groupFanoutMinUsers\x12Y\n" +
 	"\x1bconversation_flush_interval\x18\n" +
