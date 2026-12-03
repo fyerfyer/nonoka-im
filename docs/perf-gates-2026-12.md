@@ -247,6 +247,20 @@ the source for those. `ack-100k`'s client ACK ratio is above the 99% gate but
 below 100%; the load generator's cooldown drain and the gate's tolerance are
 documented in the scenario `summary.json`.
 
+#### Post-hardening smoke (2026-12-03)
+
+After the gateway admission/ACK changes, a short lean-stack smoke was run with
+`DURATION=30s WARMUP=5s COOLDOWN=10s SCENARIOS=ack-50k` on `config.perf.yaml`
+(2 gateways, 3 msgworkers, 1000 users, 8 shards). Raw report:
+`test/loadtest/reports/perf-gates-20261203-195022/`.
+
+| Scenario | Sent | Gateway push/s | ACK ratio | Drops | DLQ | Lag after | Status |
+| --- | ---: | ---: | ---: | --- | --- | ---: | --- |
+| `ack-50k` | 1500 | 58,417 | 100% | 0/0/0 | 0 | 0 | pass |
+
+This is a 30 s smoke to check for a regression from the receipt/admission
+limits, not a replacement for the full reference run above.
+
 #### Recording a new run
 
 Scenario coverage on the 2026-12-01 profile:
