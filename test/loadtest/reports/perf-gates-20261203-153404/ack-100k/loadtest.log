@@ -1,0 +1,61 @@
+==> Reports: /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest
+==> This script never starts/stops containers; start the stack yourself.
+==> For a clean baseline: restart msgworker, wait for Kafka lag 0, cool down/drain, repeat 3x.
+==> Reusing 1000 cached tokens from /tmp/nonoka-perf-gates/tokens-1000.csv (JWT TTL is typically 1h)
+==> Reusing existing GROUP_TOPIC: grp_01M8XD7S4XNREQ61Q75M89CQP0
+==> Group topic: grp_01M8XD7S4XNREQ61Q75M89CQP0
+==> Kafka lag gate: container=nonoka-im-scale-kafka-1 bootstrap=localhost:19092 group=msgworker-group timeout=180s
+==> Kafka consumer lag for msgworker-group: 0
+==> Launching 8 shard(s): users=1000 rate=0.1/s/user duration=120s smooth=true auto_ack=true
+==>   shard 0 -> pid 1304602, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-0.log
+==>   shard 1 -> pid 1304603, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-1.log
+==>   shard 2 -> pid 1304604, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-2.log
+==>   shard 3 -> pid 1304605, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-3.log
+==>   shard 4 -> pid 1304606, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-4.log
+==>   shard 5 -> pid 1304607, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-5.log
+==>   shard 6 -> pid 1304614, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-6.log
+==>   shard 7 -> pid 1304624, log /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-7.log
+==> All shards finished
+==> Per-shard summary:
+shard       active      sent     acked  receipts     pushed   expected    deficit  sched_max
+shard-0        125      1500      1488      1487     185933       1500          0      34.86
+shard-1        125      1500      1496      1496     187000       1500          0      18.63
+shard-2        125      1500      1489      1487     186059       1500          0      19.98
+shard-3        125      1500      1495      1493     186750       1500          0      12.62
+shard-4        125      1500      1493      1493     186625       1500          0      29.33
+shard-5        125      1500      1491      1490     186280       1500          0      13.67
+shard-6        125      1500      1494      1493     186661       1500          0      24.48
+shard-7        125      1500      1492      1490     186296       1500          0      19.99
+==> Aggregate:
+Scenario:            group-1000u-rate0.1-shards8-153458
+Users:               1000 active / 1000 assigned / 1000 total
+Shards:              8 (smooth=true)
+Duration:            120s at 0.1 msg/s/user
+Expected sends:      12000
+Sent:                12000 (deficit 0, 0%)
+ACKed:               11938 (99.483%)
+Send receipts:       11929 (99.408%)
+Pushed (own ids):    1491604
+Failures:            send=0 connect=0 auth=0
+Skipped ticks:       0
+Effective send rate: 100 msg/s
+
+Latency (ms)                 count      mean       max   p95-max   p99-max
+  ACK                   11938	4306.641	33987.008	22332.02	29639.739
+  Push                  1491604	4503.05	34225.945	22605.347	29804.557
+  Receipt               11929	4586.517	34354.642	22700.96	29896.292
+  Scheduler lag         12000	0.894	34.858	3.025	7.657
+
+Note: p95/p99 are max-across-shards (conservative). Push counters are per-process
+      for originated client_msg_ids; cross-check gateway /metrics for fan-out.
+==> JSON reports:
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-0.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-1.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-2.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-3.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-4.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-5.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-6.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/shard-7.json
+  /tmp/nonoka-perf-gate-final-20261203-153404/ack-100k/loadtest/aggregate.json
+==> Group benchmark complete.

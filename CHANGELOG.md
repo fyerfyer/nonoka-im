@@ -46,6 +46,8 @@ First public release. The Go module path is
   `docs/agent-loadtest.md`; it force-recreates workers, raises the scale
   Postgres connection budget for 8 replicas and treats only counter decreases
   as process resets.
+- Current-release perf gates revalidated `ack-50k` and `ack-100k` with zero
+  drops, DLQ and Kafka lag (`perf-gates-20261203-153404`).
 - CI now checks Go formatting, runs the frontend linter and verifies the SDK
   import path; it also runs the race-detector subset and release-gate scenarios.
 - SDK `Close` is deterministic and bounded; conversation and topic-sequence

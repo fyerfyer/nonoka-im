@@ -1,0 +1,79 @@
+{
+  "scenario": "ack-50k",
+  "status": "pass",
+  "generated_at": "2026-12-03T07:40:14Z",
+  "config": {
+    "scenario": "ack-50k",
+    "users": 1000,
+    "shards": 8,
+    "rate_per_user": 0.05,
+    "auto_ack": true,
+    "target_push_rate": 50000,
+    "duration": "120s",
+    "warmup": "10s",
+    "cooldown": "15s"
+  },
+  "loadtest": {
+    "total_sent": 6000,
+    "total_acked": 6000,
+    "active_users": 1000,
+    "expected_sends": 6000,
+    "sent_deficit": 0,
+    "sent_deficit_pct": 0,
+    "ack_ratio_pct": 100,
+    "send_failures": 0,
+    "connect_failures": 0,
+    "auth_failures": 0,
+    "duration_sec": 120
+  },
+  "throughput": {
+    "expected_pushes": 6000000,
+    "expected_push_rate": 50000,
+    "gateway_push_rate_over_measured_window": 54275,
+    "target_push_rate": 50000,
+    "ack_ingress_estimate": 50000,
+    "connect_ratio": 1
+  },
+  "metrics": {
+    "gateway": {
+      "published_ack": {
+        "before": 12965,
+        "after": 19465,
+        "delta": 6500
+      },
+      "push": {
+        "before": 12967165,
+        "after": 19480165,
+        "delta": 6513000
+      },
+      "push_dropped": 0,
+      "control_dropped": 0,
+      "receipt_dropped": 0
+    },
+    "msgworker": {
+      "consumed_delta": 6500,
+      "processed_delta": 6500,
+      "push_attempts_delta": 2272,
+      "push_failed_delta": 0,
+      "push_dropped": 0,
+      "dlq": 0,
+      "duplicate_receipt_repair": 0
+    }
+  },
+  "gates": {
+    "sends_ok": true,
+    "acks_ok": true,
+    "connections_ok": true,
+    "client_failures_ok": true,
+    "push_rate_ok": true,
+    "gateway_push_ok": true,
+    "publish_ack_ok": true,
+    "processed_ok": true,
+    "drops_zero": true,
+    "dlq_zero": true,
+    "lag_zero": true,
+    "metrics_ok": true
+  },
+  "lag_after": "0",
+  "failures": []
+}

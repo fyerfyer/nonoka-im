@@ -229,13 +229,31 @@ throttled periods; Kafka had 141 periods / 13.4s, and nginx (1 CPU) had
 809 periods / 112.8s. The next headroom item is nginx/LB, not the Go services.
 These are lab numbers on one host, not a production SLA.
 
+#### Revalidation run (2026-12-03, 12 vCPU host)
+
+Same `config.scale.yaml` profile (2 gateways, 3 msgworkers, 12 Kafka
+partitions, 3-node MongoDB majority), 1000 users, 8 shards, 120 s measured
+window, no CPU profiling. Raw report:
+`test/loadtest/reports/perf-gates-20261203-153404/`.
+
+| Scenario | Sent | Gateway push/s | ACK ratio | Drops | DLQ | Lag after | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `ack-50k` | 6000 | 54275 | 100% | 0/0/0 | 0 | 0 | pass |
+| `ack-100k` | 12000 | 108060 | 99.483% | 0/0/0 | 0 | 0 | pass |
+
+This run revalidated the current release after the JWT/retention/CI changes.
+It did not capture P99 or cgroup snapshots; the 2026-12-01 run above remains
+the source for those. `ack-100k`'s client ACK ratio is above the 99% gate but
+below 100%; the load generator's cooldown drain and the gate's tolerance are
+documented in the scenario `summary.json`.
+
 #### Recording a new run
 
 Scenario coverage on the 2026-12-01 profile:
 
 - `push-100k` — `not measured`;
-- `ack-100k` — pass on 2026-12-01 (numbers above);
-- `ack-50k` — pass on 2026-12-01 (numbers above).
+- `ack-100k` — pass on 2026-12-01 and revalidated on 2026-12-03;
+- `ack-50k` — pass on 2026-12-01 and revalidated on 2026-12-03.
 
 After a new run, copy the offered rate, expected and actual gateway push/s, sent
 count, publish ACK %, P99 latencies, drops, DLQ, lag and pass/fail per scenario
