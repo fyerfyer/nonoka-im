@@ -363,3 +363,24 @@ func TestConnectionConcurrentControlAndData(t *testing.T) {
 		t.Fatal("writeLoop did not exit after concurrent sends")
 	}
 }
+
+func TestConnectionTracksRecentGroupTopics(t *testing.T) {
+	c := NewConnection(nil, "conn-recent-topics", 0, 0, nil)
+	if c.KnowsTopic("grp_team") {
+		t.Fatal("fresh connection must not know a group topic")
+	}
+	c.MarkTopic("p2p_1_2")
+	if c.KnowsTopic("p2p_1_2") {
+		t.Fatal("P2P topics must not enter the group ack tracker")
+	}
+	c.MarkTopic("grp_team")
+	if !c.KnowsTopic("grp_team") {
+		t.Fatal("received group topic was not recorded")
+	}
+	for i := 0; i < 300; i++ {
+		c.MarkTopic("grp_" + string(rune(i%26+'a')) + string(rune(i/26+'a')))
+	}
+	if c.KnowsTopic("grp_team") {
+		t.Fatal("group topic set should clear rather than grow without bound")
+	}
+}

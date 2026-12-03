@@ -212,6 +212,24 @@ scenarios still run so one run produces a comparable matrix.
 
 ### Result template
 
+#### Reference run (2026-12-01, 12 vCPU host)
+
+The final measured run used `config.scale.yaml` (search enabled, 2 gateways,
+3 msgworkers, nginx, 12 Kafka partitions, `acks=all`, MongoDB 3-node majority).
+Raw report: `test/loadtest/reports/perf-gates-20261201-002136/`.
+
+| Scenario | Offered msg/s | Expected push/s | Gateway push/s | Sent | Publish ACK % | Push P99 | ACK P99 | Receipt P99 | Drops | DLQ | Lag after | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `ack-50k` | 50 | 50000 | 58450 | 1500 | 100% | 691 ms | 664 ms | 820 ms | 0/0/0 | 0 | 0 | pass |
+| `ack-100k` | 100 | 100000 | 116897 | 3000 | 100% | 1059 ms | 860 ms | 1185 ms | 0/0/0 | 0 | 0 | pass |
+
+Cgroup snapshots from that run showed gateway and hot msgworker with zero
+throttled periods; Kafka had 141 periods / 13.4s, and nginx (1 CPU) had
+809 periods / 112.8s. The next headroom item is nginx/LB, not the Go services.
+These are lab numbers on one host, not a production SLA.
+
+#### Template for a new run
+
 Fill after a run on the same host/durability profile. Keep the raw report paths.
 
 | Scenario | Offered msg/s | Expected push/s | Gateway push/s | Sent | Publish ACK % | Push P99 | ACK P99 | Drops | DLQ | Lag after | Status |

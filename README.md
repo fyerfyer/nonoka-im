@@ -456,7 +456,9 @@ docker run --rm -p 8000:8000 -p 9002:9002 -v $(pwd)/configs:/data/conf nonoka-im
 - 所有进程共享 `INTERNAL_PUSH_TOKEN`；Gateway 对内部 PushService fail closed。
 - Redis 支持 `single` / `sentinel` / `cluster`：设置 `data.redis.mode`、`addrs`、`master_name`；
   开发用 Sentinel 模板见 `deploy/compose/redis-sentinel.yml`。
-- 生产环境请设置 `OBSERVABILITY_PPROF_TOKEN` 或 `OBSERVABILITY_PPROF_DISABLED=1`。
+- 生产环境请设置 `OBSERVABILITY_PPROF_TOKEN` 或 `OBSERVABILITY_PPROF_DISABLED=1`，
+  可选 `OBSERVABILITY_METRICS_TOKEN` 保护 `/metrics`；设置 `NONOKA_ENV=production`
+  后 gateway 会拒绝已发布的 demo JWT secret。
 - 日常部署、健康检查、容量与已知限制见 [`docs/operations.md`](docs/operations.md)。
 - P2P/群聊压测基线、复现命令与调优前后对比见
   [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](test/loadtest/PERFORMANCE_REPORT_2026-11.md)。

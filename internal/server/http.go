@@ -223,7 +223,8 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 
 	// Register Prometheus metrics and pprof endpoints for observability.
 	if m != nil {
-		metricsHandler := m.Handler()
+		metricsBase := m.Handler()
+		metricsHandler := metricsBase
 		if token := strings.TrimSpace(os.Getenv("OBSERVABILITY_METRICS_TOKEN")); token != "" {
 			metricsHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !pprofTokenMatches(r, token) {
@@ -231,7 +232,7 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 					http.Error(w, "unauthorized", http.StatusUnauthorized)
 					return
 				}
-				m.Handler().ServeHTTP(w, r)
+				metricsBase.ServeHTTP(w, r)
 			})
 		}
 		srv.Handle("/metrics", metricsHandler)

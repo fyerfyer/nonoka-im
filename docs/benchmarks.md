@@ -55,7 +55,7 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | Report | Scope / status |
 | --- | --- |
 | [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](../test/loadtest/PERFORMANCE_REPORT_2026-11.md) | P2P/group baseline on a single 12 vCPU host; documents both the non-durable lab profile and the majority/`acks=all` cluster profile. Useful for relative changes and bottleneck locations, not production capacity. |
-| [`test/loadtest/reports/agent-matrix-20261202-190945/summary.md`](../test/loadtest/reports/agent-matrix-20261202-190945/summary.md) | Agent replica matrix (2/4/8 workers) with per-worker metrics and JSON. |
+| [`test/loadtest/reports/agent-matrix-20261202-190945/summary.md`](../test/loadtest/reports/agent-matrix-20261202-190945/summary.md) | **Historical, contaminated**: the 2/4/8 runs did not drain the previous combination and used cumulative metrics. Use `scripts/agent-replica-matrix.sh` with the current pre/post queue gates; do not cite this table as replica scaling evidence. |
 | [`test/loadtest/reports/cluster-final/`](../test/loadtest/reports/cluster-final/) | Raw cluster-benchmark JSON for P2P and group scenarios. Check each file's embedded environment before comparing. |
 | [`test/loadtest/reports/perf-gates-20261130-155442/`](../test/loadtest/reports/perf-gates-20261130-155442/) and `perf-gates-20261201-002136/` | Raw perf-gate snapshots. |
 | [`docs/perf-gates-2026-12.md`](perf-gates-2026-12.md) | Current gate runbook. Some result tables are intentionally left as placeholders; do not cite a `<...>` entry as a measurement. |

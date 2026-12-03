@@ -127,6 +127,11 @@ test-arch:
 test-bots:
 	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestBotAPI_|TestBotDelivery_' -count=1 -timeout 120s
 
+.PHONY: test-sdk-import
+# prove an external module can import github.com/fyerfyer/nonoka-im/pkg/sdk
+test-sdk-import:
+	@./scripts/sdk-import-smoke.sh
+
 .PHONY: test-sdk
 # run SDK unit + end-to-end tests
 test-sdk:

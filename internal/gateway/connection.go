@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -107,6 +108,14 @@ type Connection struct {
 	lifecycleMu sync.RWMutex
 
 	lastActive atomic.Int64 // UnixNano for atomic access (#28)
+
+	// recentGroupTopics is a bounded set of group topics this socket actually
+	// received a notify for. Group ACKs are otherwise unauthenticated at the
+	// gateway; this prevents a connection from claiming a receipt for a topic
+	// it never subscribed to. It is per-connection state and is discarded on
+	// close.
+	recentTopicsMu sync.RWMutex
+	recentTopics   map[string]struct{}
 
 	onClose func(c *Connection)
 
@@ -616,6 +625,36 @@ func (c *Connection) ConnID() string {
 }
 
 // IsIdle checks if the connection has been inactive for the specified duration.
+// MarkTopic records that this connection successfully received a notify for a
+// group topic. The set is bounded; clearing it on overflow is safer than
+// unbounded per-connection memory and only loses receipt dedup for old topics.
+func (c *Connection) MarkTopic(topic string) {
+	if c == nil || !strings.HasPrefix(topic, "grp_") {
+		return
+	}
+	c.recentTopicsMu.Lock()
+	if c.recentTopics == nil {
+		c.recentTopics = make(map[string]struct{}, 16)
+	}
+	if len(c.recentTopics) >= 256 {
+		clear(c.recentTopics)
+	}
+	c.recentTopics[topic] = struct{}{}
+	c.recentTopicsMu.Unlock()
+}
+
+// KnowsTopic reports whether this socket received a notify for the group topic
+// during its lifetime.
+func (c *Connection) KnowsTopic(topic string) bool {
+	if c == nil {
+		return false
+	}
+	c.recentTopicsMu.RLock()
+	_, ok := c.recentTopics[topic]
+	c.recentTopicsMu.RUnlock()
+	return ok
+}
+
 func (c *Connection) IsIdle(timeout time.Duration) bool {
 	last := time.Unix(0, c.lastActive.Load())
 	return time.Since(last) > timeout

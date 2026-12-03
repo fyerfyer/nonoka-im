@@ -29,8 +29,11 @@ const (
 	MsgType_MSG_TYPE_TEXT        MsgType = 1
 	MsgType_MSG_TYPE_IMAGE       MsgType = 2
 	MsgType_MSG_TYPE_FILE        MsgType = 3
-	MsgType_MSG_TYPE_VOICE       MsgType = 4
-	// Agent approval card. Content is a versioned JSON payload
+	// Reserved for a future voice pipeline. The current server rejects voice
+	// messages from clients.
+	MsgType_MSG_TYPE_VOICE MsgType = 4
+	// Agent approval card. This type is server-only; client publishes using it
+	// are rejected. Content is a versioned JSON payload
 	// ({"version":1,"run_id":...,"approval_id":...,"tool":...,"summary":...,
 	// "target":...,"status":...,"expires_at":...}) persisted and pushed through
 	// the normal message chain.

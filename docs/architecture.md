@@ -115,10 +115,10 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
   each recipient in order, so per-user `topic_seq` order is preserved without a
   client protocol change. Pushers/gateways without the RPC fall back to
   per-message `BatchPushToUsers`.
-- Group fan-out defaults to one recipient bucket: the gateway already
-  parallelizes inside one batch call, and N buckets multiply gRPC/routing calls
-  for a hot group. `group_batch_timeout` is deprecated; batching is
-  opportunistic (drain what is queued, no fill-wait).
+- Group fan-out splits one batch recipient set into up to `group_fanout_lanes`
+  ordered lanes (default 4 for 1000 members); chunks remain sequential and a
+  user always maps to one lane, so per-user `topic_seq` order is preserved.
+  Batching is opportunistic (drain what is queued); there is no fill-wait knob.
 - Group ACKs are aggregated: they do not write one `delivery_status` row per
   recipient/message, and at most one delivery receipt is emitted per
   `(topic, topic_seq)` per gateway. P2P/system ACKs still update inbox rows.

@@ -26,6 +26,10 @@ func (h *Handler) handleAck(ctx context.Context, c *Connection, packet *v1.Packe
 	// delivery receipt. P2P/system ACKs still go through the bounded async
 	// worker because they update inbox rows in MongoDB.
 	if domain.ParseTopicType(req.GetTopic()) == domain.TopicTypeGroup {
+		if !c.KnowsTopic(req.GetTopic()) {
+			h.log.Warnf("group ack for a topic this socket never received ignored: user_id=%d topic=%s", c.UserID(), req.GetTopic())
+			return
+		}
 		h.processGroupAck(ctx, c.UserID(), req)
 		return
 	}
@@ -69,6 +73,10 @@ func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.
 	}
 
 	for topic, acks := range groupAcks {
+		if !c.KnowsTopic(topic) {
+			h.log.Warnf("group ack batch for a topic this socket never received ignored: user_id=%d topic=%s", c.UserID(), topic)
+			continue
+		}
 		h.processGroupAckBatch(ctx, c.UserID(), topic, acks)
 	}
 	if len(otherAcks) > 0 {

@@ -92,6 +92,9 @@ Shared values that every replica must agree on:
   gateway admin UI.
 - `AGENT_ADMIN_USER_IDS` — comma-separated platform administrators, written
   idempotently to OpenFGA on gateway startup.
+- `NONOKA_ENV=production` makes the gateway fail closed when `auth.jwt_secret`
+  is still one of the published demo values; set a random 32+ byte secret in
+  YAML or via `${ENV}` interpolation first.
 
 Redis supports `single`, `sentinel` and `cluster` through `data.redis.mode`.
 Use `noeviction`-style policies for session/sequence keys; MongoDB is the
