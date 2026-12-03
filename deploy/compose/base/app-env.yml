@@ -40,3 +40,8 @@ services:
       # token or disable it. Leave unset for local development.
       OBSERVABILITY_PPROF_TOKEN: ${OBSERVABILITY_PPROF_TOKEN:-}
       OBSERVABILITY_PPROF_DISABLED: ${OBSERVABILITY_PPROF_DISABLED:-}
+      # Optional token for /metrics; use the same header as pprof
+      # (Authorization: Bearer ... or X-Observability-Token).
+      OBSERVABILITY_METRICS_TOKEN: ${OBSERVABILITY_METRICS_TOKEN:-}
+      # Set to production to fail closed on the demo JWT secret.
+      NONOKA_ENV: ${NONOKA_ENV:-dev}
