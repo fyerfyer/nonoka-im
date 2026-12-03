@@ -10,7 +10,6 @@ var (
 	ErrNotConnected         = rt.ErrNotConnected
 	ErrAlreadyConnected     = rt.ErrAlreadyConnected
 	ErrClosed               = rt.ErrClosed
-	ErrRunStreamClosed      = errors.New("sdk: run stream closed")
 	ErrInvalidConfiguration = errors.New("sdk: invalid configuration")
 	ErrConnectionClosed     = errors.New("sdk: connection closed")
 	ErrAuthFailed           = rt.ErrAuthFailed

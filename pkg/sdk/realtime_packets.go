@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"container/list"
+	"time"
 
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
@@ -147,6 +148,12 @@ func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 			}
 			c.emit(RealtimeEvent{Type: RealtimeAgentRunEvent, RunEvent: runEventFromProto(event)})
 		}
+	case v1.Command_CMD_BOT_STREAM_EVENT:
+		event := packet.GetBotStreamEvent()
+		if event == nil {
+			return
+		}
+		c.emit(RealtimeEvent{Type: RealtimeBotStream, BotStream: botStreamEventFromProto(event)})
 	}
 }
 
@@ -208,6 +215,10 @@ func runEventFromProto(event *v1.AgentRunEvent) *RunEvent {
 		v1.AgentRunEventType_AGENT_RUN_CANCELLED:         RunEventCancelled,
 		v1.AgentRunEventType_AGENT_RUN_HEARTBEAT:         RunEventHeartbeat,
 	}
+	var retryAfterAt string
+	if ms := event.GetRetryAfterAtMs(); ms > 0 {
+		retryAfterAt = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+	}
 	return &RunEvent{
 		RunID: event.GetRunId(), Seq: event.GetSeq(), Type: typeMap[event.GetType()],
 		Topic: event.GetTopic(), AgentID: event.GetAgentId(), BotUserID: event.GetBotUserId(),
@@ -216,7 +227,42 @@ func runEventFromProto(event *v1.AgentRunEvent) *RunEvent {
 		Summary: event.GetSummary(), Status: event.GetStatus(), ApprovalID: event.GetApprovalId(),
 		ReplyMsgID: event.GetReplyMsgId(), ClientMessageID: event.GetClientMsgId(),
 		ErrorCode: event.GetErrorCode(), ErrorClass: event.GetErrorClass(),
+		ErrorMessage: event.GetErrorMessage(), RetryAfterAt: retryAfterAt,
 		Retryable: event.GetRetryable(), InputTokens: int(event.GetInputTokens()),
 		OutputTokens: int(event.GetOutputTokens()), TimestampMs: event.GetTimestampMs(),
+		Citations: runCitationsFromProto(event.GetCitations()),
+	}
+}
+
+func runCitationsFromProto(citations []*v1.AgentRunCitation) []RunCitation {
+	if len(citations) == 0 {
+		return nil
+	}
+	out := make([]RunCitation, 0, len(citations))
+	for _, citation := range citations {
+		if citation == nil {
+			continue
+		}
+		out = append(out, RunCitation{
+			MsgID: citation.GetMsgId(), Topic: citation.GetTopic(),
+			TopicSeq: citation.GetTopicSeq(), SenderID: citation.GetSenderId(),
+			Snippet: citation.GetSnippet(),
+		})
+	}
+	return out
+}
+
+func botStreamEventFromProto(event *v1.BotStreamEvent) *BotStreamEvent {
+	typeMap := map[v1.BotStreamEventType]BotStreamEventType{
+		v1.BotStreamEventType_BOT_STREAM_STARTED: BotStreamStarted,
+		v1.BotStreamEventType_BOT_STREAM_DELTA:   BotStreamDelta,
+		v1.BotStreamEventType_BOT_STREAM_FINAL:   BotStreamFinal,
+		v1.BotStreamEventType_BOT_STREAM_ABORTED: BotStreamAborted,
+	}
+	return &BotStreamEvent{
+		StreamID: event.GetStreamId(), Seq: event.GetSeq(), Type: typeMap[event.GetType()],
+		Topic: event.GetTopic(), BotID: event.GetBotId(), BotUserID: event.GetBotUserId(),
+		Delta: event.GetDelta(), ClientMsgID: event.GetClientMsgId(),
+		ReplyMsgID: event.GetReplyMsgId(), TimestampMs: event.GetTimestampMs(),
 	}
 }

@@ -406,13 +406,22 @@ type AgentRun struct {
 	ReplyClientMsgID string           `json:"replyClientMsgId,omitempty"`
 	Steps            []AgentRunStep   `json:"steps,omitempty"`
 	ToolInvocations  []ToolInvocation `json:"toolInvocations,omitempty"`
+	Citations        []RunCitation    `json:"citations,omitempty"`
 	InputTokens      int              `json:"inputTokens"`
 	OutputTokens     int              `json:"outputTokens"`
 	TotalTokens      int              `json:"totalTokens"`
+	ModelKey         string           `json:"modelKey,omitempty"`
+	EstimatedCostUSD float64          `json:"estimatedCostUsd,omitempty"`
 	TraceID          string           `json:"traceId,omitempty"`
-	CreatedAt        time.Time        `json:"createdAt"`
-	StartedAt        *time.Time       `json:"startedAt,omitempty"`
-	FinishedAt       *time.Time       `json:"finishedAt,omitempty"`
+	// RetryAfterAt is set for retryable failures that should not be retried
+	// before this time.
+	RetryAfterAt *time.Time `json:"retryAfterAt,omitempty"`
+	// LastError is the public failure detail; secrets and internal errors are
+	// redacted by the server.
+	LastError  string     `json:"lastError,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 
 type AgentRunStep struct {

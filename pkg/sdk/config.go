@@ -38,6 +38,8 @@ type RealtimeConfig struct {
 	ReconnectInterval    time.Duration
 	MaxReconnectDelay    time.Duration
 	MaxReconnectAttempts int
+	// DialTimeout bounds one WebSocket handshake attempt. Values <= 0 use 10s.
+	DialTimeout          time.Duration
 	DisableAutoReconnect bool
 	DisableAutoAck       bool
 
@@ -66,6 +68,7 @@ func DefaultRealtimeConfig() RealtimeConfig {
 		HeartbeatTimeout:  60 * time.Second,
 		ReconnectInterval: 1 * time.Second,
 		MaxReconnectDelay: 30 * time.Second,
+		DialTimeout:       10 * time.Second,
 		DispatcherWorkers: DefaultDispatcherWorkers,
 		DispatcherQueue:   DefaultDispatcherQueue,
 	}
@@ -130,6 +133,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Realtime.MaxReconnectDelay <= 0 {
 		c.Realtime.MaxReconnectDelay = 30 * time.Second
+	}
+	if c.Realtime.DialTimeout <= 0 {
+		c.Realtime.DialTimeout = 10 * time.Second
 	}
 	if c.Realtime.DispatcherWorkers <= 0 {
 		c.Realtime.DispatcherWorkers = DefaultDispatcherWorkers

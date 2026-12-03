@@ -241,6 +241,11 @@ for event := range client.Realtime.Events() {
 selects a custom buffer (the default is 256). Subscription emission never
 blocks: a full subscriber buffer drops that event for that subscriber only.
 
+External bot replies can stream through `RealtimeBotStream`: the payload is
+`event.BotStream`, with `Type` set to `BotStreamStarted`, `BotStreamDelta`,
+`BotStreamFinal` or `BotStreamAborted`. Deltas are transient; the final message
+still arrives through the normal IM message event.
+
 `ConversationClient` callbacks (`SetOnMessage`, `SetOnReadReceipt`) do **not**
 run on the WebSocket read path. A keyed dispatcher hashes each topic to one of
 `DispatcherWorkers` bounded queues, so callbacks for the same topic stay
@@ -298,12 +303,12 @@ for event := range client.Realtime.Events() {
     case sdk.RealtimeGap:
         // ExpectedSeq is the first missing seq (last contiguous push + 1).
         conv := client.Conversations.Get(event.Topic)
-        msgs, nextSeq, err := conv.SyncAndMark(ctx, event.ExpectedSeq-1, 200)
+        msgs, resumeSeq, err := conv.SyncAndMark(ctx, event.ExpectedSeq-1, 200)
         if err == nil {
             for _, msg := range msgs {
                 apply(msg) // in topicSeq order
             }
-            storeCursor(event.Topic, nextSeq)
+            storeCursor(event.Topic, resumeSeq)
         }
     }
 }
@@ -316,8 +321,11 @@ same hole again. `Realtime.MarkSynced(topic, seq)` remains available when you
 own the pull loop; it is monotonic and emits no events.
 
 `client.Messages.Sync(ctx, topic, afterSeq, maxMessages)` (or
-`ConversationClient.Sync`) paginates `/v1/message/pull` until the server reports
-no more pages or the limit is reached. The SDK does not pull automatically.
+`ConversationClient.Sync`) paginates `/v1/message/pull` in forward mode until
+the server reports no more pages or the limit is reached. It returns the highest
+`TopicSeq` actually applied as the resume cursor; it does not use the server's
+exclusive `nextSeq`, which would skip the first message of the next page. The
+SDK does not pull automatically.
 
 Gap rules:
 

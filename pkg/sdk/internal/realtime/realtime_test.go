@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -133,5 +134,101 @@ func TestAdvanceGatewayCursor(t *testing.T) {
 					tc.cursor, tc.total, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStaleReconnectTimerCannotDialAfterManualConnect(t *testing.T) {
+	client := New(Config{
+		GatewayURLs:          []string{"ws://gw"},
+		ReconnectInterval:    10 * time.Millisecond,
+		MaxReconnectDelay:    10 * time.Millisecond,
+		MaxReconnectAttempts: 10,
+	}, staticTokenSource("token"), nil)
+	var dials atomic.Int32
+	client.dialFn = func(context.Context, string, http.Header) (*websocket.Conn, *http.Response, error) {
+		dials.Add(1)
+		return nil, nil, errors.New("dial failed")
+	}
+
+	// Hold connectMu so the reconnect timer fires and blocks before dialing.
+	client.connectMu.Lock()
+	client.scheduleReconnect()
+	time.Sleep(40 * time.Millisecond)
+
+	// Simulate a manual Connect that finishes successfully while the timer
+	// callback is waiting for connectMu.
+	client.mu.Lock()
+	client.ws = &websocket.Conn{}
+	client.authed = true
+	client.mu.Unlock()
+	client.markConnected()
+	client.connectMu.Unlock()
+
+	time.Sleep(50 * time.Millisecond)
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("stale reconnect dialed %d times after manual connect", got)
+	}
+	client.mu.Lock()
+	timer := client.timer
+	client.mu.Unlock()
+	if timer != nil {
+		t.Fatal("manual connect left a reconnect timer armed")
+	}
+}
+
+func TestDialTimeoutBoundsHandshake(t *testing.T) {
+	client := New(Config{
+		GatewayURLs:          []string{"ws://gw"},
+		DialTimeout:          20 * time.Millisecond,
+		DisableAutoReconnect: true,
+	}, staticTokenSource("token"), nil)
+	client.dialFn = func(ctx context.Context, _ string, _ http.Header) (*websocket.Conn, *http.Response, error) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+
+	started := time.Now()
+	err := client.Connect(context.Background())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Connect error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("dial timeout took %v, want ~20ms", elapsed)
+	}
+}
+
+func TestCloseCancelsReconnectDial(t *testing.T) {
+	client := New(Config{
+		GatewayURLs:          []string{"ws://gw"},
+		ReconnectInterval:    5 * time.Millisecond,
+		MaxReconnectDelay:    5 * time.Millisecond,
+		MaxReconnectAttempts: 10,
+	}, staticTokenSource("token"), nil)
+	started := make(chan struct{})
+	dialResult := make(chan error, 1)
+	var once sync.Once
+	client.dialFn = func(ctx context.Context, _ string, _ http.Header) (*websocket.Conn, *http.Response, error) {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		dialResult <- ctx.Err()
+		return nil, nil, ctx.Err()
+	}
+
+	client.scheduleReconnect()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("reconnect never started dialing")
+	}
+	if err := client.Close(); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	select {
+	case err := <-dialResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("reconnect dial error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not cancel the reconnect dial")
 	}
 }

@@ -288,7 +288,9 @@ func (c *Client) Send(ctx context.Context, req SendRequest) (SendResult, error) 
 		AcceptedAt  string `json:"accepted_at"`
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/bot/messages", req, &accepted); err != nil {
-		return SendResult{}, err
+		// The caller needs the idempotency key to retry or look up a message
+		// that may have been accepted before the response failed.
+		return SendResult{ClientMsgID: req.ClientMsgID}, err
 	}
 	result := SendResult{ClientMsgID: accepted.ClientMsgID}
 	if result.ClientMsgID == "" {
@@ -337,7 +339,7 @@ func (c *Client) sendAndWait(ctx context.Context, req SendRequest, wait time.Dur
 		ClientMsgID string `json:"client_msg_id"`
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/bot/messages", req, &accepted); err != nil {
-		return SendResult{}, err
+		return SendResult{ClientMsgID: req.ClientMsgID}, err
 	}
 	result := SendResult{ClientMsgID: req.ClientMsgID}
 	receipt, err := c.waitReceipt(ctx, req.Topic, req.ClientMsgID, wait)

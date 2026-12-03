@@ -2,7 +2,9 @@ package sdk
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -10,13 +12,18 @@ import (
 // RunStream is a resumable stream of one agent run. It starts with an HTTP
 // replay (events?afterSeq=0), then follows WebSocket events and periodically
 // catches up over HTTP when the realtime connection is unavailable.
+//
+// A non-retryable HTTP 4xx (except 408/429) terminates the stream and is
+// reported by Err. Retryable failures (5xx, network errors, 408/429) keep the
+// stream polling and are cleared by the next successful catch-up. Cancelling
+// the caller context or calling Close ends the stream with Err=ctx.Err().
 type RunStream struct {
 	events chan RunEvent
 	cancel context.CancelFunc
 
-	mu     sync.Mutex
-	err    error
-	closed bool
+	mu       sync.Mutex
+	err      error
+	terminal bool
 }
 
 func (s *RunStream) Events() <-chan RunEvent { return s.events }
@@ -34,12 +41,54 @@ func (s *RunStream) Close() error {
 	return nil
 }
 
-func (s *RunStream) setErr(err error) {
+// setTerminal records the final stream error. The first terminal state wins:
+// a caller Close racing a terminal event must not replace the real outcome.
+func (s *RunStream) setTerminal(err error) {
 	s.mu.Lock()
-	if s.err == nil {
+	if !s.terminal {
+		s.terminal = true
 		s.err = err
 	}
 	s.mu.Unlock()
+}
+
+// setTransient records a retryable failure. A later successful catch-up clears
+// it, so a temporary 5xx/network error never permanently poisons Err.
+func (s *RunStream) setTransient(err error) {
+	s.mu.Lock()
+	if !s.terminal {
+		s.err = err
+	}
+	s.mu.Unlock()
+}
+
+func (s *RunStream) clearTransient() {
+	s.mu.Lock()
+	if !s.terminal {
+		s.err = nil
+	}
+	s.mu.Unlock()
+}
+
+// runStreamTerminalError reports whether err must stop the stream. HTTP 4xx
+// client errors are terminal except 408 (timeout) and 429 (rate limit), which
+// are retryable. 5xx, network and API_UNREACHABLE errors remain retryable.
+func runStreamTerminalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		if apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
+			return apiErr.StatusCode != http.StatusRequestTimeout &&
+				apiErr.StatusCode != http.StatusTooManyRequests
+		}
+		return false
+	}
+	// Context cancellation is handled by the caller. Any other unclassified
+	// error (for example a malformed replay body) cannot be repaired by
+	// polling, so terminate instead of spinning forever.
+	return true
 }
 
 // Stream subscribes to a run. The caller must Close the stream when done.
@@ -49,9 +98,6 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 	var closeOnce sync.Once
 	finish := func() {
 		closeOnce.Do(func() {
-			s.mu.Lock()
-			s.closed = true
-			s.mu.Unlock()
 			close(s.events)
 			// Release the derived context once the stream is terminal.
 			if s.cancel != nil {
@@ -75,11 +121,20 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 			}
 			lastEventAt = time.Now()
 			if event.Type == RunEventFailed {
-				s.setErr(&APIError{Code: event.ErrorCode, Message: fmt.Sprintf("agent run failed: %s", event.ErrorCode), Retryable: event.Retryable})
+				message := event.ErrorMessage
+				if message == "" {
+					message = fmt.Sprintf("agent run failed: %s", event.ErrorCode)
+				}
+				s.setTerminal(&APIError{
+					Code: event.ErrorCode, Message: message, Retryable: event.Retryable,
+				})
+			} else if event.Type.Terminal() {
+				s.setTerminal(nil)
 			}
 			select {
 			case s.events <- event:
 			case <-streamCtx.Done():
+				s.setTerminal(streamCtx.Err())
 				return true
 			}
 			return event.Type.Terminal()
@@ -87,8 +142,18 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 		terminalFromRun := func() bool {
 			run, err := r.Get(streamCtx, runID)
 			if err != nil {
+				if ctxErr := streamCtx.Err(); ctxErr != nil {
+					s.setTerminal(ctxErr)
+					return true
+				}
+				if runStreamTerminalError(err) {
+					s.setTerminal(err)
+					return true
+				}
+				s.setTransient(err)
 				return false
 			}
+			s.clearTransient()
 			var eventType RunEventType
 			switch run.Status {
 			case "completed":
@@ -100,24 +165,35 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 			default:
 				return false
 			}
-			return emit(RunEvent{
+			event := RunEvent{
 				RunID: runID, Seq: lastSeq + 1, Type: eventType, Topic: run.Topic,
 				AgentID: run.AgentID, ActorUserID: run.ActorUserID, TriggerMsgID: run.MsgID,
 				Status: run.Status, ReplyMsgID: run.ReplyMsgID, ClientMessageID: run.ReplyClientMsgID,
-				ErrorCode: run.ErrorCode, ErrorClass: run.ErrorClass,
+				ErrorCode: run.ErrorCode, ErrorClass: run.ErrorClass, ErrorMessage: run.LastError,
 				InputTokens: run.InputTokens, OutputTokens: run.OutputTokens,
+				Citations:   run.Citations,
 				TimestampMs: time.Now().UnixMilli(),
-			})
+			}
+			if run.RetryAfterAt != nil && !run.RetryAfterAt.IsZero() {
+				event.RetryAfterAt = run.RetryAfterAt.UTC().Format(time.RFC3339)
+			}
+			return emit(event)
 		}
 		catchUp := func() bool {
 			events, _, err := r.Events(streamCtx, runID, lastSeq)
 			if err != nil {
-				if streamCtx.Err() != nil {
+				if ctxErr := streamCtx.Err(); ctxErr != nil {
+					s.setTerminal(ctxErr)
 					return true
 				}
-				s.setErr(err)
+				if runStreamTerminalError(err) {
+					s.setTerminal(err)
+					return true
+				}
+				s.setTransient(err)
 				return false
 			}
+			s.clearTransient()
 			for _, event := range events {
 				if emit(event) {
 					return true
@@ -144,6 +220,7 @@ func (r *RunsResource) Stream(ctx context.Context, runID uint64) *RunStream {
 		for {
 			select {
 			case <-streamCtx.Done():
+				s.setTerminal(streamCtx.Err())
 				return
 			case event, ok := <-realtime:
 				if !ok {

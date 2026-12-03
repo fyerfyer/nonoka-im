@@ -28,6 +28,10 @@ var (
 	ErrRequestTimeout   = errors.New("sdk: request timeout")
 )
 
+// defaultDialTimeout bounds one WebSocket handshake. Authentication uses its
+// own request timeout after the socket is open.
+const defaultDialTimeout = 10 * time.Second
+
 // Config controls the connection state machine.
 type Config struct {
 	GatewayURLs          []string
@@ -39,6 +43,8 @@ type Config struct {
 	MaxReconnectDelay    time.Duration
 	MaxReconnectAttempts int
 	DisableAutoReconnect bool
+	// DialTimeout bounds one WebSocket handshake attempt. <= 0 uses 10s.
+	DialTimeout time.Duration
 }
 
 // Dispatcher resolves gateway URLs when Config.GatewayURLs is empty.
@@ -94,6 +100,14 @@ type Client struct {
 	authed    bool
 
 	reconnectAttempt int
+	// reconnectGen invalidates a reconnect timer that has already fired but
+	// not yet acquired connectMu. A manual Connect/markConnected or a newer
+	// schedule increments it, so a stale callback cannot open a second socket.
+	reconnectGen int
+	// reconnectCtx is cancelled by Close and passed to reconnect dials/auth so
+	// shutdown does not wait for a black-holed gateway.
+	reconnectCtx    context.Context
+	reconnectCancel context.CancelFunc
 	// gatewayCursor is a monotonic attempt counter; the next connect starts at
 	// gatewayCursor % len(urls). It survives reconnects so a dead gateway is not
 	// always tried first.
@@ -107,10 +121,13 @@ type Client struct {
 }
 
 func New(cfg Config, tokens transport.TokenSource, dispatch Dispatcher) *Client {
+	reconnectCtx, reconnectCancel := context.WithCancel(context.Background())
 	return &Client{
 		cfg: cfg, tokens: tokens, dispatch: dispatch, dialFn: defaultDial,
 		pending: map[uint64]chan *v1.Packet{}, subs: map[uint64]chan Event{},
-		done: make(chan struct{}),
+		done:            make(chan struct{}),
+		reconnectCtx:    reconnectCtx,
+		reconnectCancel: reconnectCancel,
 	}
 }
 
@@ -195,7 +212,13 @@ func (c *Client) dial(ctx context.Context, gatewayURL string) (*websocket.Conn, 
 	if dial == nil {
 		dial = defaultDial
 	}
-	return dial(ctx, gatewayURL, header)
+	timeout := c.cfg.DialTimeout
+	if timeout <= 0 {
+		timeout = defaultDialTimeout
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return dial(dialCtx, gatewayURL, header)
 }
 
 func (c *Client) connect(ctx context.Context) error {
@@ -303,6 +326,10 @@ func (c *Client) markConnected() {
 	c.lastAlive.Store(time.Now().UnixNano())
 	c.mu.Lock()
 	c.reconnectAttempt = 0
+	// Invalidate any reconnect callback that has fired and is waiting on
+	// connectMu. Without this, a manual Connect that just succeeded could be
+	// followed by the stale timer dialing a second socket.
+	c.reconnectGen++
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
@@ -422,6 +449,8 @@ func (c *Client) scheduleReconnect() {
 	attempt := c.reconnectAttempt
 	c.reconnectAttempt++
 	maxAttempts := c.cfg.MaxReconnectAttempts
+	c.reconnectGen++
+	gen := c.reconnectGen
 	c.mu.Unlock()
 	if maxAttempts > 0 && attempt >= maxAttempts {
 		c.emit(Event{Type: EventError, Err: fmt.Errorf("sdk: max reconnect attempts reached")})
@@ -434,14 +463,42 @@ func (c *Client) scheduleReconnect() {
 	delay = jitterDelay(delay)
 	c.emit(Event{Type: EventReconnecting})
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
 	if c.timer != nil {
 		c.timer.Stop()
 	}
 	c.timer = time.AfterFunc(delay, func() {
+		// Connect holds connectMu for the whole dial+auth sequence. Taking it
+		// first makes the generation check race-free: a manual Connect that
+		// succeeded while this callback was waiting will have called
+		// markConnected, which bumps reconnectGen.
 		c.connectMu.Lock()
-		err := c.connect(context.Background())
-		c.connectMu.Unlock()
+		defer c.connectMu.Unlock()
+		c.mu.Lock()
+		if c.closed || c.reconnectGen != gen || (c.ws != nil && c.authed) {
+			c.mu.Unlock()
+			return
+		}
+		c.timer = nil
+		reconnectCtx := c.reconnectCtx
+		c.mu.Unlock()
+		if reconnectCtx == nil {
+			reconnectCtx = context.Background()
+		}
+		err := c.connect(reconnectCtx)
 		if err != nil {
+			if reconnectCtx.Err() != nil {
+				return
+			}
+			c.mu.Lock()
+			closed := c.closed
+			c.mu.Unlock()
+			if closed {
+				return
+			}
 			c.emit(Event{Type: EventError, Err: err})
 			c.scheduleReconnect()
 		}
@@ -603,6 +660,8 @@ func (c *Client) Disconnect() error {
 	conn := c.ws
 	c.ws = nil
 	c.authed = false
+	// Cancel a timer callback that already fired and is waiting on connectMu.
+	c.reconnectGen++
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
@@ -624,10 +683,17 @@ func (c *Client) Close() error {
 	}
 	conn := c.ws
 	c.ws = nil
+	c.reconnectGen++
 	if c.timer != nil {
 		c.timer.Stop()
+		c.timer = nil
 	}
+	cancelReconnect := c.reconnectCancel
 	c.mu.Unlock()
+	// Unblock a reconnect dial/auth that is waiting on a black-holed gateway.
+	if cancelReconnect != nil {
+		cancelReconnect()
+	}
 	c.stopHeartbeat()
 	c.closeEvents()
 	if conn != nil {

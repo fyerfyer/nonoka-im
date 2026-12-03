@@ -14,6 +14,11 @@ import (
 	rt "github.com/fyerfyer/nonoka-im/pkg/sdk/internal/realtime"
 )
 
+type sendReceiptKey struct {
+	topic           string
+	clientMessageID string
+}
+
 type RealtimeClient struct {
 	cfg  Config
 	conn *rt.Client
@@ -29,7 +34,7 @@ type RealtimeClient struct {
 	nextSub uint64
 	// receipts resolves one send in O(1) without creating a full event
 	// subscription per message.
-	receipts map[string]chan *SendReceipt
+	receipts map[sendReceiptKey]chan *SendReceipt
 	closed   bool
 
 	// seqMu guards lastTopicSeq, the highest push seq observed per topic. The
@@ -61,13 +66,14 @@ func newRealtimeClient(cfg Config, httpTransport *apiTransport) *RealtimeClient 
 		ReconnectInterval:    cfg.Realtime.ReconnectInterval,
 		MaxReconnectDelay:    cfg.Realtime.MaxReconnectDelay,
 		MaxReconnectAttempts: cfg.Realtime.MaxReconnectAttempts,
+		DialTimeout:          cfg.Realtime.DialTimeout,
 		DisableAutoReconnect: cfg.Realtime.DisableAutoReconnect,
 	}, cfg.TokenSource, &dispatchAdapter{http: httpTransport})
 	client := &RealtimeClient{
 		cfg: cfg, conn: conn,
 		pumpDone:     make(chan struct{}),
 		subs:         map[uint64]chan RealtimeEvent{},
-		receipts:     map[string]chan *SendReceipt{},
+		receipts:     map[sendReceiptKey]chan *SendReceipt{},
 		lastTopicSeq: map[string]uint64{},
 		maxTopicSeq:  DefaultTopicSeqCacheSize,
 		hooks:        cfg.Realtime.Hooks,
@@ -185,8 +191,11 @@ func (c *RealtimeClient) SubscribeWithBuffer(size int) (<-chan RealtimeEvent, fu
 }
 
 // waitSendReceipt registers a one-shot waiter for a send receipt. It must be
-// registered before publishing so a fast server cannot race the waiter.
-func (c *RealtimeClient) waitSendReceipt(clientMsgID string) (<-chan *SendReceipt, func(), error) {
+// registered before publishing so a fast server cannot race the waiter. The
+// waiter is keyed by (topic, client message id): the same idempotency key may
+// be used on two different topics, and receipts must resolve to the right one.
+func (c *RealtimeClient) waitSendReceipt(topic, clientMsgID string) (<-chan *SendReceipt, func(), error) {
+	key := sendReceiptKey{topic: topic, clientMessageID: clientMsgID}
 	c.mu.Lock()
 	if c.closed {
 		ch := make(chan *SendReceipt)
@@ -194,17 +203,17 @@ func (c *RealtimeClient) waitSendReceipt(clientMsgID string) (<-chan *SendReceip
 		c.mu.Unlock()
 		return ch, func() {}, ErrConnectionClosed
 	}
-	if _, exists := c.receipts[clientMsgID]; exists {
+	if _, exists := c.receipts[key]; exists {
 		c.mu.Unlock()
-		return nil, func() {}, fmt.Errorf("send with client message id %q is already in flight", clientMsgID)
+		return nil, func() {}, fmt.Errorf("send with client message id %q on topic %q is already in flight", clientMsgID, topic)
 	}
 	ch := make(chan *SendReceipt, 1)
-	c.receipts[clientMsgID] = ch
+	c.receipts[key] = ch
 	c.mu.Unlock()
 	cancel := func() {
 		c.mu.Lock()
-		if existing, ok := c.receipts[clientMsgID]; ok && existing == ch {
-			delete(c.receipts, clientMsgID)
+		if existing, ok := c.receipts[key]; ok && existing == ch {
+			delete(c.receipts, key)
 			close(existing)
 		}
 		c.mu.Unlock()
@@ -216,10 +225,11 @@ func (c *RealtimeClient) resolveSendReceipt(receipt *SendReceipt) {
 	if receipt == nil {
 		return
 	}
+	key := sendReceiptKey{topic: receipt.Topic, clientMessageID: receipt.ClientMessageID}
 	c.mu.Lock()
-	ch, ok := c.receipts[receipt.ClientMessageID]
+	ch, ok := c.receipts[key]
 	if ok {
-		delete(c.receipts, receipt.ClientMessageID)
+		delete(c.receipts, key)
 		ch <- receipt
 		close(ch)
 	}

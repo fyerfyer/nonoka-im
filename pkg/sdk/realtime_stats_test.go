@@ -13,7 +13,7 @@ func TestRealtimeSubscribeWithBufferAndDropStats(t *testing.T) {
 	client := &RealtimeClient{
 		cfg:      Config{Realtime: RealtimeConfig{DisableAutoAck: true}},
 		subs:     map[uint64]chan RealtimeEvent{},
-		receipts: map[string]chan *SendReceipt{},
+		receipts: map[sendReceiptKey]chan *SendReceipt{},
 	}
 	var dropHook atomic.Int32
 	client.SetHooks(RealtimeHooks{OnDrop: func(RealtimeDropInfo) {
