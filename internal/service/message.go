@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/authn"
 	"github.com/fyerfyer/nonoka-im/internal/im/app"
 	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 
@@ -190,8 +191,8 @@ func extractUserIDFromContext(ctx context.Context) int64 {
 		return 0
 	}
 	if mapClaims, ok := claims.(jwt5.MapClaims); ok {
-		if uid, ok := mapClaims["user_id"].(float64); ok {
-			return int64(uid)
+		if uid, ok := authn.Int64(mapClaims, "user_id"); ok {
+			return uid
 		}
 	}
 	return 0

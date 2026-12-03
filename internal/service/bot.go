@@ -167,8 +167,8 @@ func (s *BotHTTP) withBot(c khttp.Context, fn func(context.Context, *botapp.Prin
 			return nil, nil
 		}
 		ctx = jwtMiddleware.NewContext(ctx, jwt5.MapClaims{
-			"user_id": float64(principal.Bot.BotUserID),
-			"bot_id":  float64(principal.Bot.ID),
+			"user_id": strconv.FormatInt(principal.Bot.BotUserID, 10),
+			"bot_id":  strconv.FormatInt(principal.Bot.ID, 10),
 			"scope":   "bot",
 		})
 		if err := fn(ctx, principal); err != nil {

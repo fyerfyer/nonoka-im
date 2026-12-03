@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -165,7 +166,9 @@ func generateRefreshToken() (token, hash string, err error) {
 func (uc *AuthUsecase) signAccessToken(user *User, deviceID string) (string, error) {
 	now := time.Now()
 	claims := jwt5.MapClaims{
-		"user_id":   user.ID,
+		// IDs are strings so tokens remain exact above 2^53; authn.Int64
+		// also accepts numeric claims from older tokens.
+		"user_id":   strconv.FormatInt(user.ID, 10),
 		"username":  user.Username,
 		"device_id": deviceID,
 		"iat":       now.Unix(),

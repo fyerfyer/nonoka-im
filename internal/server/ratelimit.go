@@ -9,6 +9,7 @@ import (
 	"time"
 
 	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/authn"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"
@@ -196,17 +197,11 @@ func userIDFromContext(ctx context.Context) int64 {
 	if !ok {
 		return 0
 	}
-	switch value := mapped["user_id"].(type) {
-	case float64:
-		return int64(value)
-	case int64:
-		return value
-	case string:
-		id, _ := strconv.ParseInt(value, 10, 64)
-		return id
-	default:
-		return 0
+	uid, ok := authn.Int64(mapped, "user_id")
+	if ok {
+		return uid
 	}
+	return 0
 }
 
 // clientIP extracts the client IP from the HTTP request, stripping the port.

@@ -14,6 +14,7 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	"github.com/go-kratos/kratos/v2/errors"
+	jwt5 "github.com/golang-jwt/jwt/v5"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -170,6 +171,29 @@ func TestAuthRegisterRejectsInvalidCredentials(t *testing.T) {
 	}
 	if _, err := uc.Register(context.Background(), "  valid-user  ", "pass123456"); err != nil {
 		t.Fatalf("username with surrounding spaces should be trimmed: %v", err)
+	}
+}
+
+func TestAccessTokenUsesStringUserID(t *testing.T) {
+	uc := newTestAuthUsecase(newFakeAuthRepo())
+	mustRegister(t, uc, "alice", "pass123456")
+
+	userID, accessToken, _, err := uc.Login(context.Background(), "alice", "pass123456", "dev-1")
+	if err != nil {
+		t.Fatalf("Login failed: %v", err)
+	}
+	claims := jwt5.MapClaims{}
+	if _, err := jwt5.ParseWithClaims(accessToken, claims, func(*jwt5.Token) (any, error) {
+		return []byte("unit-test-secret"), nil
+	}); err != nil {
+		t.Fatalf("parse access token: %v", err)
+	}
+	raw, ok := claims["user_id"].(string)
+	if !ok {
+		t.Fatalf("user_id claim = %T, want string to keep 64-bit IDs exact", claims["user_id"])
+	}
+	if raw != fmt.Sprintf("%d", userID) {
+		t.Fatalf("user_id claim = %q, want %d", raw, userID)
 	}
 }
 

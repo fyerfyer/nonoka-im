@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
-	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
-	jwt5 "github.com/golang-jwt/jwt/v5"
 	"time"
+
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/authn"
+
+	jwt5 "github.com/golang-jwt/jwt/v5"
 )
 
 // handleAuth validates JWT token and binds the connection to a user.
@@ -44,7 +47,7 @@ func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Pack
 		return
 	}
 
-	userID, ok := claims["user_id"].(float64)
+	userID, ok := authn.Int64(claims, "user_id")
 	if !ok {
 		h.sendError(c, packet.Seq, v1.Command_CMD_AUTH, 4005, "invalid user_id")
 		return
@@ -56,7 +59,7 @@ func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Pack
 	}
 
 	// Mark connection as authenticated
-	c.SetAuthed(int64(userID), deviceID)
+	c.SetAuthed(userID, deviceID)
 
 	// Register to connection manager
 	replaced := h.manager.Add(c)

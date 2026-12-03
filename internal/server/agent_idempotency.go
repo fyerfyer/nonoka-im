@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fyerfyer/nonoka-im/internal/authn"
 	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
@@ -141,16 +142,11 @@ func httpUserID(ctx context.Context) int64 {
 	if !ok {
 		return 0
 	}
-	switch value := mapped["user_id"].(type) {
-	case float64:
-		return int64(value)
-	case int64:
-		return value
-	case int:
-		return int64(value)
-	default:
-		return 0
+	uid, ok := authn.Int64(mapped, "user_id")
+	if ok {
+		return uid
 	}
+	return 0
 }
 
 // agentRequestFingerprint uses the canonical proto request because the
