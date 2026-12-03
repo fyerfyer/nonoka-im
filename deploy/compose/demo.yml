@@ -46,8 +46,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-      openfga:
-        condition: service_started
+      openfga-ready:
+        condition: service_completed_successfully
     environment:
       GATEWAY_WS_ADDR: ws://127.0.0.1:${NONOKA_HTTP_PORT:-8000}/ws
       GATEWAY_GRPC_ADDR: nonoka-im:9002
@@ -134,8 +134,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-      openfga:
-        condition: service_started
+      openfga-ready:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DSN: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
       MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0
@@ -261,8 +261,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-      openfga:
-        condition: service_started
+      openfga-ready:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DSN: host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai
       MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0

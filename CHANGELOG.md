@@ -6,6 +6,42 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Shared `internal/envguard` production-secret validation used by
+  `agent-worker`, `bot-worker` and `msgworker`; `NONOKA_ENV=production` now
+  rejects published demo/weak values and missing required secrets for
+  `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`, `BOT_SECRET_KEY` and
+  `INTERNAL_PUSH_TOKEN`. Local/demo mode remains warning-only.
+- `make check-wire` plus a backend CI step that regenerates Wire and fails on
+  `cmd/nonoka-im/wire_gen.go` drift, and a CI Docker build that exercises the
+  repository `Dockerfile`.
+- OpenFGA readiness barriers (`openfga-ready` / `openfga-ready-test`) for the
+  demo, scale and test Compose stacks; `make test-deps-up` now uses
+  `docker compose up --wait` instead of a fixed sleep.
+- `CODE_OF_CONDUCT.md`, `docs/release.md` and `make vulncheck` for governance
+  and manual release/security checks.
+
+### Changed
+
+- The Docker image now defaults to a single config file
+  (`/data/conf/config.yaml`) so mounting all of `configs/` no longer merges
+  `config.docker.yaml`, `config.scale.yaml` and other overlays. Compose
+  commands continue to pass an explicit `-conf` path.
+- README quickstart now separates local `pnpm dev` (`:3000`) from the demo web
+  container (`:3001`), documents the single-file Docker run example, and links
+  the manual-route inventory that is absent from generated `openapi.yaml`.
+- Corrected stale docs: `SECURITY.md` now targets 1.x, the bot protocol is
+  marked stable v1, `docs/operations.md` describes inline MongoDB attachments
+  and the actual outbox/search alert coverage, and
+  `docs/architecture.md` / `web/app/README.md` package and route lists match
+  the current tree.
+
+### Fixed
+
+- `make test-deps-up` no longer relies on a fixed `sleep 5`; every dependency
+  must be healthy (and OpenFGA must answer `/healthz`) before it returns.
+
 ## [1.0.0] - 2026-12-03
 
 First public release. The Go module path is

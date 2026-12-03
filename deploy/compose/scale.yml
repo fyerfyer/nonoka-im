@@ -117,7 +117,7 @@ services:
       redis: {condition: service_healthy}
       mongo-init: {condition: service_completed_successfully}
       kafka-init: {condition: service_completed_successfully}
-      openfga: {condition: service_started}
+      openfga-ready: {condition: service_completed_successfully}
     networks: [nonoka]
   gateway-2:
     extends:
@@ -161,7 +161,7 @@ services:
       redis: {condition: service_healthy}
       mongo-init: {condition: service_completed_successfully}
       kafka-init: {condition: service_completed_successfully}
-      openfga: {condition: service_started}
+      openfga-ready: {condition: service_completed_successfully}
     networks: [nonoka]
   msgworker:
     extends:
@@ -289,7 +289,7 @@ services:
       mongo-init: {condition: service_completed_successfully}
       kafka-init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-      openfga: {condition: service_started}
+      openfga-ready: {condition: service_completed_successfully}
     networks: [nonoka]
   bot-worker:
     extends:
@@ -326,7 +326,7 @@ services:
       redis: {condition: service_healthy}
       mongo-init: {condition: service_completed_successfully}
       kafka-init: {condition: service_completed_successfully}
-      openfga: {condition: service_started}
+      openfga-ready: {condition: service_completed_successfully}
     networks: [nonoka]
   nginx:
     image: nginx:alpine

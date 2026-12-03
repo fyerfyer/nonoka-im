@@ -65,14 +65,23 @@ curl -fsS http://127.0.0.1:8000/healthz >/dev/null
 curl -fsS http://127.0.0.1:9001/readyz
 ```
 
-Prometheus alert rules are in `deploy/observability/alerts.yml`; they cover the
-Agent outbox, search index backlog, DLQ and pool/queue health. `/debug/pprof/*`
-is served by the gateway HTTP server and should be protected with
-`OBSERVABILITY_PPROF_TOKEN` or disabled with `OBSERVABILITY_PPROF_DISABLED=1`
-outside local development. `/metrics` can be protected independently with
-`OBSERVABILITY_METRICS_TOKEN`; Prometheus must send it as a Bearer token or
-`X-Observability-Token` header. The gateway `/healthz` and `/readyz` endpoints
-are intentionally cheap and do not require the metrics token.
+Prometheus alert rules are in `deploy/observability/alerts.yml`; the shipped
+rules cover the Agent outbox and search-index backlog only. DLQ depth, queue
+age, consumer lag, provider failures and PostgreSQL/Redis pool health are
+exported as metrics but are not bundled as alert rules; wire them into your
+own alerting stack. `/debug/pprof/*` is served by the gateway HTTP server and
+should be protected with `OBSERVABILITY_PPROF_TOKEN` or disabled with
+`OBSERVABILITY_PPROF_DISABLED=1` outside local development. `/metrics` can be
+protected independently with `OBSERVABILITY_METRICS_TOKEN`; Prometheus must
+send it as a Bearer token or `X-Observability-Token` header. The gateway
+`/healthz` and `/readyz` endpoints are intentionally cheap and do not require
+the metrics token.
+
+OpenFGA ships a distroless static image with no shell or HTTP client. The
+Compose topologies therefore add a one-shot `openfga-ready` (or
+`openfga-ready-test` in the test stack) Alpine barrier that polls `/healthz`
+before application services start; `make test-deps-up` uses
+`docker compose up --wait` against the same readiness signal.
 
 ## Configuration and secrets
 
@@ -94,7 +103,11 @@ Shared values that every replica must agree on:
   idempotently to OpenFGA on gateway startup.
 - `NONOKA_ENV=production` makes the gateway fail closed when `auth.jwt_secret`
   is still one of the published demo values; set a random 32+ byte secret in
-  YAML or via `${ENV}` interpolation first.
+  YAML or via `${ENV}` interpolation first. The same profile makes
+  `agent-worker`, `bot-worker` and `msgworker` reject the published demo or
+  weak values for `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`,
+  `BOT_SECRET_KEY` and `INTERNAL_PUSH_TOKEN`; local/demo mode only logs a
+  warning and keeps the intentional Compose defaults working.
 
 Redis supports `single`, `sentinel` and `cluster` through `data.redis.mode`.
 Use `noeviction`-style policies for session/sequence keys; MongoDB is the
@@ -129,8 +142,9 @@ PgBouncer sizing are documented in [`docs/pgbouncer-sizing.md`](pgbouncer-sizing
   `cmd/im-retention` creates the `created_at` retention indexes on the first
   non-dry-run pass and is bounded by `RETENTION_ARGS` such as
   `-batch 5000 -max-batches 1000`. Dry-run performs no writes (and may scan
-  until those indexes exist). It does not delete `im_files` metadata or object
-  storage blobs; apply a bucket lifecycle policy for those.
+  until those indexes exist). It does not delete `im_files` attachment rows;
+  attachment bytes are stored inline in the `im_files` MongoDB collection (no
+  object-storage bucket or lifecycle policy is involved).
 
 ## Benchmarks and load
 
@@ -165,8 +179,14 @@ hosts, replication factors or write concerns.
 - IM history retention is opt-in (`make im-retention`); there is no automatic
   TTL. Deleting MongoDB rows does not shrink a Meilisearch index synchronously;
   the command enqueues durable delete tasks for the index relay.
-- WebSocket message rate limits are per connection. A user with many devices
-  can exceed the per-connection budget; account-level quotas and connection
-  policy must be enforced at the ingress or identity layer.
+- WebSocket message rate limits are per connection. The gateway also enforces
+  connection caps per account; the exact keys are documented in the gateway
+  configuration reference (`gateway.*`). A user with many devices still adds
+  up message budget across connections; account-level message quotas and
+  ingress policy remain the responsibility of the identity/ingress layer.
+- File and media upload/download, bot runtime routes and `/v1/admin/gateways`
+  are hand-written handlers and are not present in the generated
+  `openapi.yaml`; use [`docs/api-contract.md`](api-contract.md) as the route
+  inventory.
 - External bot webhook and MCP private-network access are deny-by-default and
   must be enabled explicitly for local development.

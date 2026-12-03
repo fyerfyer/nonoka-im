@@ -5,7 +5,8 @@ with a Next.js web client and a Go SDK. Please keep changes small, tested and
 consistent with the architecture rules in [`AGENTS.md`](AGENTS.md).
 
 By contributing you agree that your contributions are licensed under the
-project's [MIT License](LICENSE).
+project's [MIT License](LICENSE), and you agree to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Prerequisites
 
@@ -32,6 +33,7 @@ keys, tokens or generated credentials.
 gofmt -w $(git ls-files '*.go')
 go vet ./...
 make test-arch
+make check-wire           # verifies cmd/nonoka-im/wire_gen.go is current
 make test                 # starts test dependencies and runs the suite
 
 cd web/app
@@ -51,10 +53,14 @@ or commit `.env`.
 
 - Change `api/**/*.proto`, then run `make api`.
 - Change `internal/**/*.proto` config schemas, then run `make config`.
-- Change Wire providers, then run `make generate` (or `make all`).
-- If the web client consumes a changed API, run `pnpm proto:gen` in `web/app`.
+- Change Wire providers, then run `make generate` (or `make all`);
+  `make check-wire` must leave `cmd/nonoka-im/wire_gen.go` unchanged.
+- If the web client consumes a changed API, run `pnpm proto:gen` in `web/app`
+  and review the `lib/proto/` diff. CI does not verify this drift.
 - Database migrations live in `internal/data/migrations`; keep them forward
   only and do not edit an already released migration.
+- Optional vulnerability scan: `make vulncheck` (network-dependent, not part of
+  the default CI gate).
 
 ## Architecture boundaries
 
@@ -82,9 +88,10 @@ A good pull request includes:
 - no unrelated formatting or generated-file churn.
 
 Use conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`,
-`refactor:`, `chore:`) where practical. CI runs `gofmt`, `go vet`, the Go test
-suite with real test dependencies, TypeScript checking, `pnpm lint` and the
-production web build.
+`refactor:`, `chore:`) where practical. CI runs `gofmt`, `go vet`, the Wire
+drift check, the Docker build, the Go test suite with real test dependencies,
+TypeScript checking, `pnpm lint` and the production web build. Maintainers
+follow [`docs/release.md`](docs/release.md) for tagged releases.
 
 ## Documentation
 

@@ -68,6 +68,29 @@ services:
       openfga-migrate-test:
         condition: service_completed_successfully
 
+  # OpenFGA ships a distroless static image with no shell or HTTP client.
+  # This one-shot barrier makes `make test-deps-up` (docker compose up --wait)
+  # wait for the real /healthz endpoint instead of container start.
+  openfga-ready-test:
+    image: alpine:3.21
+    depends_on:
+      openfga-test:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        i=0
+        until wget -q -O /dev/null http://openfga-test:8080/healthz; do
+          i=$$((i + 1))
+          if [ "$$i" -gt 120 ]; then
+            echo "openfga did not become ready in 120s" >&2
+            exit 1
+          fi
+          sleep 1
+        done
+    restart: "no"
+
   redis-test:
     image: redis:7-alpine
     container_name: nonoka_redis_test

@@ -104,7 +104,7 @@ func provideSearchIndex(...) (imapp.SearchIndex, error) {
 }
 ```
 
-For non-Go backends, a later P2 option is a small HTTP search protocol. At that
+For non-Go backends, a possible follow-up option is a small HTTP search protocol. At that
 point a `HTTPSearchIndex` adapter can implement the same interface; the public
 Search API and SDK stay unchanged.
 

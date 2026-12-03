@@ -134,3 +134,30 @@ GET  /v1/admin/gateways
 - 仅平台管理员可访问（OpenFGA `platform:global#admin`；`AGENT_ADMIN_USER_IDS` 只用于启动时幂等 bootstrap）。
 - failed 行不参与同 topic 排序，也不会自动重试；replay 将其恢复为 pending。
 - `/v1/admin/gateways` 返回 Redis heartbeat registry 中仍存活的 gateway 节点、连接数、心跳时间、dispatch strategy 和 node TTL；Redis 不可用时返回 `degraded=true`。
+
+## 9. 未包含在 openapi.yaml 的手写路由
+
+`openapi.yaml` 由 `make api` 从 protobuf 生成，只覆盖 proto 定义的 HTTP 路由。以下路由在 `internal/server/http.go` 或业务 handler 中手工注册，不会出现在生成文件里；**不要手工编辑 `openapi.yaml`**。
+
+| 路由 | 说明 |
+| --- | --- |
+| `POST /v1/files` | multipart 上传附件（JWT） |
+| `GET /v1/files/{file_id}` | 下载附件（JWT + 归属校验） |
+| `POST /v1/files/{file_id}/share` | 生成分享/引用信息 |
+| `POST /v1/files/{file_id}/sign` | 生成短 TTL 媒体签名 URL |
+| `GET /v1/media/{file_id}` | 用 `uid` / `exp` / `sig` 查询参数访问签名媒体，仍会复核访问权限 |
+| `GET /v1/bot/me` | bot token 自检 |
+| `POST /v1/bot/messages` | bot 发送消息（支持 `client_msg_id` 幂等） |
+| `GET /v1/bot/messages/by-client-id/{clientMsgId}` | 按 client id 查询投递结果 |
+| `GET /v1/bot/messages` | bot 历史消息 |
+| `POST /v1/bot/streams` | 创建 ephemeral bot 流 |
+| `POST /v1/bot/streams/{streamId}/chunks` | 追加流式片段 |
+| `POST /v1/bot/streams/{streamId}/finalize` | 结束流并落成消息 |
+| `DELETE /v1/bot/streams/{streamId}` | 中止流 |
+| `GET /v1/admin/gateways` | 平台管理员查看 gateway registry |
+| `GET /healthz` / `GET /readyz` | gateway 探针 |
+| `GET /metrics` | Prometheus（可选 `OBSERVABILITY_METRICS_TOKEN`） |
+| `GET /ws` | WebSocket 升级入口 |
+| `/debug/pprof/*` | pprof（可选 token 或禁用） |
+
+Bot 运行时路由的完整语义、签名和流式协议见 [`docs/bot-protocol.md`](bot-protocol.md)。

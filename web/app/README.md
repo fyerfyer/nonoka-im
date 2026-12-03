@@ -18,45 +18,35 @@
 
 ```text
 web/app/
-├── app/                        # Next.js 路由
-│   ├── (auth)/                 # 认证路由组
-│   │   ├── login/page.tsx      # 登录页
-│   │   └── register/page.tsx   # 注册页
-│   ├── chat/
-│   │   ├── page.tsx            # 聊天主页（桌面双栏 / 移动端会话列表）
-│   │   └── [topic]/page.tsx    # 聊天详情页
+├── app/                        # Next.js App Router
+│   ├── (auth)/login/           # 登录页（注册在同一认证流程内）
+│   ├── (workspace)/chat/       # 聊天主页与会话详情
+│   ├── (workspace)/agents/     # Agent 目录、创建向导、详情（overview/build/runs）
+│   ├── (workspace)/approvals/  # 待审批列表
+│   ├── (workspace)/developer/  # External Bot Developer Console
+│   ├── (workspace)/admin/      # 平台管理、配额、审计、DLQ
 │   ├── layout.tsx              # 根布局（字体、AuthInitializer）
 │   └── globals.css             # 全局样式与主题变量
 ├── components/
 │   ├── auth/                   # 登录/注册表单
-│   ├── chat/                   # 聊天相关组件
-│   │   ├── ChatLayout.tsx
-│   │   ├── ChatHeader.tsx
-│   │   ├── ConversationList.tsx
-│   │   ├── ConversationItem.tsx
-│   │   ├── MessageList.tsx
-│   │   ├── MessageBubble.tsx
-│   │   ├── MessageInput.tsx
-│   │   ├── NewChatDialog.tsx
-│   │   ├── NewGroupDialog.tsx
-│   │   └── ConnectionBar.tsx
+│   ├── chat/                   # 会话、消息、附件 tray、审批卡片、source chips
+│   ├── agents/                 # Agent 目录/向导/详情/版本与 access 面板
+│   ├── approvals/              # 待审批视图
+│   ├── developer/              # Bot、token、Webhook 与投递日志
+│   ├── admin/                  # 模型、配额、审计、DLQ 管理
+│   ├── workspace/              # 工作区导航与布局
 │   └── ui/                     # shadcn/ui 组件
-├── hooks/
-│   ├── useAuth.ts
-│   ├── useRealtime.ts          # WebSocket 生命周期
-│   ├── useConversation.ts      # 单会话消息拉取/发送/已读
-│   └── useConversations.ts     # 会话列表刷新
+├── hooks/                      # 认证、实时连接、会话、审批、媒体与 presence
 ├── lib/
-│   ├── api.ts                  # HTTP API 封装
+│   ├── api/                    # agents / bots / system API 封装
+│   ├── api.ts                  # HTTP API 与错误处理
 │   ├── realtime.ts             # RealtimeClient（WS + Protobuf）
+│   ├── media.ts                # 签名媒体 URL 与上传
 │   ├── topic.ts                # P2P / Group Topic 生成与解析
 │   ├── uuid.ts                 # client_msg_id 生成
 │   └── proto/                  # protobufjs 生成的代码
-├── stores/
-│   ├── authStore.ts            # 登录态
-│   └── chatStore.ts            # 会话/消息/群信息
-└── types/
-    └── index.ts                # TypeScript 类型
+├── stores/                     # auth / chat / run stream 状态
+└── types/                      # TypeScript 类型
 ```
 
 ## 开发
@@ -74,7 +64,7 @@ pnpm install
 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
 ```
 
-默认监听 [http://localhost:3000](http://localhost:3000)。
+默认监听 [http://localhost:3000](http://localhost:3000)（Next.js `next dev` 默认端口）。`make demo` 的 Web 容器监听容器内 3000，并映射到宿主机 [http://localhost:3001](http://localhost:3001)。本地若想固定 3001，使用 `pnpm dev -- -p 3001`。
 
 ### 后端地址
 
@@ -91,7 +81,10 @@ NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
 
 ```bash
 pnpm proto:gen
+git diff -- lib/proto/im.js lib/proto/im.d.ts
 ```
+
+CI 目前不自动检查 `lib/proto/` 的漂移（`pbjs` 输出受 pnpm lockfile 和生成器版本影响）；提交前请运行上面的命令并确认 diff 只包含预期的 proto 变更。
 
 ### 代码格式化
 
@@ -101,16 +94,20 @@ pnpm format
 
 ## 已完成功能
 
-- [x] 用户注册 / 登录 / Token 持久化
+- [x] 用户注册 / 登录 / Token 持久化与刷新
 - [x] WebSocket 认证、心跳、断线重连
 - [x] 单聊（P2P）实时消息收发与历史消息拉取
 - [x] 群聊创建、用户搜索、群消息广播
 - [x] 会话列表（最近消息预览、未读数、群名称）
 - [x] 消息状态：sending / sent / delivered / read
+- [x] 消息搜索、撤回、附件上传/签名媒体 URL、source chips
+- [x] Agent 目录/创建/版本/运行详情、审批卡片与流式回复
+- [x] External Bot Developer Console（`/developer`）
+- [x] 平台管理、配额、审计、DLQ（`/admin`）
 - [x] 响应式布局（桌面双栏 / 移动端单栏）
 
 ## 已知限制
 
-- 当前仅支持文本消息
-- 消息搜索、文件/图片、语音通话、消息撤回等暂未实现
-- 暗黑模式已预留 CSS 变量，UI 层面未完整适配
+- 文本、图片与文件附件已支持；语音消息和通话尚未实现
+- 暗黑模式已预留 CSS 变量，部分管理页面适配不完整
+- 浏览器端需要能访问 `NEXT_PUBLIC_API_BASE_URL` 指向的 HTTP 与 WebSocket 后端

@@ -2,13 +2,14 @@
 
 ## Supported versions
 
-Nonoka IM is pre-1.0. Security fixes are applied to the current `main` branch.
-Older commits, forks and third-party deployments are not supported unless a
-maintainer states otherwise in a release note.
+Nonoka IM follows the 1.x release line. Security fixes are applied to the
+current `main` branch and the latest stable 1.x release. Older tags, forks and
+third-party deployments are not supported unless a maintainer states otherwise
+in a release note.
 
 | Version | Supported |
 | --- | --- |
-| `main` / latest release | Yes |
+| `1.x` / latest release | Yes |
 | Older tags | No, upgrade first |
 
 ## Reporting a vulnerability
