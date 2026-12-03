@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/tools/catalog"
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"go.opentelemetry.io/otel"
@@ -97,7 +97,7 @@ func (e *Executor) ExecuteClaimed(parent context.Context, run *domain.AgentRun) 
 	}
 	ctx, cancel := context.WithTimeout(parent, e.RunTimeout)
 	defer cancel()
-	ctx, span := otel.Tracer("nonoka-im/agent/worker").Start(ctx, "agent.run", trace.WithAttributes(
+	ctx, span := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/worker").Start(ctx, "agent.run", trace.WithAttributes(
 		attribute.Int64("agent.id", run.AgentID),
 		attribute.String("agent.run_id", fmt.Sprintf("%d", run.ID)),
 		attribute.String("agent.event_id", run.EventID),
@@ -365,7 +365,7 @@ func (e *Executor) Execute(ctx context.Context, run *domain.AgentRun) (err error
 		return e.resume(ctx, ev, run, resolved)
 	}
 
-	ctx, memSpan := otel.Tracer("nonoka-im/agent/worker").Start(ctx, "agent.memory.load")
+	ctx, memSpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/worker").Start(ctx, "agent.memory.load")
 	session, snapshot, turns, err := e.Store.LoadRunState(ctx, run)
 	memSpan.End()
 	if err != nil {
@@ -395,7 +395,7 @@ func (e *Executor) resume(ctx context.Context, ev messaging.MessageEvent, run *d
 			"status": domain.RunWaitingApproval, "started_at": nil, "attempt_id": "", "lease_until": nil,
 		})
 	}
-	ctx, resumeSpan := otel.Tracer("nonoka-im/agent/worker").Start(ctx, "agent.approval.resume")
+	ctx, resumeSpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/worker").Start(ctx, "agent.approval.resume")
 	decision, ok, err := e.Store.ConsumeApproval(ctx, approval.ID, run.AttemptID)
 	resumeSpan.End()
 	if err != nil {

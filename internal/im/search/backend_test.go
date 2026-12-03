@@ -3,7 +3,7 @@ package search
 import (
 	"testing"
 
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 )
 
 func TestBackendInference(t *testing.T) {

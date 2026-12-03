@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	jwt5 "github.com/golang-jwt/jwt/v5"

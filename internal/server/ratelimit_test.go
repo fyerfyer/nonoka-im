@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	pb "nonoka-im/api/im/v1"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-kratos/kratos/v2/log"

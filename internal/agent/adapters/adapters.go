@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/biz"
-	imdata "nonoka-im/internal/data/im"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/messaging/httpclient"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/messaging/httpclient"
 )
 
 // Messages adapts messaging.Reader to app.MessageReader.

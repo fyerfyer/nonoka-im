@@ -3,7 +3,7 @@ package realtime
 import (
 	"time"
 
-	pb "nonoka-im/api/im/v1"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 var runEventTypeToProto = map[RunEventType]pb.AgentRunEventType{

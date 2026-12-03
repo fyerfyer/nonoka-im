@@ -411,7 +411,7 @@ const file_im_v1_auth_proto_rawDesc = "" +
 	"\bRegister\x12\x1a.api.im.v1.RegisterRequest\x1a\x18.api.im.v1.RegisterReply\"\x1c\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/auth/register\x12R\n" +
 	"\x05Login\x12\x17.api.im.v1.LoginRequest\x1a\x15.api.im.v1.LoginReply\"\x19\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/auth/login\x12b\n" +
 	"\fRefreshToken\x12\x1e.api.im.v1.RefreshTokenRequest\x1a\x15.api.im.v1.LoginReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/auth/refresh\x12V\n" +
-	"\x06Logout\x12\x18.api.im.v1.LogoutRequest\x1a\x16.api.im.v1.LogoutReply\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/auth/logoutB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x06Logout\x12\x18.api.im.v1.LogoutRequest\x1a\x16.api.im.v1.LogoutReply\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*\"\x0f/v1/auth/logoutB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_auth_proto_rawDescOnce sync.Once

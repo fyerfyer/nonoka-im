@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 // MessageHandler handles incoming chat messages and tracks state transitions.

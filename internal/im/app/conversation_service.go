@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // ConversationService provides conversation summary usecases.

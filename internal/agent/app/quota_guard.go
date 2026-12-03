@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // RunGuard settles model usage and aborts a run before the next model/tool

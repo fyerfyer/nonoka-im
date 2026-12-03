@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 
 	"gorm.io/gorm"
 )

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/im/search"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/search"
 )
 
 func TestBuildSearchIndexRowsBatchesOnlyIndexableMessages(t *testing.T) {

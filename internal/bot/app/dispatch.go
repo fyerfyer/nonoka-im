@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"nonoka-im/internal/bot/domain"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 )
 
 func (s *DeliveryService) Dispatch(ctx context.Context, ev MessageEvent) error {

@@ -3,8 +3,8 @@ package im
 import (
 	"context"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // Outbox is the narrow IM application outbox surface used by the admin API.

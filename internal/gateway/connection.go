@@ -5,10 +5,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/metrics"
 )
 
 const (

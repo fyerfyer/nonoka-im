@@ -315,7 +315,7 @@ const file_im_v1_conversation_proto_rawDesc = "" +
 	"\tup_to_seq\x18\x02 \x01(\x04R\aupToSeq2\x91\x02\n" +
 	"\x13ConversationService\x12v\n" +
 	"\x11ListConversations\x12#.api.im.v1.ListConversationsRequest\x1a!.api.im.v1.ListConversationsReply\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/conversations\x12\x81\x01\n" +
-	"\x14MarkConversationRead\x12&.api.im.v1.MarkConversationReadRequest\x1a\x16.google.protobuf.Empty\")\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/conversations/{topic}/readB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x14MarkConversationRead\x12&.api.im.v1.MarkConversationReadRequest\x1a\x16.google.protobuf.Empty\")\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/conversations/{topic}/readB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_conversation_proto_rawDescOnce sync.Once

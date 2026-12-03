@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/im/app"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
 
 	"github.com/go-kratos/kratos/v2/log"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"

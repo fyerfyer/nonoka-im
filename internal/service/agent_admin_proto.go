@@ -5,10 +5,10 @@ import (
 	"strconv"
 	"time"
 
-	agentv1 "nonoka-im/api/agent/v1"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
-	"nonoka-im/internal/httpapi"
+	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"

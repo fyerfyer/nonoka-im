@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 
 	"github.com/go-kratos/kratos/v2/log"
 	gormpostgres "gorm.io/driver/postgres"

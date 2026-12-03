@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"nonoka-im/internal/conf"
-	imapp "nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )

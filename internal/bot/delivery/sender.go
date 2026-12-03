@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/bot/app"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

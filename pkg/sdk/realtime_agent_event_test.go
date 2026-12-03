@@ -3,7 +3,7 @@ package sdk
 import (
 	"testing"
 
-	v1 "nonoka-im/api/im/v1"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 // TestHandleAgentRunEventBatch verifies one batch frame emits one RealtimeEvent

@@ -3,7 +3,7 @@ package eino
 import (
 	"testing"
 
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 func TestUserMessageBuildsImagePart(t *testing.T) {

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/data"
-	imdata "nonoka-im/internal/data/im"
-	imgroup "nonoka-im/internal/im/group"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/data"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	imgroup "github.com/fyerfyer/nonoka-im/internal/im/group"
 )
 
 func setupGroupMemberTest(t *testing.T) (*data.Data, func()) {

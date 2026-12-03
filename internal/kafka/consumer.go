@@ -15,7 +15,7 @@ import (
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/segmentio/kafka-go"
 
-	"nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 )
 
 // MessageHandler is the callback for processing consumed messages.

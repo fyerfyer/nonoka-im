@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	agentmetrics "nonoka-im/internal/agent/metrics"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

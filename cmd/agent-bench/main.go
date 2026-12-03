@@ -40,8 +40,8 @@ import (
 	"syscall"
 	"time"
 
-	"nonoka-im/internal/data"
-	agentdata "nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/data"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

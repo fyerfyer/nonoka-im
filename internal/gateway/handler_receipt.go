@@ -2,8 +2,8 @@ package gateway
 
 import (
 	"context"
-	v1 "nonoka-im/api/im/v1"
-	domain "nonoka-im/internal/im/domain"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	domain "github.com/fyerfyer/nonoka-im/internal/im/domain"
 	"strconv"
 	"strings"
 	"time"

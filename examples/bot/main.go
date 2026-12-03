@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"nonoka-im/pkg/botsdk"
+	"github.com/fyerfyer/nonoka-im/pkg/botsdk"
 )
 
 func main() {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/bot/app"
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"

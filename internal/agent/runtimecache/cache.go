@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	agentmetrics "nonoka-im/internal/agent/metrics"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
 
 	"golang.org/x/sync/singleflight"
 )

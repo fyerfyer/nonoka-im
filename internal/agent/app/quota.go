@@ -8,9 +8,9 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"nonoka-im/internal/agent/domain"
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 )
 
 var ErrInvalidInput = fmt.Errorf("invalid quota input")

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 func TestSDKResourcesEndToEnd(t *testing.T) {

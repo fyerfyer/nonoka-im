@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 func (s *Service) ListDeliveries(ctx context.Context, userID, botID int64, status string, limit, offset int) ([]domain.Delivery, int64, error) {

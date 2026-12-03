@@ -3,8 +3,8 @@
 package builtin
 
 import (
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
 
 	"github.com/cloudwego/eino/components/tool"
 )

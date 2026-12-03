@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 type memStore struct {

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/audit"
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 var (

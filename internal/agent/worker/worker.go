@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/executor"
-	"nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/sweeper"
-	kafkax "nonoka-im/internal/kafka"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/executor"
+	"github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/sweeper"
+	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"go.opentelemetry.io/otel"
@@ -459,7 +459,7 @@ func (w *Worker) HandleEvent(ctx context.Context, key, value []byte, headers map
 	if traceParent == "" {
 		traceParent = headers[kafkax.TraceParentHeader]
 	}
-	ctx, span := otel.Tracer("nonoka-im/agent/worker").Start(ctx, "agent.dispatch",
+	ctx, span := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/worker").Start(ctx, "agent.dispatch",
 		trace.WithAttributes(
 			attribute.String("agent.event_id", ev.EventID),
 			attribute.Int64("messaging.msg_id", ev.MsgID),

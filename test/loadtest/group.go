@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 // runGroupSetup creates one group containing every user in -tokens-file and

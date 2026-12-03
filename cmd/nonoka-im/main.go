@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/gateway"
-	"nonoka-im/internal/llm"
-	"nonoka-im/internal/logging"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
+	"github.com/fyerfyer/nonoka-im/internal/llm"
+	"github.com/fyerfyer/nonoka-im/internal/logging"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/config"

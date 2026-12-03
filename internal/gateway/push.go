@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 	"github.com/go-kratos/kratos/v2/log"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
-	pb "nonoka-im/api/im/v1"
 )
 
 const (

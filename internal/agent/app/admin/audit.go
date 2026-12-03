@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 )
 
 func agentAuditFields(a domain.Agent) map[string]any {

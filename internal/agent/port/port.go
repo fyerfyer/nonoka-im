@@ -7,7 +7,7 @@ package port
 import (
 	"context"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // ModelEndpoint is the resolved platform model access point for one run. The

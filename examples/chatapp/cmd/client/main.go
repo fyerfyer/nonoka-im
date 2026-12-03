@@ -8,10 +8,10 @@ import (
 	"syscall"
 	"time"
 
-	"nonoka-im/examples/chatapp/internal/app"
-	"nonoka-im/examples/chatapp/internal/config"
-	"nonoka-im/examples/chatapp/internal/handler"
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/examples/chatapp/internal/app"
+	"github.com/fyerfyer/nonoka-im/examples/chatapp/internal/config"
+	"github.com/fyerfyer/nonoka-im/examples/chatapp/internal/handler"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 func main() {

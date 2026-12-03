@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	agentdata "nonoka-im/internal/data/agent"
-	"nonoka-im/pkg/sdk"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 func newTestSDKClient(t *testing.T, token, deviceID string) *sdk.Client {

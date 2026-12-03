@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	imdata "nonoka-im/internal/data/im"
-	imapp "nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // TestConversationSummaryIsMonotonic ensures a late/duplicate older message

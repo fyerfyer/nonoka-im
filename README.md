@@ -309,7 +309,7 @@ import (
     "fmt"
     "time"
 
-    "nonoka-im/pkg/sdk"
+    "github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 rt := sdk.DefaultRealtimeConfig()

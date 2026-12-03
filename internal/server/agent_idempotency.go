@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/middleware"

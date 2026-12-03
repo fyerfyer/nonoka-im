@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 const setupStateVersion = 1

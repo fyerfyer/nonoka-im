@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 
-	"nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
 
 	"github.com/cloudwego/eino/components/tool"
 )

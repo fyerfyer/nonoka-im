@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
-	imdata "nonoka-im/internal/data/im"
-	platformdata "nonoka-im/internal/data/platform"
-	imgroup "nonoka-im/internal/im/group"
-	"nonoka-im/internal/im/seq"
-	mongostore "nonoka-im/internal/im/storage/mongo"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	platformdata "github.com/fyerfyer/nonoka-im/internal/data/platform"
+	imgroup "github.com/fyerfyer/nonoka-im/internal/im/group"
+	"github.com/fyerfyer/nonoka-im/internal/im/seq"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
 
 	"google.golang.org/protobuf/proto"
 )

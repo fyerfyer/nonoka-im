@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	botapp "nonoka-im/internal/bot/app"
-	"nonoka-im/internal/bot/domain"
+	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 type botDTO struct {

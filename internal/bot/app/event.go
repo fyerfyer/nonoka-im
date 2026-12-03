@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 )
 
 func (s *DeliveryService) SendTest(ctx context.Context, bot *domain.Bot, webhook *domain.Webhook, secret []byte) (WebhookResponse, error) {

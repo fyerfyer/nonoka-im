@@ -3,7 +3,7 @@ package platformdata
 import (
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // ModelCatalogRow is the platform-owned model catalog. Provider credentials

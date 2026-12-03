@@ -2043,7 +2043,7 @@ const file_agent_v1_management_proto_rawDesc = "" +
 	"\x0fGetAgentVersion\x12$.api.agent.v1.GetAgentVersionRequest\x1a\x1a.api.agent.v1.AgentVersion\"*\x82\xd3\xe4\x93\x02$\x12\"/v1/agents/{id}/versions/{version}\x12t\n" +
 	"\x0fListAgentShares\x12\x1d.api.agent.v1.GetAgentRequest\x1a\".api.agent.v1.ListAgentSharesReply\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/agents/{id}/shares\x12x\n" +
 	"\rPutAgentShare\x12\".api.agent.v1.PutAgentShareRequest\x1a .api.agent.v1.PutAgentShareReply\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\x1a\x16/v1/agents/{id}/shares\x12s\n" +
-	"\rListAgentRuns\x12\".api.agent.v1.ListAgentRunsRequest\x1a .api.agent.v1.ListAgentRunsReply\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/{id}/runsB\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
+	"\rListAgentRuns\x12\".api.agent.v1.ListAgentRunsRequest\x1a .api.agent.v1.ListAgentRunsReply\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/agents/{id}/runsB/Z-github.com/fyerfyer/nonoka-im/api/agent/v1;v1b\x06proto3"
 
 var (
 	file_agent_v1_management_proto_rawDescOnce sync.Once

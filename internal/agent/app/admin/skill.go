@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/skillspec"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/skillspec"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 )
 
 var skillSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)

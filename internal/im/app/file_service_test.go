@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 type fileStoreStub struct{ files map[string]FileObject }

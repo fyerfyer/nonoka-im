@@ -6,7 +6,7 @@ import "google/api/annotations.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "nonoka-im/api/agent/v1;v1";
+option go_package = "github.com/fyerfyer/nonoka-im/api/agent/v1;v1";
 
 // AgentRegistryService covers the user-facing registry resources that agents
 // can bind: MCP servers, skills, the tool catalog, and the model catalog.

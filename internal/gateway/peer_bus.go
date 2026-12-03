@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
-	v1 "nonoka-im/api/im/v1"
 )
 
 const peerFanoutChannel = "im:gateway:fanout"

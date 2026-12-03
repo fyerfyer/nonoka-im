@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
 	"google.golang.org/protobuf/proto"
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/gateway"
 )
 
 // ============================================

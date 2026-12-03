@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 	"github.com/go-kratos/kratos/v2/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -14,8 +16,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	pb "nonoka-im/api/im/v1"
-	"nonoka-im/internal/metrics"
 )
 
 // InternalPushTokenHeader authenticates trusted Agent Worker -> Gateway run

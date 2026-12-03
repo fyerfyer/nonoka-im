@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	agentadapters "nonoka-im/internal/agent/adapters"
-	agentapp "nonoka-im/internal/agent/app"
-	agenttools "nonoka-im/internal/agent/tools"
-	agentdata "nonoka-im/internal/data/agent"
-	imapp "nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/im/search"
-	messagingim "nonoka-im/internal/messaging/im"
+	agentadapters "github.com/fyerfyer/nonoka-im/internal/agent/adapters"
+	agentapp "github.com/fyerfyer/nonoka-im/internal/agent/app"
+	agenttools "github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/search"
+	messagingim "github.com/fyerfyer/nonoka-im/internal/messaging/im"
 )
 
 // TestMessageSearch_IsolationAndFilters exercises the real Meilisearch index

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // ErrorClass classifies a failed run so the worker can decide between an

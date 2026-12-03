@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

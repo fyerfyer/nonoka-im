@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // Store is the persistence surface needed to claim and execute one run. The

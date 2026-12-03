@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	mongostore "nonoka-im/internal/im/storage/mongo"
-	"nonoka-im/pkg/sdk"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"

@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/pkg/sdk/internal/transport"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk/internal/transport"
 
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"

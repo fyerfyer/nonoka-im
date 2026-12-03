@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	agentdomain "nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
-	imapp "nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	agentdomain "github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 type flakyPublisher struct {

@@ -23,11 +23,11 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	"nonoka-im/internal/agent/domain"
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
 )
 
 // Store resolves registry entries and per-user connections.

@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/examples/chatapp/internal/config"
-	"nonoka-im/examples/chatapp/pkg/client"
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/examples/chatapp/internal/config"
+	"github.com/fyerfyer/nonoka-im/examples/chatapp/pkg/client"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 // ChatApp represents a chat application using the refactored nonoka-im SDK.

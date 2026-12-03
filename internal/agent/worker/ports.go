@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // RunQueue is the replay loop's narrow persistence surface.

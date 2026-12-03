@@ -16,12 +16,12 @@ import (
 	"github.com/cloudwego/eino/components"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
 )
 
 const modelCacheLimit = 64
@@ -142,7 +142,7 @@ func retryableModelError(_ context.Context, err error) bool {
 // only counted for ChatModel component events: the runner also reports the
 // final message at the agent level, which would double-count tokens.
 func modelSpanHandler(usage *port.Usage, modelError *atomic.Bool, state *runState) callbacks.Handler {
-	tracer := otel.Tracer("nonoka-im/agent/eino")
+	tracer := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/eino")
 	return callbacks.NewHandlerBuilder().
 		OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
 			if info.Component != components.ComponentOfChatModel {

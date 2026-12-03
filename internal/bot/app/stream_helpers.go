@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 func (s *StreamService) publish(ctx context.Context, event StreamEvent) {

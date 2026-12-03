@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 )
 
 // TestAgentQueue_100ConcurrentClaims is the release-gate queue/lease check:

@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 
 	"github.com/go-kratos/kratos/v2/middleware"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"

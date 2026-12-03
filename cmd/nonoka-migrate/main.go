@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"nonoka-im/internal/data"
+	"github.com/fyerfyer/nonoka-im/internal/data"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )

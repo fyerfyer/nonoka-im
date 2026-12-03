@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/gateway"
-	"nonoka-im/internal/im/seq"
-	mongostore "nonoka-im/internal/im/storage/mongo"
-	"nonoka-im/internal/realtime"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
+	"github.com/fyerfyer/nonoka-im/internal/im/seq"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"

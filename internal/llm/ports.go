@@ -3,8 +3,8 @@ package llm
 import (
 	"context"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 )
 
 // Store is the persistence surface owned by this package. The platform data

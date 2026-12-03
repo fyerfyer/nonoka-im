@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"go.opentelemetry.io/otel"

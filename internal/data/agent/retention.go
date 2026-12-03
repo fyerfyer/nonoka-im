@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 
 	"gorm.io/gorm"
 )

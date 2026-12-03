@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"

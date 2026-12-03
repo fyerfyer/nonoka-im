@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 type RunContext struct {

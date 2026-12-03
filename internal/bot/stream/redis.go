@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"nonoka-im/internal/bot/app"
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 
 	"github.com/redis/go-redis/v9"
 )

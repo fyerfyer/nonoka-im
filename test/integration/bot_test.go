@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	botdomain "nonoka-im/internal/bot/domain"
-	imdomain "nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	botdomain "github.com/fyerfyer/nonoka-im/internal/bot/domain"
+	imdomain "github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 type botTestBot struct {

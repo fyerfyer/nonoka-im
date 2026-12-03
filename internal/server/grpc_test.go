@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 	jwtMiddleware "github.com/go-kratos/kratos/v2/middleware/auth/jwt"
 	jwt5 "github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc/metadata"
-	"nonoka-im/internal/realtime"
 )
 
 func invokeWithClaims(t *testing.T, claims jwt5.MapClaims) error {

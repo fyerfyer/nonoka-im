@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/internal/gatewayregistry"
+	"github.com/fyerfyer/nonoka-im/internal/gatewayregistry"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-kratos/kratos/v2/log"

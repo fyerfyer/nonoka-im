@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	mongostore "nonoka-im/internal/im/storage/mongo"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

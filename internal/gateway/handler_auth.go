@@ -2,8 +2,8 @@ package gateway
 
 import (
 	"context"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 	jwt5 "github.com/golang-jwt/jwt/v5"
-	v1 "nonoka-im/api/im/v1"
 	"time"
 )
 

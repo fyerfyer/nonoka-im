@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 const (

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/data"
-	agentdata "nonoka-im/internal/data/agent"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/data"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 )
 
 type authorizerStub struct {

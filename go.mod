@@ -1,4 +1,4 @@
-module nonoka-im
+module github.com/fyerfyer/nonoka-im
 
 go 1.25.5
 

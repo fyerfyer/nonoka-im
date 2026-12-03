@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 )
 
 // RunService owns run history, live event replay and operator actions.

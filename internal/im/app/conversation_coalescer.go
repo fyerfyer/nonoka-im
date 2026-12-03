@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

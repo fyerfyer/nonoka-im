@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

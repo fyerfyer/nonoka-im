@@ -4,8 +4,8 @@ package mongostore
 import (
 	"context"
 
-	"nonoka-im/internal/im/app"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // Files reads attachments through the IM file usecase.

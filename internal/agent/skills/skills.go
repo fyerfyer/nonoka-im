@@ -11,9 +11,9 @@ import (
 
 	"github.com/cloudwego/eino/adk/middlewares/skill"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/skillspec"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/skillspec"
 )
 
 // Store is the subset of the platform store used here.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
 )
 
 type idRecordingSender struct{ ids []string }

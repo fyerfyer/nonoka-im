@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	rt "nonoka-im/pkg/sdk/internal/realtime"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	rt "github.com/fyerfyer/nonoka-im/pkg/sdk/internal/realtime"
 )
 
 type RealtimeClient struct {

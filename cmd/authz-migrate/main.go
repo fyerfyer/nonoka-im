@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	fga "github.com/openfga/go-sdk/client"

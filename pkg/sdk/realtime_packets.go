@@ -1,7 +1,7 @@
 package sdk
 
 import (
-	v1 "nonoka-im/api/im/v1"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 func (c *RealtimeClient) handlePacket(packet *v1.Packet) {

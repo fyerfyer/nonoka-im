@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 func (s *Service) CreateToken(ctx context.Context, userID, botID int64, name string, expiresIn time.Duration) (*domain.Token, string, error) {

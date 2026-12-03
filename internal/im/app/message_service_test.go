@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 type testAuthorizer struct{ deny bool }

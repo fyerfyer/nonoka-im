@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/eino"
-	agentmcp "nonoka-im/internal/agent/mcp"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/eino"
+	agentmcp "github.com/fyerfyer/nonoka-im/internal/agent/mcp"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // recordingGuard records which MCP tools the runtime actually executed.

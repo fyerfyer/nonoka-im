@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/gateway"
-	kafkax "nonoka-im/internal/kafka"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
+	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
 
 	"github.com/segmentio/kafka-go"
 )

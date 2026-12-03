@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 )
 
 // Catalog returns the local curated model catalog. Non-admin callers only see

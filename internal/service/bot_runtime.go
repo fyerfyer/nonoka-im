@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	botapp "nonoka-im/internal/bot/app"
-	"nonoka-im/internal/httpapi"
-	imapp "nonoka-im/internal/im/app"
+	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
 
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
 )

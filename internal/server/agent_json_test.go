@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	agentv1 "nonoka-im/api/agent/v1"
+	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
 )
 
 func TestConvertNumericStringsKeepsAgentIDsAsNumbers(t *testing.T) {

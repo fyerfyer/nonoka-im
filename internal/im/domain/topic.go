@@ -1,6 +1,6 @@
 package domain
 
-import "nonoka-im/internal/topic"
+import "github.com/fyerfyer/nonoka-im/internal/topic"
 
 // Topic is a validated conversation topic. The raw string form is the only
 // representation persisted in MongoDB, Kafka and the WebSocket protocol.

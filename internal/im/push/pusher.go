@@ -4,11 +4,11 @@ package push
 import (
 	"context"
 
-	"nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 
-	pb "nonoka-im/api/im/v1"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 // Pusher maps domain push payloads to the protobuf wire contract.

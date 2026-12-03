@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	agentapp "nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
-	agentdata "nonoka-im/internal/data/agent"
+	agentapp "github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 )
 
 func TestQuota_EnqueueAndClaimRespectDailyAndConcurrency(t *testing.T) {

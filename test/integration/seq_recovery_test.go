@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/seq"
+	"github.com/fyerfyer/nonoka-im/internal/im/seq"
 )
 
 // TestSeq_NodeLeaseIsExclusive verifies two msgworker replicas cannot acquire

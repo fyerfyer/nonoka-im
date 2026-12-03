@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // Typed usecase errors. Transport adapters map these to protocol error codes

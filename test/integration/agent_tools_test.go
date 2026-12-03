@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"nonoka-im/internal/agent/adapters"
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/tools"
-	mongostore "nonoka-im/internal/im/storage/mongo"
-	messagingmongo "nonoka-im/internal/messaging/mongo"
+	"github.com/fyerfyer/nonoka-im/internal/agent/adapters"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
+	messagingmongo "github.com/fyerfyer/nonoka-im/internal/messaging/mongo"
 )
 
 // TestAgentToolReadFileAuthorization verifies that the agent read_file tool

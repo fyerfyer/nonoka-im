@@ -3,7 +3,7 @@ package agentdata
 import (
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // Row types are the persistence shape. Domain types stay free of gorm tags;

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // ConfigFromEnv builds the catalog configuration from LLM_BOOTSTRAP_* env

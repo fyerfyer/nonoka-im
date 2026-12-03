@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"nonoka-im/pkg/sdk/internal/transport"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk/internal/transport"
 
 	"google.golang.org/protobuf/proto"
 )

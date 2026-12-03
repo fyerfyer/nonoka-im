@@ -1089,7 +1089,7 @@ const file_im_v1_message_proto_rawDesc = "" +
 	"\vSendMessage\x12\x1d.api.im.v1.SendMessageRequest\x1a\x1b.api.im.v1.SendMessageReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/message/send\x12V\n" +
 	"\fPullMessages\x12\x16.api.im.v1.PullRequest\x1a\x14.api.im.v1.PullReply\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/message/pull\x12}\n" +
 	"\x14GetMessageByClientID\x12&.api.im.v1.GetMessageByClientIDRequest\x1a\x1b.api.im.v1.SendMessageReply\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/message/by-client-id\x12n\n" +
-	"\x0eSearchMessages\x12 .api.im.v1.SearchMessagesRequest\x1a\x1e.api.im.v1.SearchMessagesReply\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/message/searchB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x0eSearchMessages\x12 .api.im.v1.SearchMessagesRequest\x1a\x1e.api.im.v1.SearchMessagesReply\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/message/searchB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_message_proto_rawDescOnce sync.Once

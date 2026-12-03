@@ -15,13 +15,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/httpx"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 	fga "github.com/openfga/go-sdk"
 	fgaclient "github.com/openfga/go-sdk/client"
 	"github.com/openfga/go-sdk/credentials"
 	"golang.org/x/sync/singleflight"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/httpx"
-	"nonoka-im/internal/topic"
 )
 
 //go:embed model.json

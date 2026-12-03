@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/gateway"
-	mongostore "nonoka-im/internal/im/storage/mongo"
-	kafkax "nonoka-im/internal/kafka"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
+	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
 
 	"github.com/segmentio/kafka-go"
 	"go.mongodb.org/mongo-driver/v2/bson"

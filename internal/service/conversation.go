@@ -4,8 +4,8 @@ import (
 	"context"
 	stderrors "errors"
 
-	pb "nonoka-im/api/im/v1"
-	"nonoka-im/internal/im/app"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	"google.golang.org/protobuf/types/known/emptypb"

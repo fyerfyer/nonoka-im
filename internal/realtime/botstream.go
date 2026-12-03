@@ -3,7 +3,7 @@ package realtime
 import (
 	"context"
 
-	pb "nonoka-im/api/im/v1"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 // BotStreamEventType is the closed set of external-bot reply stream events.

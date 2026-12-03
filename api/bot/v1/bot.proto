@@ -5,7 +5,7 @@ package api.bot.v1;
 import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";
 
-option go_package = "nonoka-im/api/bot/v1;v1";
+option go_package = "github.com/fyerfyer/nonoka-im/api/bot/v1;v1";
 
 // BotService is the owner-facing management API for external bots. The
 // runtime protocol under /v1/bot/* is intentionally separate: it uses bot

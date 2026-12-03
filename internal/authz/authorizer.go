@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 )
 
 // Authorizer is the shared security boundary for topic and resource access.

@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/metrics"
 )
 
 // WebSocketServer is the gateway WebSocket server.

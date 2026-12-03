@@ -132,7 +132,7 @@ const file_im_v1_dispatch_proto_rawDesc = "" +
 	"gatewayUrl\x12!\n" +
 	"\fgateway_urls\x18\x02 \x03(\tR\vgatewayUrls2t\n" +
 	"\x0fDispatchService\x12a\n" +
-	"\aGateway\x12\x1c.api.im.v1.GetGatewayRequest\x1a\x1a.api.im.v1.GetGatewayReply\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/dispatch/gatewayB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\aGateway\x12\x1c.api.im.v1.GetGatewayRequest\x1a\x1a.api.im.v1.GetGatewayReply\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/dispatch/gatewayB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_dispatch_proto_rawDescOnce sync.Once

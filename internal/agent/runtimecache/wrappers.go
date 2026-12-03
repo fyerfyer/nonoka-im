@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/executor"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/executor"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // Store wraps the executor persistence surface and caches agent/version

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // Document is the Meilisearch document for one message. Topic-scoped search

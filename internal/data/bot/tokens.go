@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 
 	"gorm.io/gorm"
 )

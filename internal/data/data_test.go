@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	"google.golang.org/protobuf/types/known/durationpb"
 )

@@ -579,7 +579,7 @@ const file_im_v1_group_proto_rawDesc = "" +
 	"\bGetGroup\x12\x1a.api.im.v1.GetGroupRequest\x1a\x10.api.im.v1.Group\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/groups/{group_id}\x12t\n" +
 	"\x0eAddGroupMember\x12 .api.im.v1.AddGroupMemberRequest\x1a\x16.google.protobuf.Empty\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/groups/{group_id}/members\x12\x81\x01\n" +
 	"\x11RemoveGroupMember\x12#.api.im.v1.RemoveGroupMemberRequest\x1a\x16.google.protobuf.Empty\"/\x82\xd3\xe4\x93\x02)*'/v1/groups/{group_id}/members/{user_id}\x12\x7f\n" +
-	"\x10ListGroupMembers\x12\".api.im.v1.ListGroupMembersRequest\x1a .api.im.v1.ListGroupMembersReply\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/groups/{group_id}/membersB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x10ListGroupMembers\x12\".api.im.v1.ListGroupMembersRequest\x1a .api.im.v1.ListGroupMembersReply\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/groups/{group_id}/membersB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_group_proto_rawDescOnce sync.Once

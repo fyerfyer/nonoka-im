@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 var ErrEmptyInput = errors.New("agent input is empty")

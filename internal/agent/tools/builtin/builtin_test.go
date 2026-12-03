@@ -1,7 +1,7 @@
 package builtin
 
 import (
-	"nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
 
 	"context"
 	"encoding/json"

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"nonoka-im/internal/agent/app/admin"
-	"nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app/admin"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 )

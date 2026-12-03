@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/audit"
-	platformdata "nonoka-im/internal/data/platform"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	platformdata "github.com/fyerfyer/nonoka-im/internal/data/platform"
 )
 
 func TestAudit_AppendOnlyRedactedAndPurgeable(t *testing.T) {

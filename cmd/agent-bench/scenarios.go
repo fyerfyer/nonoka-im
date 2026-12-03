@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 
 	"gorm.io/gorm"
 )

@@ -1695,7 +1695,7 @@ const file_agent_v1_admin_proto_rawDesc = "" +
 	"\x17AgentOutboxAdminService\x12\x85\x01\n" +
 	"\x10ListFailedOutbox\x12%.api.agent.v1.ListFailedOutboxRequest\x1a#.api.agent.v1.ListFailedOutboxReply\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/admin/agent-outbox/failed\x12\x81\x01\n" +
 	"\fReplayOutbox\x12!.api.agent.v1.ReplayOutboxRequest\x1a\x1f.api.agent.v1.ReplayOutboxReply\"-\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/admin/agent-outbox/{id}/replay\x12\x88\x01\n" +
-	"\x10ReplayOutboxMany\x12%.api.agent.v1.ReplayOutboxManyRequest\x1a#.api.agent.v1.ReplayOutboxManyReply\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/admin/agent-outbox/replayB\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
+	"\x10ReplayOutboxMany\x12%.api.agent.v1.ReplayOutboxManyRequest\x1a#.api.agent.v1.ReplayOutboxManyReply\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/admin/agent-outbox/replayB/Z-github.com/fyerfyer/nonoka-im/api/agent/v1;v1b\x06proto3"
 
 var (
 	file_agent_v1_admin_proto_rawDescOnce sync.Once

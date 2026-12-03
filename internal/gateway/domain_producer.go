@@ -3,9 +3,9 @@ package gateway
 import (
 	"context"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // DomainProducer adapts the gateway Kafka producer to the IM application port.

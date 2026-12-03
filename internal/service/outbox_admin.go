@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 
-	agentv1 "nonoka-im/api/agent/v1"
-	"nonoka-im/internal/audit"
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/messaging"
+	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 )

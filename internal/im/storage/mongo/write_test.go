@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 func TestSameMentionSetIgnoresOrderAndDuplicates(t *testing.T) {

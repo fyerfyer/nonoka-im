@@ -13,11 +13,11 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/cloudwego/eino/adk/middlewares/skill"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/eino"
-	agentmcp "nonoka-im/internal/agent/mcp"
-	"nonoka-im/internal/agent/port"
-	agentskills "nonoka-im/internal/agent/skills"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/eino"
+	agentmcp "github.com/fyerfyer/nonoka-im/internal/agent/mcp"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	agentskills "github.com/fyerfyer/nonoka-im/internal/agent/skills"
 )
 
 type liveStore struct {

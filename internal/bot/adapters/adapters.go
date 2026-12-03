@@ -9,14 +9,14 @@ import (
 	"os"
 	"strings"
 
-	"nonoka-im/internal/agent/credential"
-	agentmcp "nonoka-im/internal/agent/mcp"
-	"nonoka-im/internal/biz"
-	botapp "nonoka-im/internal/bot/app"
-	imapp "nonoka-im/internal/im/app"
-	imdomain "nonoka-im/internal/im/domain"
-	"nonoka-im/internal/realtime"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/agent/credential"
+	agentmcp "github.com/fyerfyer/nonoka-im/internal/agent/mcp"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
+	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
+	imdomain "github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 )
 
 // Reader adapts the IM application query service to bot runtime reads.

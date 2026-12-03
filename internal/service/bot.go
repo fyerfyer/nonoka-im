@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	botv1 "nonoka-im/api/bot/v1"
-	botapp "nonoka-im/internal/bot/app"
-	"nonoka-im/internal/bot/domain"
-	"nonoka-im/internal/httpapi"
+	botv1 "github.com/fyerfyer/nonoka-im/api/bot/v1"
+	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	"github.com/go-kratos/kratos/v2/log"
 	jwtMiddleware "github.com/go-kratos/kratos/v2/middleware/auth/jwt"

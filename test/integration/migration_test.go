@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	platformdata "nonoka-im/internal/data/platform"
-	"nonoka-im/internal/llm"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	platformdata "github.com/fyerfyer/nonoka-im/internal/data/platform"
+	"github.com/fyerfyer/nonoka-im/internal/llm"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"

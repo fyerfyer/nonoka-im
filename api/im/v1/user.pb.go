@@ -286,7 +286,7 @@ const file_im_v1_user_proto_rawDesc = "" +
 	"\x06online\x18\x02 \x01(\bR\x06online2\xef\x01\n" +
 	"\vUserService\x12c\n" +
 	"\vSearchUsers\x12\x1d.api.im.v1.SearchUsersRequest\x1a\x1b.api.im.v1.SearchUsersReply\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/users/search\x12{\n" +
-	"\x0fGetUserPresence\x12!.api.im.v1.GetUserPresenceRequest\x1a\x1f.api.im.v1.GetUserPresenceReply\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/users/{user_id}/presenceB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x0fGetUserPresence\x12!.api.im.v1.GetUserPresenceRequest\x1a\x1f.api.im.v1.GetUserPresenceReply\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/users/{user_id}/presenceB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_user_proto_rawDescOnce sync.Once

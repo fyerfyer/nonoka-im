@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // TestStorage_ClientMsgIDScopedByTopic verifies the sharding-ready messages

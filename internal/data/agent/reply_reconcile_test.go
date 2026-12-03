@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 func TestReplyReconcileStore(t *testing.T) {

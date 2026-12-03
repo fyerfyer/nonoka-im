@@ -3,8 +3,8 @@ package gateway
 import (
 	"context"
 	"errors"
-	v1 "nonoka-im/api/im/v1"
-	imapp "nonoka-im/internal/im/app"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
 	"time"
 )
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 type catalogStub struct {

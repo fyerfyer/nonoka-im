@@ -5,8 +5,8 @@ package kafka
 import (
 	"context"
 
-	"nonoka-im/internal/kafka"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/kafka"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 
 	segmentio "github.com/segmentio/kafka-go"
 )

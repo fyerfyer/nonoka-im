@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"

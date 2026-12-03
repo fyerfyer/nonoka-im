@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // Runtime returns a short deterministic answer after an optional delay.

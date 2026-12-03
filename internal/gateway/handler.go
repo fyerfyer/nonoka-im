@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	imapp "nonoka-im/internal/im/app"
-	"nonoka-im/internal/metrics"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"golang.org/x/time/rate"

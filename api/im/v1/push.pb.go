@@ -982,7 +982,7 @@ const file_im_v1_push_proto_rawDesc = "" +
 	"\x17BatchPushReceiptToUsers\x12).api.im.v1.BatchPushReceiptToUsersRequest\x1a'.api.im.v1.BatchPushReceiptToUsersReply\x12p\n" +
 	"\x18BatchPushReceiptsToUsers\x12*.api.im.v1.BatchPushReceiptsToUsersRequest\x1a(.api.im.v1.BatchPushReceiptsToUsersReply\x12a\n" +
 	"\x13PushRunEventsToUser\x12%.api.im.v1.PushRunEventsToUserRequest\x1a#.api.im.v1.PushRunEventsToUserReply\x12p\n" +
-	"\x18PushBotStreamEventToUser\x12*.api.im.v1.PushBotStreamEventToUserRequest\x1a(.api.im.v1.PushBotStreamEventToUserReplyB\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x18PushBotStreamEventToUser\x12*.api.im.v1.PushBotStreamEventToUserRequest\x1a(.api.im.v1.PushBotStreamEventToUserReplyB,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_push_proto_rawDescOnce sync.Once

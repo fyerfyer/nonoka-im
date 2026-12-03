@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/domain"
-	mongostore "nonoka-im/internal/im/storage/mongo"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

@@ -8,8 +8,8 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

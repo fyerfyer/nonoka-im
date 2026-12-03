@@ -14,8 +14,8 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"golang.org/x/sync/semaphore"
 
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/port"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // defaultMCPCircuitCooldown is used when CircuitFailures enables the breaker

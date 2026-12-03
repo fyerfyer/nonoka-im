@@ -199,7 +199,7 @@ func (b *RunBroadcaster) publishLocked(ctx context.Context, event RunEvent, reci
 	}
 	if event.Type.IsDurable() {
 		var span trace.Span
-		ctx, span = otel.Tracer("nonoka-im/realtime").Start(ctx, "agent.stream.publish",
+		ctx, span = otel.Tracer("github.com/fyerfyer/nonoka-im/realtime").Start(ctx, "agent.stream.publish",
 			trace.WithAttributes(
 				attribute.String("agent.run_id", fmt.Sprintf("%d", event.RunID)),
 				attribute.String("agent.event.type", string(event.Type)),

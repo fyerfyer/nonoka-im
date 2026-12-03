@@ -1,6 +1,6 @@
 package app
 
-import "nonoka-im/internal/messaging"
+import "github.com/fyerfyer/nonoka-im/internal/messaging"
 
 // DeliveryEvent is the webhook envelope body.
 type DeliveryEvent struct {

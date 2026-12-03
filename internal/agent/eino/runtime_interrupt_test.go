@@ -9,10 +9,10 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/agent/tools/builtin"
-	"nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/builtin"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
 )
 
 type staticCatalog struct{ defs []catalog.Definition }

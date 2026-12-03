@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 // VerifyBotSend is called by the HTTP auth middleware for bot credentials.

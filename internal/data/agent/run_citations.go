@@ -5,7 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 
 	"gorm.io/gorm/clause"
 )

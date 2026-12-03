@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 )
 
 var (

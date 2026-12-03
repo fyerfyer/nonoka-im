@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 
-	agentv1 "nonoka-im/api/agent/v1"
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/httpapi"
-	"nonoka-im/internal/realtime"
+	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 	"google.golang.org/protobuf/types/known/timestamppb"

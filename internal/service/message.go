@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/im/app"
-	"nonoka-im/internal/im/domain"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 
 	kerrors "github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"

@@ -54,21 +54,21 @@ func assertNoDeps(t *testing.T, pkg string, forbidden ...string) {
 }
 
 func TestServiceDoesNotDependOnInfrastructure(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/service",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/msgworker",
-		"nonoka-im/internal/filestore",
-		"nonoka-im/internal/gateway",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/service",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/msgworker",
+		"github.com/fyerfyer/nonoka-im/internal/filestore",
+		"github.com/fyerfyer/nonoka-im/internal/gateway",
 	)
 }
 
 func TestAgentAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/agent/app",
-		"nonoka-im/internal/agent/eino",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/msgworker",
-		"nonoka-im/internal/filestore",
-		"nonoka-im/internal/authz",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/app",
+		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/msgworker",
+		"github.com/fyerfyer/nonoka-im/internal/filestore",
+		"github.com/fyerfyer/nonoka-im/internal/authz",
 	)
 }
 
@@ -76,55 +76,55 @@ func TestPureDomains(t *testing.T) {
 	forbidden := []string{
 		"gorm.io/gorm",
 		"go.mongodb.org/mongo-driver",
-		"nonoka-im/internal/agent/eino",
-		"nonoka-im/api/im/v1",
+		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
+		"github.com/fyerfyer/nonoka-im/api/im/v1",
 		"net/http",
 	}
 	for _, pkg := range []string{
-		"nonoka-im/internal/agent/domain",
-		"nonoka-im/internal/im/domain",
-		"nonoka-im/internal/bot/domain",
+		"github.com/fyerfyer/nonoka-im/internal/agent/domain",
+		"github.com/fyerfyer/nonoka-im/internal/im/domain",
+		"github.com/fyerfyer/nonoka-im/internal/bot/domain",
 	} {
 		assertNoDeps(t, pkg, forbidden...)
 	}
 }
 
 func TestBotAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/bot/app",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/bot/adapters",
-		"nonoka-im/internal/bot/delivery",
-		"nonoka-im/internal/bot/stream",
-		"nonoka-im/internal/service",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/bot/app",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/bot/adapters",
+		"github.com/fyerfyer/nonoka-im/internal/bot/delivery",
+		"github.com/fyerfyer/nonoka-im/internal/bot/stream",
+		"github.com/fyerfyer/nonoka-im/internal/service",
 		"gorm.io/gorm",
 		"go.mongodb.org/mongo-driver",
 	)
 }
 
 func TestIMAppDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/im/app",
-		"nonoka-im/internal/im/storage",
-		"nonoka-im/internal/im/consumer",
-		"nonoka-im/internal/im/push",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/msgworker",
-		"nonoka-im/internal/authz",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/im/app",
+		"github.com/fyerfyer/nonoka-im/internal/im/storage",
+		"github.com/fyerfyer/nonoka-im/internal/im/consumer",
+		"github.com/fyerfyer/nonoka-im/internal/im/push",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/msgworker",
+		"github.com/fyerfyer/nonoka-im/internal/authz",
 	)
 }
 
 func TestGatewayDoesNotDependOnInfrastructure(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/gateway",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/msgworker",
-		"nonoka-im/internal/im/storage",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/gateway",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/msgworker",
+		"github.com/fyerfyer/nonoka-im/internal/im/storage",
 	)
 }
 
 func TestMessagingIsContractsOnly(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/messaging",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/msgworker",
-		"nonoka-im/internal/im/storage",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/messaging",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/msgworker",
+		"github.com/fyerfyer/nonoka-im/internal/im/storage",
 	)
 }
 
@@ -137,33 +137,33 @@ func TestDataDoesNotDependOnTransportOrAPI(t *testing.T) {
 	}
 	for _, pkg := range strings.Fields(string(out)) {
 		assertNoDeps(t, pkg,
-			"nonoka-im/internal/service",
-			"nonoka-im/api/im/v1",
-			"nonoka-im/internal/msgworker",
+			"github.com/fyerfyer/nonoka-im/internal/service",
+			"github.com/fyerfyer/nonoka-im/api/im/v1",
+			"github.com/fyerfyer/nonoka-im/internal/msgworker",
 		)
 	}
 }
 
 func TestAgentDataDoesNotImportOtherDataSubdomains(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/data/agent", "nonoka-im/internal/data/im")
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/data/agent", "github.com/fyerfyer/nonoka-im/internal/data/im")
 }
 
 func TestAgentBootstrapDoesNotDependOnData(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/agent/bootstrap", "nonoka-im/internal/data")
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/bootstrap", "github.com/fyerfyer/nonoka-im/internal/data")
 }
 
 func TestModelServiceDoesNotDependOnAdapters(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/llm",
-		"nonoka-im/internal/agent/eino",
-		"nonoka-im/internal/data",
-		"nonoka-im/internal/service",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/llm",
+		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
+		"github.com/fyerfyer/nonoka-im/internal/data",
+		"github.com/fyerfyer/nonoka-im/internal/service",
 	)
 }
 
 func TestSkillSpecIsPure(t *testing.T) {
-	assertNoDeps(t, "nonoka-im/internal/agent/skillspec",
-		"nonoka-im/internal/agent/eino",
-		"nonoka-im/internal/data",
+	assertNoDeps(t, "github.com/fyerfyer/nonoka-im/internal/agent/skillspec",
+		"github.com/fyerfyer/nonoka-im/internal/agent/eino",
+		"github.com/fyerfyer/nonoka-im/internal/data",
 		"gorm.io/gorm",
 		"go.mongodb.org/mongo-driver",
 		"net/http",
@@ -196,7 +196,7 @@ func TestSDKPublicAPIHasNoProtoTypes(t *testing.T) {
 		aliases := map[string]bool{}
 		for _, spec := range file.Imports {
 			importPath := strings.Trim(spec.Path.Value, `"`)
-			if !strings.HasPrefix(importPath, "nonoka-im/api/") {
+			if !strings.HasPrefix(importPath, "github.com/fyerfyer/nonoka-im/api/") {
 				continue
 			}
 			alias := filepath.Base(importPath)

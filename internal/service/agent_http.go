@@ -5,14 +5,14 @@ import (
 	"errors"
 	"net/http"
 
-	agentv1 "nonoka-im/api/agent/v1"
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/app/admin"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/httpapi"
-	"nonoka-im/internal/llm"
+	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app/admin"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/llm"
 )
 
 // AgentHTTP is the thin transport adapter for agent management resources.

@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"nonoka-im/internal/httpapi"
+	"github.com/fyerfyer/nonoka-im/internal/httpapi"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

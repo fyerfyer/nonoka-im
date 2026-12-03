@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 type WebhookInput struct {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/conf"
-	imdata "nonoka-im/internal/data/im"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
 
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"

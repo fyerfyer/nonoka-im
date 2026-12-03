@@ -285,7 +285,7 @@ const file_im_v1_file_proto_rawDesc = "" +
 	"\vFileService\x12H\n" +
 	"\n" +
 	"UploadFile\x12\x1c.api.im.v1.UploadFileRequest\x1a\x1a.api.im.v1.UploadFileReply\"\x00\x12N\n" +
-	"\fDownloadFile\x12\x1e.api.im.v1.DownloadFileRequest\x1a\x1c.api.im.v1.DownloadFileReply\"\x00B\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\fDownloadFile\x12\x1e.api.im.v1.DownloadFileRequest\x1a\x1c.api.im.v1.DownloadFileReply\"\x00B,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_file_proto_rawDescOnce sync.Once

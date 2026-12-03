@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
 )
 
 // QuotaNotifier sends the single, deduplicated "agent is over quota" message

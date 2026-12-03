@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"nonoka-im/pkg/sdk"
+	"github.com/fyerfyer/nonoka-im/pkg/sdk"
 )
 
 // ChatClient wraps the SDK with the small set of high-level operations the demo

@@ -755,11 +755,6 @@ type MsgworkerConfig struct {
 	// Max number of group messages to batch before MongoDB insert. Batching is
 	// opportunistic: the keyed dispatcher drains whatever is already queued.
 	GroupBatchSize int32 `protobuf:"varint,4,opt,name=group_batch_size,json=groupBatchSize,proto3" json:"group_batch_size,omitempty"`
-	// Deprecated: no longer used. Batching has no fill-wait window; this field
-	// is kept so older configuration files still parse.
-	//
-	// Deprecated: Marked as deprecated in conf/conf.proto.
-	GroupBatchTimeout *durationpb.Duration `protobuf:"bytes,5,opt,name=group_batch_timeout,json=groupBatchTimeout,proto3" json:"group_batch_timeout,omitempty"`
 	// Number of concurrent persistence workers. This is independent of the
 	// Kafka partition count; each topic is still processed in order.
 	PersistWorkers int32 `protobuf:"varint,6,opt,name=persist_workers,json=persistWorkers,proto3" json:"persist_workers,omitempty"`
@@ -838,14 +833,6 @@ func (x *MsgworkerConfig) GetGroupBatchSize() int32 {
 		return x.GroupBatchSize
 	}
 	return 0
-}
-
-// Deprecated: Marked as deprecated in conf/conf.proto.
-func (x *MsgworkerConfig) GetGroupBatchTimeout() *durationpb.Duration {
-	if x != nil {
-		return x.GroupBatchTimeout
-	}
-	return nil
 }
 
 func (x *MsgworkerConfig) GetPersistWorkers() int32 {
@@ -2065,13 +2052,12 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\aGateway\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
-	"gatewayUrl\"\xce\x05\n" +
+	"gatewayUrl\"\xff\x04\n" +
 	"\x0fMsgworkerConfig\x12E\n" +
 	"\x11session_cache_ttl\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0fsessionCacheTtl\x12,\n" +
 	"\x12receipt_batch_size\x18\x02 \x01(\x05R\x10receiptBatchSize\x12M\n" +
 	"\x15receipt_batch_timeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x13receiptBatchTimeout\x12(\n" +
-	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12M\n" +
-	"\x13group_batch_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationB\x02\x18\x01R\x11groupBatchTimeout\x12'\n" +
+	"\x10group_batch_size\x18\x04 \x01(\x05R\x0egroupBatchSize\x12'\n" +
 	"\x0fpersist_workers\x18\x06 \x01(\x05R\x0epersistWorkers\x12,\n" +
 	"\x12mailbox_queue_size\x18\a \x01(\x05R\x10mailboxQueueSize\x12,\n" +
 	"\x12group_fanout_lanes\x18\b \x01(\x05R\x10groupFanoutLanes\x123\n" +
@@ -2120,7 +2106,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x16disable_fair_scheduler\x18\x14 \x01(\bR\x14disableFairScheduler\x12-\n" +
 	"\x13fair_heads_per_poll\x18\x15 \x01(\x05R\x10fairHeadsPerPoll\x12-\n" +
 	"\x13fair_runs_per_agent\x18\x16 \x01(\x05R\x10fairRunsPerAgent\x12U\n" +
-	"\x19fair_starvation_threshold\x18\x17 \x01(\v2\x19.google.protobuf.DurationR\x17fairStarvationThresholdB\x1eZ\x1cnonoka-im/internal/conf;confb\x06proto3"
+	"\x19fair_starvation_threshold\x18\x17 \x01(\v2\x19.google.protobuf.DurationR\x17fairStarvationThresholdB2Z0github.com/fyerfyer/nonoka-im/internal/conf;confb\x06proto3"
 
 var (
 	file_conf_conf_proto_rawDescOnce sync.Once
@@ -2188,36 +2174,35 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 26: kratos.api.Dispatch.node_ttl:type_name -> google.protobuf.Duration
 	20, // 27: kratos.api.MsgworkerConfig.session_cache_ttl:type_name -> google.protobuf.Duration
 	20, // 28: kratos.api.MsgworkerConfig.receipt_batch_timeout:type_name -> google.protobuf.Duration
-	20, // 29: kratos.api.MsgworkerConfig.group_batch_timeout:type_name -> google.protobuf.Duration
-	20, // 30: kratos.api.MsgworkerConfig.conversation_flush_interval:type_name -> google.protobuf.Duration
-	20, // 31: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
-	20, // 32: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
-	20, // 33: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
-	20, // 34: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
-	20, // 35: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
-	20, // 36: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
-	20, // 37: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
-	20, // 38: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
-	20, // 39: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
-	20, // 40: kratos.api.AgentWorker.fair_starvation_threshold:type_name -> google.protobuf.Duration
-	20, // 41: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
-	20, // 42: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
-	20, // 43: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
-	20, // 44: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
-	20, // 45: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
-	20, // 46: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
-	20, // 47: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
-	20, // 48: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
-	20, // 49: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
-	20, // 50: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
-	20, // 51: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	20, // 52: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
-	20, // 53: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
-	54, // [54:54] is the sub-list for method output_type
-	54, // [54:54] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	20, // 29: kratos.api.MsgworkerConfig.conversation_flush_interval:type_name -> google.protobuf.Duration
+	20, // 30: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
+	20, // 31: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
+	20, // 32: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
+	20, // 33: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
+	20, // 34: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
+	20, // 35: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
+	20, // 36: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
+	20, // 37: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
+	20, // 38: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
+	20, // 39: kratos.api.AgentWorker.fair_starvation_threshold:type_name -> google.protobuf.Duration
+	20, // 40: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
+	20, // 41: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
+	20, // 42: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
+	20, // 43: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
+	20, // 44: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
+	20, // 45: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
+	20, // 46: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
+	20, // 47: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
+	20, // 48: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
+	20, // 49: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
+	20, // 50: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
+	20, // 51: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
+	20, // 52: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }

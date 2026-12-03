@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 type failingQuery struct {

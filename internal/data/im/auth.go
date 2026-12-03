@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/biz"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	"github.com/go-kratos/kratos/v2/log"

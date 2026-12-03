@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/metrics"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/gorilla/websocket"

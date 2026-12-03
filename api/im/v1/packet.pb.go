@@ -1920,7 +1920,7 @@ const file_im_v1_packet_proto_rawDesc = "" +
 	"\x12BOT_STREAM_STARTED\x10\x01\x12\x14\n" +
 	"\x10BOT_STREAM_DELTA\x10\x02\x12\x14\n" +
 	"\x10BOT_STREAM_FINAL\x10\x03\x12\x16\n" +
-	"\x12BOT_STREAM_ABORTED\x10\x04B\x18Z\x16nonoka-im/api/im/v1;v1b\x06proto3"
+	"\x12BOT_STREAM_ABORTED\x10\x04B,Z*github.com/fyerfyer/nonoka-im/api/im/v1;v1b\x06proto3"
 
 var (
 	file_im_v1_packet_proto_rawDescOnce sync.Once

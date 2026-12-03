@@ -10,16 +10,16 @@ import (
 	"strings"
 	"time"
 
+	agentcontext "github.com/fyerfyer/nonoka-im/internal/agent/context"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	agentcontext "nonoka-im/internal/agent/context"
-	"nonoka-im/internal/agent/domain"
-	agentmetrics "nonoka-im/internal/agent/metrics"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/realtime"
 
 	"github.com/go-kratos/kratos/v2/log"
 )
@@ -97,7 +97,7 @@ type cardPayload struct {
 // executor) owns the lease and passes the state loaded after ClaimRun, so the
 // harness never claims a run itself and never sees a duplicate event.
 func (h *Harness) HandleResolved(ctx context.Context, ev messaging.MessageEvent, agent ResolvedAgent, run *domain.AgentRun, session *domain.AgentSession, snapshot *domain.AgentContextSnapshot, turns []domain.AgentTurn) error {
-	ctx, span := otel.Tracer("nonoka-im/agent/harness").Start(ctx, "agent.handle_event",
+	ctx, span := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(ctx, "agent.handle_event",
 		trace.WithAttributes(
 			attribute.Int64("agent.id", agent.ID),
 			attribute.String("agent.event_id", ev.EventID),
@@ -114,7 +114,7 @@ func (h *Harness) HandleResolved(ctx context.Context, ev messaging.MessageEvent,
 	if h.Authorizer == nil {
 		return h.failRun(ctx, run, &port.Error{Class: port.ClassInvalidConfig, Err: fmt.Errorf("topic authorization unavailable")})
 	}
-	_, authSpan := otel.Tracer("nonoka-im/agent/harness").Start(ctx, "agent.authorize_topic")
+	_, authSpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(ctx, "agent.authorize_topic")
 	if err := h.Authorizer.CanAccessTopic(ctx, ev.SenderID, ev.Topic); err != nil {
 		authSpan.End()
 		return h.failAuth(ctx, run, err)
@@ -195,7 +195,7 @@ func (h *Harness) parkForApproval(parent context.Context, ev messaging.MessageEv
 		AttemptID:   run.AttemptID,
 		CreatedAt:   now,
 	}
-	parkCtx, parkSpan := otel.Tracer("nonoka-im/agent/harness").Start(ctx, "agent.approval.park")
+	parkCtx, parkSpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(ctx, "agent.approval.park")
 	saved, err := h.Store.ParkRunForApproval(parkCtx, run, approval, checkpointIDForRun(run.ID))
 	parkSpan.End()
 	if err != nil {
@@ -225,7 +225,7 @@ func (h *Harness) HandleResume(ctx context.Context, ev messaging.MessageEvent, a
 	if run == nil {
 		return fmt.Errorf("resume mismatch: run %d approval %v", 0, approval)
 	}
-	ctx, span := otel.Tracer("nonoka-im/agent/harness").Start(ctx, "agent.handle_resume",
+	ctx, span := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(ctx, "agent.handle_resume",
 		trace.WithAttributes(
 			attribute.Int64("agent.id", agent.ID),
 			attribute.String("agent.event_id", ev.EventID),
@@ -409,7 +409,7 @@ func (h *Harness) finalize(ctx context.Context, ev messaging.MessageEvent, agent
 	sendCtx := tools.WithRunContext(ctx, tools.RunContext{AgentID: agent.ID, BotID: agent.BotID, ActorUserID: ev.SenderID, Topic: ev.Topic, EventID: ev.EventID})
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(sendCtx), 10*time.Second)
 	defer sendCancel()
-	replyCtx, replySpan := otel.Tracer("nonoka-im/agent/harness").Start(sendCtx, "agent.reply.submit")
+	replyCtx, replySpan := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/harness").Start(sendCtx, "agent.reply.submit")
 	replyMsgID, err := h.Sender.SendReply(replyCtx, ev.Topic, res.Text, clientID)
 	replySpan.End()
 	if err != nil {

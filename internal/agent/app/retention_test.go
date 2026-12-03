@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 )
 
 // The PostgreSQL adapter must satisfy the consumer-owned retention port.

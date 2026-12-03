@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	pb "nonoka-im/api/im/v1"
-	"nonoka-im/internal/conf"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/redis/go-redis/v9"

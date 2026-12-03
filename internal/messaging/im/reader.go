@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 
-	"nonoka-im/internal/im/domain"
-	"nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // Query is the narrow IM application read surface required by messaging.

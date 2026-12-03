@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 
 	jwtMiddleware "github.com/go-kratos/kratos/v2/middleware/auth/jwt"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"

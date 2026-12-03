@@ -13,9 +13,9 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	einotool "github.com/cloudwego/eino/components/tool"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
 )
 
 type fakeStore struct {

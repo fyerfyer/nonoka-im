@@ -5,7 +5,7 @@ package api.im.v1;
 import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";
 
-option go_package = "nonoka-im/api/im/v1;v1";
+option go_package = "github.com/fyerfyer/nonoka-im/api/im/v1;v1";
 
 service ConversationService {
   rpc ListConversations (ListConversationsRequest) returns (ListConversationsReply) {

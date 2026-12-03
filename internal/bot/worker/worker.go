@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	botapp "nonoka-im/internal/bot/app"
-	botdata "nonoka-im/internal/data/bot"
-	"nonoka-im/internal/kafka"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/metrics"
+	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
+	botdata "github.com/fyerfyer/nonoka-im/internal/data/bot"
+	"github.com/fyerfyer/nonoka-im/internal/kafka"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

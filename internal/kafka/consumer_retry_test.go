@@ -11,7 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/segmentio/kafka-go"
 
-	"nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 )
 
 type captureDLQWriter struct {

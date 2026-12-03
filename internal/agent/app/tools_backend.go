@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"nonoka-im/internal/agent/tools"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 )
 
 // Directory resolves display metadata (usernames, group names and members)

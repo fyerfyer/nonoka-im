@@ -5,7 +5,7 @@ package api.agent.v1;
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "nonoka-im/api/agent/v1;v1";
+option go_package = "github.com/fyerfyer/nonoka-im/api/agent/v1;v1";
 
 // AgentRunService is the runtime/observability surface for agent runs and
 // approvals. Configuration remains on the management API until its own proto

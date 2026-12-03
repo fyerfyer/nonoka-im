@@ -10,23 +10,23 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/alert"
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/data"
-	imdata "nonoka-im/internal/data/im"
-	"nonoka-im/internal/im/app"
-	imconsumer "nonoka-im/internal/im/consumer"
-	imgroup "nonoka-im/internal/im/group"
-	impush "nonoka-im/internal/im/push"
-	"nonoka-im/internal/im/search"
-	"nonoka-im/internal/im/seq"
-	mongostore "nonoka-im/internal/im/storage/mongo"
-	kafkax "nonoka-im/internal/kafka"
-	"nonoka-im/internal/logging"
-	messagingkafka "nonoka-im/internal/messaging/kafka"
-	"nonoka-im/internal/metrics"
-	"nonoka-im/internal/realtime"
-	"nonoka-im/internal/server"
+	"github.com/fyerfyer/nonoka-im/internal/alert"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/data"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
+	imconsumer "github.com/fyerfyer/nonoka-im/internal/im/consumer"
+	imgroup "github.com/fyerfyer/nonoka-im/internal/im/group"
+	impush "github.com/fyerfyer/nonoka-im/internal/im/push"
+	"github.com/fyerfyer/nonoka-im/internal/im/search"
+	"github.com/fyerfyer/nonoka-im/internal/im/seq"
+	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
+	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
+	"github.com/fyerfyer/nonoka-im/internal/logging"
+	messagingkafka "github.com/fyerfyer/nonoka-im/internal/messaging/kafka"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/realtime"
+	"github.com/fyerfyer/nonoka-im/internal/server"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/config"
@@ -239,9 +239,6 @@ func main() {
 		}
 		if mailbox := int(bc.Msgworker.GetMailboxQueueSize()); mailbox > 0 && consumerCfg.WorkerCount > 0 {
 			consumerCfg.MaxInflight = consumerCfg.WorkerCount * mailbox
-		}
-		if timeout := bc.Msgworker.GetGroupBatchTimeout(); timeout != nil && timeout.AsDuration() > 0 {
-			log.NewHelper(logger).Warn("group_batch_timeout is deprecated and ignored; group batching is opportunistic")
 		}
 	}
 	if bc.Data.Kafka != nil && bc.Data.Kafka.Partitions > 0 {

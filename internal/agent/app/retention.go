@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
 
 	"github.com/google/uuid"
 )

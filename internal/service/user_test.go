@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	pb "nonoka-im/api/im/v1"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 type fakePresenceChecker struct {

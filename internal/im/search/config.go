@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 )
 
 // FromConfig builds the optional search client. Environment variables override

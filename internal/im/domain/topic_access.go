@@ -1,6 +1,6 @@
 package domain
 
-import "nonoka-im/internal/topic"
+import "github.com/fyerfyer/nonoka-im/internal/topic"
 
 // AuthorizeTopicDirect applies the deterministic ACLs for topics whose
 // membership is encoded in the topic name itself. It is the hot path for P2P

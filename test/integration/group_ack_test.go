@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	imdata "nonoka-im/internal/data/im"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"google.golang.org/protobuf/proto"

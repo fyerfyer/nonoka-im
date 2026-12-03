@@ -3671,7 +3671,7 @@ const file_agent_v1_registry_proto_rawDesc = "" +
 	"/v1/models\x12`\n" +
 	"\vUpdateModel\x12 .api.agent.v1.UpdateModelRequest\x1a\x13.api.agent.v1.Model\"\x1a\x82\xd3\xe4\x93\x02\x14:\x01*2\x0f/v1/models/{id}\x12c\n" +
 	"\vDeleteModel\x12 .api.agent.v1.DeleteModelRequest\x1a\x19.api.agent.v1.StatusReply\"\x17\x82\xd3\xe4\x93\x02\x11*\x0f/v1/models/{id}\x12l\n" +
-	"\vProbeModels\x12 .api.agent.v1.ProbeModelsRequest\x1a\x1e.api.agent.v1.ProbeModelsReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/models/probeB\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
+	"\vProbeModels\x12 .api.agent.v1.ProbeModelsRequest\x1a\x1e.api.agent.v1.ProbeModelsReply\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/models/probeB/Z-github.com/fyerfyer/nonoka-im/api/agent/v1;v1b\x06proto3"
 
 var (
 	file_agent_v1_registry_proto_rawDescOnce sync.Once

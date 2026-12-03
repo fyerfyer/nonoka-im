@@ -5,8 +5,8 @@ import (
 
 	"github.com/go-kratos/kratos/v2/errors"
 
-	pb "nonoka-im/api/im/v1"
-	"nonoka-im/internal/biz"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 )
 
 // UserService provides user-related HTTP APIs.

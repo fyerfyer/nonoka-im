@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/credential"
-	"nonoka-im/internal/agent/domain"
-	agentdata "nonoka-im/internal/data/agent"
+	"github.com/fyerfyer/nonoka-im/internal/agent/credential"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 )
 
 // newWaitingApprovalRun seeds a run stuck at waiting_approval plus its pending

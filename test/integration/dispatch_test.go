@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/gateway"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/gateway"
 )
 
 // TestDispatch_SingleNode_Heartbeat verifies that after a gateway node

@@ -1774,7 +1774,7 @@ const file_agent_v1_runtime_proto_rawDesc = "" +
 	"\rListApprovals\x12\".api.agent.v1.ListApprovalsRequest\x1a .api.agent.v1.ListApprovalsReply\"\x1b\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/agent-approvals\x12n\n" +
 	"\vGetApproval\x12 .api.agent.v1.GetApprovalRequest\x1a\x1b.api.agent.v1.AgentApproval\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/agent-approvals/{id}\x12\x86\x01\n" +
 	"\x0fApproveApproval\x12#.api.agent.v1.ApprovalActionRequest\x1a!.api.agent.v1.ApprovalActionReply\"+\x82\xd3\xe4\x93\x02%:\x01*\" /v1/agent-approvals/{id}/approve\x12\x84\x01\n" +
-	"\x0eRejectApproval\x12#.api.agent.v1.ApprovalActionRequest\x1a!.api.agent.v1.ApprovalActionReply\"*\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/agent-approvals/{id}/rejectB\x1bZ\x19nonoka-im/api/agent/v1;v1b\x06proto3"
+	"\x0eRejectApproval\x12#.api.agent.v1.ApprovalActionRequest\x1a!.api.agent.v1.ApprovalActionReply\"*\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/agent-approvals/{id}/rejectB/Z-github.com/fyerfyer/nonoka-im/api/agent/v1;v1b\x06proto3"
 
 var (
 	file_agent_v1_runtime_proto_rawDescOnce sync.Once

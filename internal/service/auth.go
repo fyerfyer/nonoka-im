@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 
-	pb "nonoka-im/api/im/v1"
-	"nonoka-im/internal/biz"
+	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/biz"
 
 	"github.com/go-kratos/kratos/v2/errors"
 	jwtMiddleware "github.com/go-kratos/kratos/v2/middleware/auth/jwt"

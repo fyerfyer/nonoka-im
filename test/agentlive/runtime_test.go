@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/eino"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/eino"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 func liveConfig(t *testing.T) (string, string, string) {

@@ -3,7 +3,7 @@ package botdata
 import (
 	"encoding/json"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 func toDomainBot(row botRow) domain.Bot {

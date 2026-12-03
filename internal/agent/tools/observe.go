@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	agentmetrics "nonoka-im/internal/agent/metrics"
+	agentmetrics "github.com/fyerfyer/nonoka-im/internal/agent/metrics"
 
 	"github.com/cloudwego/eino/compose"
 	"go.opentelemetry.io/otel"
@@ -18,7 +18,7 @@ import (
 // deliberately records names, IDs, status and duration only; arguments and
 // results stay out of telemetry.
 func ObserveMiddleware(metrics *agentmetrics.Metrics) compose.ToolMiddleware {
-	tracer := otel.Tracer("nonoka-im/agent/tools")
+	tracer := otel.Tracer("github.com/fyerfyer/nonoka-im/agent/tools")
 	wrap := func(next compose.InvokableToolEndpoint) compose.InvokableToolEndpoint {
 		return func(ctx context.Context, input *compose.ToolInput) (*compose.ToolOutput, error) {
 			start := time.Now()

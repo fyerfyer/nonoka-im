@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/audit"
-	"nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
 )
 
 // ApprovalService owns the approval inbox and one-shot decisions.

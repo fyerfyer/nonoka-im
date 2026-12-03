@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/im/domain"
 )
 
 // TestSaveP2P_FullDuplicateUsesCanonicalSeq covers the crash/rebalance path:

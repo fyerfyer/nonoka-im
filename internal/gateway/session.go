@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"nonoka-im/internal/gatewayregistry"
+	"github.com/fyerfyer/nonoka-im/internal/gatewayregistry"
 
 	"github.com/redis/go-redis/v9"
 )

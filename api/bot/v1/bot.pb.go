@@ -1717,7 +1717,7 @@ const file_bot_v1_bot_proto_rawDesc = "" +
 	"\x0eTestBotWebhook\x12\x19.api.bot.v1.GetBotRequest\x1a\x1f.api.bot.v1.TestBotWebhookReply\"%\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/bots/{id}/webhook/test\x12\x7f\n" +
 	"\x11ListBotDeliveries\x12$.api.bot.v1.ListBotDeliveriesRequest\x1a\".api.bot.v1.ListBotDeliveriesReply\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/v1/bots/{id}/deliveries\x12\x97\x01\n" +
 	"\x11ReplayBotDelivery\x12$.api.bot.v1.ReplayBotDeliveryRequest\x1a\".api.bot.v1.ReplayBotDeliveryReply\"8\x82\xd3\xe4\x93\x022:\x01*\"-/v1/bots/{id}/deliveries/{delivery_id}/replay\x12h\n" +
-	"\vGetBotUsage\x12\x1e.api.bot.v1.GetBotUsageRequest\x1a\x1c.api.bot.v1.GetBotUsageReply\"\x1b\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/bots/{id}/usageB\x19Z\x17nonoka-im/api/bot/v1;v1b\x06proto3"
+	"\vGetBotUsage\x12\x1e.api.bot.v1.GetBotUsageRequest\x1a\x1c.api.bot.v1.GetBotUsageReply\"\x1b\x82\xd3\xe4\x93\x02\x15\x12\x13/v1/bots/{id}/usageB-Z+github.com/fyerfyer/nonoka-im/api/bot/v1;v1b\x06proto3"
 
 var (
 	file_bot_v1_bot_proto_rawDescOnce sync.Once

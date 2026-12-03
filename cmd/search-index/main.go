@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/im/search"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/im/search"
 
 	"github.com/go-kratos/kratos/v2/config"
 	"github.com/go-kratos/kratos/v2/config/file"

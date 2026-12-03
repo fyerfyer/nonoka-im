@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"nonoka-im/internal/bot/domain"
+	"github.com/fyerfyer/nonoka-im/internal/bot/domain"
 )
 
 func newWebhookSecret() (string, error) {

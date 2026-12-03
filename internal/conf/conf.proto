@@ -1,7 +1,7 @@
 syntax = "proto3";
 package kratos.api;
 
-option go_package = "nonoka-im/internal/conf;conf";
+option go_package = "github.com/fyerfyer/nonoka-im/internal/conf;conf";
 
 import "google/protobuf/duration.proto";
 
@@ -195,9 +195,6 @@ message MsgworkerConfig {
   // Max number of group messages to batch before MongoDB insert. Batching is
   // opportunistic: the keyed dispatcher drains whatever is already queued.
   int32 group_batch_size = 4;
-  // Deprecated: no longer used. Batching has no fill-wait window; this field
-  // is kept so older configuration files still parse.
-  google.protobuf.Duration group_batch_timeout = 5 [deprecated = true];
   // Number of concurrent persistence workers. This is independent of the
   // Kafka partition count; each topic is still processed in order.
   int32 persist_workers = 6;

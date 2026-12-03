@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/segmentio/kafka-go"
 	"google.golang.org/protobuf/proto"
-	v1 "nonoka-im/api/im/v1"
-	"nonoka-im/internal/conf"
 )
 
 // MessageProducer produces upstream messages to Kafka.

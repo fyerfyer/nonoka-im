@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	v1 "nonoka-im/api/im/v1"
+	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
 
 type AuthResource struct {

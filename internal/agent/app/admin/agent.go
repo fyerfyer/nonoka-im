@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/tools/catalog"
-	"nonoka-im/internal/audit"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/tools/catalog"
+	"github.com/fyerfyer/nonoka-im/internal/audit"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

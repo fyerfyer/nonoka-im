@@ -3,7 +3,7 @@ package sdk
 import (
 	"errors"
 
-	rt "nonoka-im/pkg/sdk/internal/realtime"
+	rt "github.com/fyerfyer/nonoka-im/pkg/sdk/internal/realtime"
 )
 
 var (

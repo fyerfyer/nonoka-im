@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/conf"
-	"nonoka-im/internal/data"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+	"github.com/fyerfyer/nonoka-im/internal/data"
 )
 
 // setupTestAgentStore connects to a real PostgreSQL for SQL behavior tests.

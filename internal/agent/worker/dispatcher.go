@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"nonoka-im/internal/agent/app"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/authz"
-	"nonoka-im/internal/messaging"
-	"nonoka-im/internal/topic"
+	"github.com/fyerfyer/nonoka-im/internal/agent/app"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/authz"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
+	"github.com/fyerfyer/nonoka-im/internal/topic"
 
 	"github.com/go-kratos/kratos/v2/log"
 )

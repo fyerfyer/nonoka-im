@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
 )
 
 // ResolveForRun returns the direct OpenAI-compatible endpoint for one

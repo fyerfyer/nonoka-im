@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	agentcontext "nonoka-im/internal/agent/context"
-	"nonoka-im/internal/agent/domain"
-	"nonoka-im/internal/agent/port"
-	"nonoka-im/internal/messaging"
+	agentcontext "github.com/fyerfyer/nonoka-im/internal/agent/context"
+	"github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/agent/port"
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 type loadSender struct{ next atomic.Int64 }

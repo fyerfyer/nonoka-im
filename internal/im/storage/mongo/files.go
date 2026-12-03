@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"nonoka-im/internal/im/app"
+	"github.com/fyerfyer/nonoka-im/internal/im/app"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
