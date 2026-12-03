@@ -632,7 +632,11 @@ func provideWebSocketServer(handler *gateway.Handler, logger log.Logger, hb gate
 	if gatewayConf != nil {
 		allowedOrigins = gatewayConf.AllowedOrigins
 	}
-	return gateway.NewWebSocketServer(handler, logger, hb.ReadTimeout, hb.WriteTimeout, allowedOrigins)
+	ws := gateway.NewWebSocketServer(handler, logger, hb.ReadTimeout, hb.WriteTimeout, allowedOrigins)
+	if gatewayConf != nil {
+		ws.SetAdmissionLimits(int(gatewayConf.GetMaxConnections()), gatewayConf.GetAuthTimeout().AsDuration())
+	}
+	return ws
 }
 
 // provideHandler centralizes runtime-only gateway options so wire_gen.go stays generated.
@@ -643,6 +647,12 @@ func provideHandler(manager *gateway.Manager, sessions *gateway.SessionManager, 
 	}
 	if gatewayConf != nil && gatewayConf.MsgRateLimit != nil {
 		h.SetMessageRateLimit(gatewayConf.MsgRateLimit.MsgPerSec, int(gatewayConf.MsgRateLimit.Burst))
+	}
+	if gatewayConf != nil && gatewayConf.GetMaxDevicesPerUser() > 0 {
+		h.SetMaxDevicesPerUser(int(gatewayConf.GetMaxDevicesPerUser()))
+	}
+	if gatewayConf != nil && gatewayConf.GetAckRateLimit() != nil {
+		h.SetAckRateLimit(gatewayConf.GetAckRateLimit().GetMsgPerSec(), int(gatewayConf.GetAckRateLimit().GetBurst()))
 	}
 	h.SetPeerBus(peerBus)
 	h.SetGroupMemberResolver(func(ctx context.Context, groupID string) ([]int64, error) {

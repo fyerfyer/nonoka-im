@@ -29,6 +29,12 @@ type Metrics struct {
 	GatewayControlDropped  prometheus.Counter
 	GatewayReceiptDropped  prometheus.Counter
 	GatewayShutdownTimeout prometheus.Counter
+	// GatewayAdmissionRejected counts WebSocket admissions rejected by reason
+	// (total_connections, auth_timeout, device_limit).
+	GatewayAdmissionRejected *prometheus.CounterVec
+	// GatewayReceiptRateLimited counts ACK/READ_RECEIPT/PULL packets dropped
+	// by the per-connection control-packet token bucket.
+	GatewayReceiptRateLimited prometheus.Counter
 
 	// MsgWorker consumption metrics.
 	MessagesConsumed       prometheus.Counter
@@ -158,6 +164,18 @@ func NewMetrics() *Metrics {
 			Subsystem: "gateway",
 			Name:      "shutdown_timeout_total",
 			Help:      "WebSocket drain grace periods that expired before every handler exited.",
+		}),
+		GatewayAdmissionRejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "admission_rejected_total",
+			Help:      "WebSocket connection admissions rejected by reason.",
+		}, []string{"reason"}),
+		GatewayReceiptRateLimited: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "gateway",
+			Name:      "receipt_rate_limited_total",
+			Help:      "Inbound ACK/read-receipt/pull packets dropped by the per-connection control rate limit.",
 		}),
 		MessagesConsumed: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
@@ -396,6 +414,8 @@ func NewMetrics() *Metrics {
 		m.GatewayControlDropped,
 		m.GatewayReceiptDropped,
 		m.GatewayShutdownTimeout,
+		m.GatewayAdmissionRejected,
+		m.GatewayReceiptRateLimited,
 		m.MessagesConsumed,
 		m.MessagesProcessed,
 		m.MessagesDuplicate,
@@ -812,5 +832,20 @@ func (m *Metrics) IncIdempotencyConflict() {
 func (m *Metrics) IncGatewayShutdownTimeout() {
 	if m != nil && m.GatewayShutdownTimeout != nil {
 		m.GatewayShutdownTimeout.Inc()
+	}
+}
+
+// IncGatewayAdmissionRejected counts a rejected WebSocket admission by reason.
+func (m *Metrics) IncGatewayAdmissionRejected(reason string) {
+	if m != nil && m.GatewayAdmissionRejected != nil {
+		m.GatewayAdmissionRejected.WithLabelValues(reason).Inc()
+	}
+}
+
+// IncGatewayReceiptRateLimited counts an inbound control packet dropped by the
+// per-connection ACK/read-receipt/pull rate limit.
+func (m *Metrics) IncGatewayReceiptRateLimited() {
+	if m != nil && m.GatewayReceiptRateLimited != nil {
+		m.GatewayReceiptRateLimited.Inc()
 	}
 }

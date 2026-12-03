@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	agentv1 "github.com/fyerfyer/nonoka-im/api/agent/v1"
 	botv1 "github.com/fyerfyer/nonoka-im/api/bot/v1"
@@ -128,6 +131,10 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 		khttp.Middleware(middlewares...),
 		khttp.ResponseEncoder(agentNumericResponseEncoder),
 		khttp.ErrorEncoder(agentErrorEncoder),
+		// JSON API bodies are small. Cap them well above normal message
+		// payloads while leaving file upload/download and signed media routes
+		// stream-oriented.
+		khttp.Filter(httpJSONBodyLimit(defaultMaxJSONRequestBodyBytes)),
 	}
 	if c.Http.Network != "" {
 		opts = append(opts, khttp.Network(c.Http.Network))
@@ -250,6 +257,97 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 	}
 
 	return srv
+}
+
+// defaultMaxJSONRequestBodyBytes caps ordinary JSON API bodies at 2 MiB.
+const defaultMaxJSONRequestBodyBytes = 2 << 20
+
+// httpJSONBodyLimit rejects ordinary API requests whose body exceeds limit.
+// Upload/download and signed media routes stream bytes and are exempt. A
+// declared Content-Length is checked before the handler runs; chunked bodies
+// are wrapped with http.MaxBytesReader and a 4xx response triggered by the
+// overflow is rewritten to 413 so clients always observe the correct status.
+func httpJSONBodyLimit(limit int64) khttp.FilterFunc {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if limit <= 0 || r.Body == nil || !isJSONBodyLimitedPath(r.URL.Path) || r.ContentLength == 0 {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.ContentLength > limit {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			var exceeded atomic.Bool
+			r.Body = &bodyLimitReadCloser{
+				body:     http.MaxBytesReader(w, r.Body, limit),
+				exceeded: &exceeded,
+			}
+			next.ServeHTTP(&bodyLimitResponseWriter{ResponseWriter: w, exceeded: &exceeded}, r)
+		})
+	}
+}
+
+// isJSONBodyLimitedPath excludes stream-oriented upload/download and media
+// routes, plus endpoints whose request bodies are managed by their own
+// protocol (WebSocket upgrade) or not used at all.
+func isJSONBodyLimitedPath(path string) bool {
+	switch {
+	case path == "/v1/files", strings.HasPrefix(path, "/v1/files/"):
+		return false
+	case strings.HasPrefix(path, "/v1/media/"):
+		return false
+	case path == "/ws", path == "/metrics", strings.HasPrefix(path, "/debug/pprof/"):
+		return false
+	default:
+		return true
+	}
+}
+
+type bodyLimitReadCloser struct {
+	body     io.ReadCloser
+	exceeded *atomic.Bool
+}
+
+func (b *bodyLimitReadCloser) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			b.exceeded.Store(true)
+		}
+	}
+	return n, err
+}
+
+func (b *bodyLimitReadCloser) Close() error {
+	return b.body.Close()
+}
+
+// bodyLimitResponseWriter rewrites a decode failure caused by the body limit
+// (normally a 400 from the JSON decoder) to 413.
+type bodyLimitResponseWriter struct {
+	http.ResponseWriter
+	exceeded *atomic.Bool
+}
+
+func (w *bodyLimitResponseWriter) WriteHeader(statusCode int) {
+	if w.exceeded.Load() && statusCode >= 400 && statusCode < 500 {
+		statusCode = http.StatusRequestEntityTooLarge
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *bodyLimitResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// Flush preserves the streaming capability of handlers that type-assert
+// http.Flusher directly instead of using http.ResponseController.
+func (w *bodyLimitResponseWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 func isLoopbackOrigin(origin string) bool {

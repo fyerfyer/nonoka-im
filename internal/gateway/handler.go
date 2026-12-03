@@ -22,6 +22,19 @@ const (
 	// errCodeRateLimited is returned to the sender when a connection
 	// exceeds its publish rate limit. The connection stays open.
 	errCodeRateLimited = 4029
+
+	// defaultAckRatePerSec leaves room for clients that ACK per message
+	// instead of per notify batch: 200 control packets per second per client
+	// is four times the one-batch-per-100ms baseline, while the burst absorbs
+	// reconnect/backlog spikes. Perf configs raise this further.
+	defaultAckRatePerSec = 200.0
+	defaultAckBurst      = 1000
+	// defaultMaxDevicesPerUser caps distinct devices per user across all
+	// gateways unless overridden by configuration.
+	defaultMaxDevicesPerUser = 8
+	// errCodeTooManyDevices is returned when auth would exceed the global
+	// per-user device cap. The connection is then closed with policy violation.
+	errCodeTooManyDevices = 4031
 )
 
 // Handler handles incoming WebSocket packets.
@@ -49,6 +62,16 @@ type Handler struct {
 	msgRate  float64
 	msgBurst int
 	limiters sync.Map
+
+	// Per-connection ACK/READ_RECEIPT/PULL rate limit. It is separate from
+	// the publish bucket so a busy publisher cannot throttle its own ACKs.
+	ackRate     float64
+	ackBurst    int
+	ackLimiters sync.Map
+
+	// maxDevicesPerUser is the global per-user device cap enforced during
+	// auth against the shared Redis session hash. <=0 disables the check.
+	maxDevicesPerUser int
 
 	// receiptSem bounds async ACK/read receipt processing.
 	receiptSem     chan struct{}
@@ -87,6 +110,9 @@ func NewHandler(manager *Manager, sessionManager *SessionManager, messages *imap
 		recallWindow:      2 * time.Minute,
 		msgRate:           defaultMsgRatePerSec,
 		msgBurst:          defaultMsgBurst,
+		ackRate:           defaultAckRatePerSec,
+		ackBurst:          defaultAckBurst,
+		maxDevicesPerUser: defaultMaxDevicesPerUser,
 		receiptSem:        make(chan struct{}, 512),
 		receiptDedup:      make(map[string]time.Time),
 		log:               log.NewHelper(logger),
@@ -115,6 +141,29 @@ func (h *Handler) SetMessageRateLimit(msgPerSec float64, burst int) {
 	h.limiters = sync.Map{}
 }
 
+// SetAckRateLimit configures the per-connection ACK/READ_RECEIPT/PULL token
+// bucket. ackPerSec <= 0 disables limiting (fail open); burst < 1 resets to 1.
+// Existing buckets are reset.
+func (h *Handler) SetAckRateLimit(ackPerSec float64, burst int) {
+	if burst < 1 {
+		burst = 1
+	}
+	if ackPerSec > 0 {
+		h.ackRate = ackPerSec
+		h.ackBurst = burst
+	} else {
+		h.ackRate = float64(rate.Inf)
+		h.ackBurst = burst
+	}
+	h.ackLimiters = sync.Map{}
+}
+
+// SetMaxDevicesPerUser configures the global per-user device cap enforced at
+// auth. Non-positive values disable the check.
+func (h *Handler) SetMaxDevicesPerUser(max int) {
+	h.maxDevicesPerUser = max
+}
+
 // limiterFor returns (creating if needed) the token bucket of a connection.
 func (h *Handler) limiterFor(connID string) *rate.Limiter {
 	if v, ok := h.limiters.Load(connID); ok {
@@ -123,6 +172,34 @@ func (h *Handler) limiterFor(connID string) *rate.Limiter {
 	limiter := rate.NewLimiter(rate.Limit(h.msgRate), h.msgBurst)
 	actual, _ := h.limiters.LoadOrStore(connID, limiter)
 	return actual.(*rate.Limiter)
+}
+
+// ackLimiterFor returns (creating if needed) the control-packet bucket of a
+// connection.
+func (h *Handler) ackLimiterFor(connID string) *rate.Limiter {
+	if v, ok := h.ackLimiters.Load(connID); ok {
+		return v.(*rate.Limiter)
+	}
+	limiter := rate.NewLimiter(rate.Limit(h.ackRate), h.ackBurst)
+	actual, _ := h.ackLimiters.LoadOrStore(connID, limiter)
+	return actual.(*rate.Limiter)
+}
+
+// allowReceiptPacket applies the ACK/READ_RECEIPT/PULL rate limit. A limiting
+// failure drops the packet instead of closing the socket: the client can retry
+// and durable state remains recoverable via pull.
+func (h *Handler) allowReceiptPacket(c *Connection) bool {
+	if c == nil || h.ackRate <= 0 {
+		return true
+	}
+	if h.ackLimiterFor(c.ConnID()).Allow() {
+		return true
+	}
+	if h.metrics != nil {
+		h.metrics.IncGatewayReceiptRateLimited()
+	}
+	h.log.Warnf("control packet rate limited: conn=%s user_id=%d", c.ConnID(), c.UserID())
+	return false
 }
 
 // SetRecallWindow configures the server-side recall age limit.
@@ -302,6 +379,7 @@ func (h *Handler) sendError(c *Connection, seq uint64, cmd v1.Command, code int3
 // OnConnectionClose handles connection cleanup when a connection closes.
 func (h *Handler) OnConnectionClose(c *Connection) {
 	h.limiters.Delete(c.ConnID())
+	h.ackLimiters.Delete(c.ConnID())
 
 	if c.UserID() != 0 {
 		// Remove from local connection manager

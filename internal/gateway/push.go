@@ -71,6 +71,9 @@ func (s *PushService) PushToUser(ctx context.Context, req *pb.PushToUserRequest)
 
 	packet := notifyBatchPacket(msg.GetTopic(), []*pb.MessagePush{msg})
 
+	for _, c := range s.manager.GetAll(req.GetUserId()) {
+		c.MarkPushedMessages(msg.GetTopic(), []*pb.MessagePush{msg})
+	}
 	delivered := s.manager.BroadcastToUser(req.GetUserId(), packet)
 	s.log.Debugf("push to user: user_id=%d, delivered=%d", req.GetUserId(), delivered)
 
@@ -104,7 +107,7 @@ func (s *PushService) BatchPushToUsers(ctx context.Context, req *pb.BatchPushToU
 	}
 
 	// Use worker pool for concurrent delivery
-	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, msg.GetTopic(), marshaled, sendLaneData)
+	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, msg.GetTopic(), marshaled, sendLaneData, []*pb.MessagePush{msg})
 
 	s.log.Debugf("batch push: users=%d, total_delivered=%d, failed=%d",
 		len(userIDs), totalDelivered, len(failedUserIDs))
@@ -152,7 +155,7 @@ func (s *PushService) BatchPushMessages(ctx context.Context, req *pb.BatchPushMe
 		return nil, status.Error(codes.Internal, "marshal batch push frame")
 	}
 
-	totalDelivered, failedUserIDs := s.batchPushMessagesConcurrent(ctx, userIDs, topic, frame, len(msgs))
+	totalDelivered, failedUserIDs := s.batchPushMessagesConcurrent(ctx, userIDs, topic, frame, msgs)
 	if m := s.manager.metrics; m != nil {
 		m.AddMessagesPushed(float64(totalDelivered))
 	}
@@ -189,7 +192,8 @@ func notifyBatchPacket(topic string, msgs []*pb.MessagePush) *pb.Packet {
 // gateway_messages_pushed_total keeps its message semantics. A user is reported
 // failed only when at least one device was online but no device accepted the
 // complete frame; offline users are durable-pull clients.
-func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs []int64, topic string, frame []byte, messagesPerUser int) (int, []int64) {
+func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs []int64, topic string, frame []byte, msgs []*pb.MessagePush) (int, []int64) {
+	messagesPerUser := len(msgs)
 	workerCount := min(len(userIDs), getPushWorkerCount())
 	if workerCount < 1 {
 		workerCount = 1
@@ -240,6 +244,9 @@ func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs [
 				delivered := 0
 				complete := false
 				for _, c := range conns {
+					// Record the high-water mark before the frame can be read
+					// so an immediate client ACK always sees a known seq.
+					c.MarkPushedMessages(topic, msgs)
 					if err := c.SendRawBytesUnsafe(frame); err != nil {
 						if err == ErrSendChannelFull {
 							if s.manager.metrics != nil {
@@ -250,7 +257,6 @@ func (s *PushService) batchPushMessagesConcurrent(ctx context.Context, userIDs [
 					}
 					delivered += messagesPerUser
 					complete = true
-					c.MarkTopic(topic)
 				}
 				if s.manager.metrics != nil {
 					s.manager.metrics.ObservePushLatency(time.Since(userStart).Seconds())
@@ -384,7 +390,7 @@ func (s *PushService) BatchPushReceiptToUsers(ctx context.Context, req *pb.Batch
 
 	// Receipts are control traffic: keep them off the notification lane so a
 	// saturated group push cannot head-of-line block publish confirmations.
-	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, "", marshaled, sendLaneControl)
+	totalDelivered, failedUserIDs := s.batchPushConcurrent(ctx, userIDs, "", marshaled, sendLaneControl, nil)
 
 	s.log.Debugf("batch push receipts: users=%d, total_delivered=%d, failed=%d",
 		len(userIDs), totalDelivered, len(failedUserIDs))
@@ -510,7 +516,7 @@ func (s *PushService) broadcastReceiptsToUser(userID int64, receipts []*pb.SendR
 
 // batchPushConcurrent distributes users across a fixed worker pool and routes
 // every pre-marshaled frame to the given lane.
-func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, topic string, marshaled []byte, lane sendLane) (int, []int64) {
+func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, topic string, marshaled []byte, lane sendLane, msgs []*pb.MessagePush) (int, []int64) {
 	workerCount := min(len(userIDs), getPushWorkerCount())
 
 	type result struct {
@@ -554,12 +560,12 @@ func (s *PushService) batchPushConcurrent(ctx context.Context, userIDs []int64, 
 				if lane == sendLaneControl {
 					delivered = s.manager.BroadcastToUserRawControl(userID, marshaled)
 				} else {
-					delivered = s.manager.BroadcastToUserRaw(userID, marshaled)
-					if delivered > 0 {
+					if len(msgs) > 0 {
 						for _, c := range s.manager.GetAll(userID) {
-							c.MarkTopic(topic)
+							c.MarkPushedMessages(topic, msgs)
 						}
 					}
+					delivered = s.manager.BroadcastToUserRaw(userID, marshaled)
 				}
 				resultCh <- result{userID: userID, delivered: delivered}
 			}

@@ -72,6 +72,49 @@ func (s *SessionManager) deviceSessionKey(userID int64) string {
 	return gatewayregistry.DeviceSessionKey(userID)
 }
 
+// ReserveDevice atomically claims one device slot in the shared per-user
+// session hash. Re-authenticating a device that already holds a slot is always
+// allowed; a new device is rejected when the hash already holds maxDevices
+// entries. The hash TTL is refreshed on every successful reservation so an
+// abandoned connection cannot pin a slot past the heartbeat window.
+//
+// The check and the write run in one Lua script, so concurrent auth requests
+// from multiple gateways cannot race past the cap. A Redis outage is returned
+// to the caller, which fails open: availability of the IM service is more
+// important than a best-effort admission check.
+func (s *SessionManager) ReserveDevice(ctx context.Context, userID int64, deviceID, connID string, ttl time.Duration, maxDevices int) (bool, error) {
+	if s == nil || s.redis == nil || userID <= 0 || deviceID == "" || maxDevices <= 0 {
+		return true, nil
+	}
+	seconds := int64(ttl / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	const reserveDeviceScript = `
+		local device_key = KEYS[1]
+		local device_id = ARGV[1]
+		local value = ARGV[2]
+		local ttl_seconds = tonumber(ARGV[3])
+		local max_devices = tonumber(ARGV[4])
+
+		-- A reconnecting device keeps its slot even when the cap is full.
+		if redis.call("hexists", device_key, device_id) == 0 then
+			if redis.call("hlen", device_key) >= max_devices then
+				return 0
+			end
+		end
+		redis.call("hset", device_key, device_id, value)
+		redis.call("expire", device_key, ttl_seconds)
+		return 1
+	`
+	allowed, err := s.redis.Eval(ctx, reserveDeviceScript, []string{s.deviceSessionKey(userID)},
+		deviceID, sessionValue(s.nodeID, connID), seconds, maxDevices).Int()
+	if err != nil {
+		return false, err
+	}
+	return allowed == 1, nil
+}
+
 // SetSession registers a user's session to this node with TTL.
 func (s *SessionManager) SetSession(ctx context.Context, userID int64, deviceID, connID string, ttl time.Duration) error {
 	key := s.userSessionKey(userID)

@@ -14,6 +14,14 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const (
+	// defaultMaxConnections bounds accepted WebSocket sockets per gateway.
+	defaultMaxConnections = 10000
+	// defaultAuthTimeout is how long a newly upgraded socket may stay
+	// unauthenticated before it is closed with a policy violation.
+	defaultAuthTimeout = 10 * time.Second
+)
+
 // WebSocketServer is the gateway WebSocket server.
 type WebSocketServer struct {
 	handler *Handler
@@ -24,9 +32,13 @@ type WebSocketServer struct {
 	readTimeout  time.Duration
 	writeTimeout time.Duration
 
-	// connMu guards draining and conns. Upgrades register their connection
-	// under the same lock that Shutdown uses to stop admission, so no
-	// connection can be added after the drain starts waiting.
+	maxConnections int
+	authTimeout    time.Duration
+
+	// connMu guards draining, conns and the admission limits. Upgrades
+	// register their connection under the same lock that Shutdown uses to
+	// stop admission, so no connection can be added after the drain starts
+	// waiting and the total cap cannot be raced by concurrent upgrades.
 	connMu   sync.Mutex
 	conns    map[string]*Connection
 	draining bool
@@ -51,12 +63,14 @@ func NewWebSocketServer(handler *Handler, logger log.Logger, readTimeout time.Du
 	}
 
 	s := &WebSocketServer{
-		handler:      handler,
-		log:          log.NewHelper(logger),
-		readTimeout:  readTimeout,
-		writeTimeout: writeTimeout,
-		conns:        make(map[string]*Connection),
-		idleStop:     make(chan struct{}),
+		handler:        handler,
+		log:            log.NewHelper(logger),
+		readTimeout:    readTimeout,
+		writeTimeout:   writeTimeout,
+		maxConnections: defaultMaxConnections,
+		authTimeout:    defaultAuthTimeout,
+		conns:          make(map[string]*Connection),
+		idleStop:       make(chan struct{}),
 	}
 
 	s.upgrader = websocket.Upgrader{
@@ -79,6 +93,23 @@ func (s *WebSocketServer) Start(ctx context.Context) {
 		return
 	}
 	s.handler.Start(ctx)
+}
+
+// SetAdmissionLimits configures the total connection cap and the
+// unauthenticated-connection timeout. Non-positive values keep the defaults;
+// callers configure this before Start.
+func (s *WebSocketServer) SetAdmissionLimits(maxConnections int, authTimeout time.Duration) {
+	if s == nil {
+		return
+	}
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if maxConnections > 0 {
+		s.maxConnections = maxConnections
+	}
+	if authTimeout > 0 {
+		s.authTimeout = authTimeout
+	}
 }
 
 // IsDraining reports whether the server has stopped accepting upgrades.
@@ -132,6 +163,11 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "gateway is draining", http.StatusServiceUnavailable)
 		return
 	}
+	if s.atCapacity() {
+		s.incAdmissionRejected("total_connections")
+		http.Error(w, "gateway is at capacity", http.StatusServiceUnavailable)
+		return
+	}
 
 	wsConn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -147,16 +183,26 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn := NewConnection(wsConn, connID, s.readTimeout, s.writeTimeout, s.onConnectionClose, m)
 
-	// Re-check draining under connMu. An upgrade can race with Shutdown
-	// between the fast check above and the registration below.
+	// Re-check draining and the total cap under connMu. An upgrade can race
+	// with Shutdown or with other upgrades between the fast check and the
+	// registration below. Only registered sockets count toward the cap, so a
+	// rejected upgrade never consumes a slot.
 	s.connMu.Lock()
 	if s.draining {
 		s.connMu.Unlock()
 		conn.CloseWithReason(websocket.CloseGoingAway, "gateway is draining")
 		return
 	}
+	if s.maxConnections > 0 && len(s.conns) >= s.maxConnections {
+		s.connMu.Unlock()
+		s.incAdmissionRejected("total_connections")
+		s.log.Warnf("websocket admission rejected: conn_id=%s reason=total_connections", connID)
+		conn.CloseWithReason(websocket.CloseTryAgainLater, "gateway is at capacity")
+		return
+	}
 	s.conns[connID] = conn
 	s.connWG.Add(1)
+	authTimeout := s.authTimeout
 	s.connMu.Unlock()
 
 	// Start handling packets. A handler panic must not crash the whole
@@ -172,8 +218,37 @@ func (s *WebSocketServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.handler.HandlePacket(conn, packet)
 		}
 	})
+	conn.StartAuthTimer(authTimeout, func() { s.onAuthTimeout(conn) })
 
 	s.log.Infof("websocket connected: conn_id=%s, remote=%s", connID, wsConn.RemoteAddr().String())
+}
+
+// atCapacity reports whether the accepted-connection count has reached the
+// configured cap.
+func (s *WebSocketServer) atCapacity() bool {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if s.draining {
+		return false
+	}
+	return s.maxConnections > 0 && len(s.conns) >= s.maxConnections
+}
+
+// onAuthTimeout closes a socket that never completed CMD_AUTH. The connection
+// method performs the state transition under lifecycleMu, so an auth that won
+// the race is never closed and does not emit a false rejection metric.
+func (s *WebSocketServer) onAuthTimeout(conn *Connection) {
+	if !conn.FailIfUnauthenticated(websocket.ClosePolicyViolation, "authentication timeout") {
+		return
+	}
+	s.incAdmissionRejected("auth_timeout")
+	s.log.Warnf("websocket admission rejected: conn_id=%s reason=auth_timeout", conn.ConnID())
+}
+
+func (s *WebSocketServer) incAdmissionRejected(reason string) {
+	if s != nil && s.handler != nil && s.handler.metrics != nil {
+		s.handler.metrics.IncGatewayAdmissionRejected(reason)
+	}
 }
 
 // Shutdown drains the WebSocket server:

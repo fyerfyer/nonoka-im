@@ -15,6 +15,9 @@ func (h *Handler) handleAck(ctx context.Context, c *Connection, packet *v1.Packe
 	if c.State() != ConnStateAuthed {
 		return
 	}
+	if !h.allowReceiptPacket(c) {
+		return
+	}
 
 	req := packet.GetAckReq()
 	if req == nil {
@@ -30,7 +33,14 @@ func (h *Handler) handleAck(ctx context.Context, c *Connection, packet *v1.Packe
 			h.log.Warnf("group ack for a topic this socket never received ignored: user_id=%d topic=%s", c.UserID(), req.GetTopic())
 			return
 		}
-		h.processGroupAck(ctx, c.UserID(), req)
+		// A client cannot acknowledge a seq it was never sent (or pulled).
+		// This rejects forged seqs before they reach the receipt fan-out.
+		if !c.IsKnownPushedSeq(req.GetTopic(), req.GetTopicSeq()) {
+			h.log.Warnf("group ack above pushed high-water mark ignored: user_id=%d topic=%s seq=%d",
+				c.UserID(), req.GetTopic(), req.GetTopicSeq())
+			return
+		}
+		h.processGroupAck(ctx, c, req)
 		return
 	}
 
@@ -45,6 +55,9 @@ func (h *Handler) handleAck(ctx context.Context, c *Connection, packet *v1.Packe
 // are claimed under one dedup lock and P2P/system acks share one receipt task.
 func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.Packet) {
 	if c.State() != ConnStateAuthed {
+		return
+	}
+	if !h.allowReceiptPacket(c) {
 		return
 	}
 	req := packet.GetAckBatchReq()
@@ -72,12 +85,25 @@ func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.
 		otherAcks = append(otherAcks, ack)
 	}
 
+	// Validate every group seq before claiming any receipt. A batch that mixes
+	// plausible and forged seqs is rejected as a whole; partially trusting a
+	// frame would let an attacker probe the high-water mark.
 	for topic, acks := range groupAcks {
 		if !c.KnowsTopic(topic) {
 			h.log.Warnf("group ack batch for a topic this socket never received ignored: user_id=%d topic=%s", c.UserID(), topic)
-			continue
+			return
 		}
-		h.processGroupAckBatch(ctx, c.UserID(), topic, acks)
+		for _, ack := range acks {
+			if !c.IsKnownPushedSeq(topic, ack.GetTopicSeq()) {
+				h.log.Warnf("group ack batch rejected: implausible seq: user_id=%d topic=%s seq=%d count=%d",
+					c.UserID(), topic, ack.GetTopicSeq(), len(req.GetAcks()))
+				return
+			}
+		}
+	}
+
+	for topic, acks := range groupAcks {
+		h.processGroupAckBatch(ctx, c, topic, acks)
 	}
 	if len(otherAcks) > 0 {
 		h.runReceiptTask(func(taskCtx context.Context) {
@@ -88,17 +114,18 @@ func (h *Handler) handleAckBatch(ctx context.Context, c *Connection, packet *v1.
 	}
 }
 
-func (h *Handler) processGroupAck(ctx context.Context, userID int64, req *v1.AckRequest) {
+func (h *Handler) processGroupAck(ctx context.Context, c *Connection, req *v1.AckRequest) {
 	if req == nil {
 		return
 	}
-	h.processGroupAckBatch(ctx, userID, req.GetTopic(), []*v1.AckRequest{req})
+	h.processGroupAckBatch(ctx, c, req.GetTopic(), []*v1.AckRequest{req})
 }
 
 // processGroupAckBatch claims all delivery receipts for one topic under a
 // single lock acquisition. Only the first ACK per (topic, seq) on this gateway
 // schedules a receipt; the remaining 999 recipients are cheap map hits.
-func (h *Handler) processGroupAckBatch(ctx context.Context, userID int64, topic string, acks []*v1.AckRequest) {
+func (h *Handler) processGroupAckBatch(ctx context.Context, c *Connection, topic string, acks []*v1.AckRequest) {
+	userID := c.UserID()
 	defer func() {
 		if r := recover(); r != nil {
 			h.log.Errorf("group ack batch processing panic recovered: user_id=%d topic=%s count=%d err=%v", userID, topic, len(acks), r)
@@ -109,15 +136,11 @@ func (h *Handler) processGroupAckBatch(ctx context.Context, userID int64, topic 
 		return
 	}
 	seqs := make([]uint64, 0, len(acks))
-	msgIDs := make(map[uint64]int64, len(acks))
 	for _, ack := range acks {
 		if ack == nil || ack.GetTopic() != topic {
 			continue
 		}
 		seqs = append(seqs, ack.GetTopicSeq())
-		if ack.GetMsgId() != 0 {
-			msgIDs[ack.GetTopicSeq()] = ack.GetMsgId()
-		}
 	}
 	claimed := h.claimDeliveryReceipts(topic, seqs)
 	if len(claimed) == 0 {
@@ -125,7 +148,13 @@ func (h *Handler) processGroupAckBatch(ctx context.Context, userID int64, topic 
 	}
 	h.runReceiptTask(func(taskCtx context.Context) {
 		for _, seq := range claimed {
-			h.pushDeliveryReceipt(taskCtx, topic, seq, msgIDs[seq])
+			// The receipt always carries the msg_id observed on the pushed
+			// frame. The client's ack.msg_id is never forwarded.
+			msgID, ok := c.PushedMsgID(topic, seq)
+			if !ok {
+				continue
+			}
+			h.pushDeliveryReceipt(taskCtx, topic, seq, msgID)
 		}
 	})
 }
@@ -136,20 +165,39 @@ func (h *Handler) processAck(ctx context.Context, userID int64, req *v1.AckReque
 			h.log.Errorf("ack processing panic recovered: %v", r)
 		}
 	}()
-	if !h.topicMember(ctx, userID, req.GetTopic()) {
+	if req == nil || req.GetMsgId() <= 0 {
+		h.log.Warnf("ack without msg_id ignored: user_id=%d topic=%s", userID, req.GetTopic())
+		return
+	}
+	topic, err := domain.NormalizeTopic(req.GetTopic())
+	if err != nil || !h.topicMember(ctx, userID, topic) {
 		h.log.Warnf("ack for non-member topic ignored: user_id=%d topic=%s", userID, req.GetTopic())
+		return
+	}
+	if h.query == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := h.query.AckDelivery(ctx, userID, req.GetTopic(), req.GetTopicSeq()); err != nil {
+
+	// The client-supplied msg_id is only a lookup key. The message is loaded
+	// from storage and its canonical (topic_seq, msg_id) pair must match the
+	// ACK; a forged or mismatched id is dropped instead of being forwarded to
+	// the sender as a delivery receipt.
+	msg, err := h.query.MessageForUser(ctx, userID, topic, req.GetMsgId())
+	if err != nil || msg.ID != req.GetMsgId() || msg.TopicSeq != req.GetTopicSeq() {
+		h.log.Warnf("ack message/seq mismatch ignored: user_id=%d topic=%s msg_id=%d seq=%d err=%v",
+			userID, topic, req.GetMsgId(), req.GetTopicSeq(), err)
+		return
+	}
+	if err := h.query.AckDelivery(ctx, userID, topic, msg.TopicSeq); err != nil {
 		h.log.Warnf("update delivery status failed: user_id=%d, topic=%s, seq=%d, err=%v",
-			userID, req.GetTopic(), req.GetTopicSeq(), err)
+			userID, topic, msg.TopicSeq, err)
 		return
 	}
 	h.log.Debugf("ack received: user_id=%d, topic=%s, msg_id=%d, seq=%d",
-		userID, req.GetTopic(), req.GetMsgId(), req.GetTopicSeq())
-	h.pushDeliveryReceipt(ctx, req.GetTopic(), req.GetTopicSeq(), req.GetMsgId())
+		userID, topic, msg.ID, msg.TopicSeq)
+	h.pushDeliveryReceipt(ctx, topic, msg.TopicSeq, msg.ID)
 }
 
 // pushDeliveryReceipt pushes a delivery receipt to the message sender.
@@ -187,10 +235,28 @@ func (h *Handler) handleReadReceipt(ctx context.Context, c *Connection, packet *
 	if c.State() != ConnStateAuthed {
 		return
 	}
+	if !h.allowReceiptPacket(c) {
+		return
+	}
 
 	req := packet.GetReadReceipt()
 	if req == nil {
 		return
+	}
+
+	// Group read positions must not run ahead of what this socket knows.
+	// up_to_seq == 0 retains the existing "mark everything durable" meaning
+	// and is resolved by the query service.
+	if domain.ParseTopicType(req.GetTopic()) == domain.TopicTypeGroup {
+		if !c.KnowsTopic(req.GetTopic()) {
+			h.log.Warnf("read receipt for a group topic this socket never received ignored: user_id=%d topic=%s", c.UserID(), req.GetTopic())
+			return
+		}
+		if upTo := req.GetUpToSeq(); upTo != 0 && !c.IsKnownPushedSeq(req.GetTopic(), upTo) {
+			h.log.Warnf("read receipt above pushed high-water mark ignored: user_id=%d topic=%s up_to_seq=%d",
+				c.UserID(), req.GetTopic(), upTo)
+			return
+		}
 	}
 
 	// Read status persistence is best-effort and must not block the socket.
@@ -253,8 +319,9 @@ func (h *Handler) runReceiptTask(task func(context.Context)) {
 
 // topicMember authorizes the receipt paths that fan a packet out to another
 // user. P2P/system topics encode their members, so the check is free. Group
-// ACK paths are gated by Connection.KnowsTopic before this function; group
-// membership itself is re-checked by the QueryService read path.
+// ACK/read-receipt paths are gated by Connection.KnowsTopic and the pushed
+// sequence high-water mark before this function; group membership itself is
+// re-checked by the QueryService read path.
 func (h *Handler) topicMember(ctx context.Context, userID int64, topic string) bool {
 	switch domain.ParseTopicType(topic) {
 	case domain.TopicTypeP2P:
