@@ -205,12 +205,16 @@ OpenFGA 的开发 Compose 会自动创建或复用名为 `nonoka-im` 的 store�
 `make demo` / `make demo-scale` 已包含 OpenFGA、后端、消息工作者和 Web 前端容器；以下步骤仅用于本地开发调试：
 
 ```bash
+# 本地 pnpm dev 使用 Next.js 默认的 3000 端口；make demo 的 Web 容器映射在 3001。
 cd web/app
 pnpm install
 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
+
+# 如需固定到 3001（与 demo 一致）：
+pnpm dev -- -p 3001
 ```
 
-前端默认运行在 [http://localhost:3001](http://localhost:3001)。如果端口被占用，可通过 `NONOKA_WEB_PORT` 调整。
+本地开发默认打开 [http://localhost:3000](http://localhost:3000)；`make demo` 的 Web 前端在 [http://localhost:3001](http://localhost:3001)，可通过 `NONOKA_WEB_PORT` 调整宿主机映射端口。
 
 打开浏览器注册/登录后即可开始单聊或群聊。前端开发详情请参考 [web/app/README.md](web/app/README.md)。如果浏览器提示 `Failed to fetch` 或 `ERR_CONNECTION_REFUSED`，先检查后端是否监听 `127.0.0.1:8000`；这表示服务尚未启动，不是账号校验失败。
 
@@ -221,7 +225,7 @@ cd examples/chatapp
 go run ./cmd/client
 ```
 
-更多 SDK 用法请参考 [pkg/sdk/README.md](pkg/sdk/README.md)。
+示例默认连接 `make demo` 的 `:8000`；如果连接 `make demo-scale` 的 nginx（`:18000`），用 `CHAT_BASE_URL`、`CHAT_HTTP_ADDR` 和 `CHAT_GATEWAY_WS` 覆盖。更多 SDK 用法请参考 [pkg/sdk/README.md](pkg/sdk/README.md)。
 
 ### 示例演示：多 Worker 消费组扩容
 
@@ -241,7 +245,7 @@ docker compose -f docker-compose.scale.yml logs -f msgworker
 - Compose 拓扑是开发/演示参考，不是生产编排；demo 使用单 Kafka broker、12 分区、单副本，生产环境应提高 broker/副本数并配置监控、认证与保留策略。仓库当前不提供 Helm/Kubernetes 清单。
 - 消息搜索默认使用 MongoDB fallback，可切换 Meilisearch 或自定义后端；未启用搜索时搜索 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。详见 [docs/search-backend.md](docs/search-backend.md)。
 - Agent 运行依赖已配置的 OpenAI-compatible provider key；没有 `DEEPSEEK_API_KEY`（或对应 `key_ref`）时 Agent run 会失败，IM 主链路不受影响。
-- IM 历史保留默认不删除；需要时显式运行 `make im-retention`（`RETENTION_DAYS` / `RETENTION_DRY_RUN`）。WebSocket 消息限流是 per-connection，多设备会叠加，账号级配额应由接入层或身份层限制。
+- IM 历史保留默认不删除；需要时显式运行 `make im-retention`（`RETENTION_DAYS` / `RETENTION_DRY_RUN`）。WebSocket 消息限流是 per-connection，多设备会叠加；gateway 会按账号限制连接数，账号级消息配额仍应由接入层或身份层限制。
 - 集成测试依赖 PostgreSQL、Redis、MongoDB、Kafka、OpenFGA；CI 会启动测试依赖并跑完整 `go test ./...`，本地完整门禁请运行 `make test`。
 
 ## WebSocket 协议
@@ -290,7 +294,7 @@ message Packet {
 | POST | `/v1/message/send` | HTTP 方式发送消息 |
 | GET  | `/v1/message/pull` | 拉取离线/历史消息 |
 
-完整 OpenAPI 定义见 [openapi.yaml](openapi.yaml)。
+完整 OpenAPI 定义见 [openapi.yaml](openapi.yaml)。该文件由 `make api` 从 proto 生成，只覆盖 protobuf 定义的 HTTP 路由；文件/媒体上传下载、bot 运行时、`/v1/admin/gateways` 以及 health/metrics/pprof/WebSocket 等手写路由不在其中，清单见 [docs/api-contract.md §9](docs/api-contract.md#9-未包含在-openapiyaml-的手写路由)。不要手工编辑生成的 `openapi.yaml`。
 
 ## Web 客户端
 
@@ -429,10 +433,16 @@ auth:
 
 ### Docker 镜像
 
+Dockerfile 的默认命令只加载 `/data/conf/config.yaml`。Kratos 的 file source 会合并目录中的每个文件，因此不要把整个 `configs/` 目录当作单个配置挂载，否则 `config.docker.yaml`、`config.scale.yaml` 等覆盖文件也会被读入：
+
 ```bash
 docker build -t nonoka-im .
-docker run --rm -p 8000:8000 -p 9002:9002 -v $(pwd)/configs:/data/conf nonoka-im
+docker run --rm -p 8000:8000 -p 9002:9002 \
+  -v "$(pwd)/configs/config.yaml:/data/conf/config.yaml:ro" \
+  nonoka-im
 ```
+
+上面的配置指向宿主机 `127.0.0.1` 上的基础设施，运行容器时需要改成容器可达的地址；完整的 demo/scale 拓扑请使用 `make demo` / `make demo-scale`（Compose 会显式传入 `-conf /data/conf/config.docker.yaml` 等单文件路径）。
 
 ### 多 Gateway 节点
 
@@ -464,7 +474,9 @@ docker run --rm -p 8000:8000 -p 9002:9002 -v $(pwd)/configs:/data/conf nonoka-im
   开发用 Sentinel 模板见 `deploy/compose/redis-sentinel.yml`。
 - 生产环境请设置 `OBSERVABILITY_PPROF_TOKEN` 或 `OBSERVABILITY_PPROF_DISABLED=1`，
   可选 `OBSERVABILITY_METRICS_TOKEN` 保护 `/metrics`；设置 `NONOKA_ENV=production`
-  后 gateway 会拒绝已发布的 demo JWT secret。
+  后 gateway 会拒绝已发布的 demo JWT secret，agent-worker / bot-worker / msgworker 也会拒绝
+  `AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`INTERNAL_PUSH_TOKEN`
+  的 demo/弱值。
 - 日常部署、健康检查、容量与已知限制见 [`docs/operations.md`](docs/operations.md)。
 - P2P/群聊压测基线、复现命令与调优前后对比见
   [`test/loadtest/PERFORMANCE_REPORT_2026-11.md`](test/loadtest/PERFORMANCE_REPORT_2026-11.md)。
@@ -480,6 +492,7 @@ make api       # 生成 API 的 pb.go / http / grpc / openapi
 make config    # 生成内部配置 pb.go
 make generate  # 执行 go generate + go mod tidy
 make all       # 执行以上全部
+make check-wire # 只重生成 cmd/nonoka-im/wire_gen.go 并检查 git diff
 ```
 
 ### 生成 Wire 依赖注入
@@ -509,6 +522,8 @@ cd cmd/nonoka-im && wire
 - [Go SDK 使用说明](pkg/sdk/README.md)
 - [External Bot SDK 与协议说明](pkg/botsdk/README.md)
 - [External Bot 示例](examples/bot/main.go)
+- [发布检查清单](docs/release.md)
+- [贡献指南](CONTRIBUTING.md) / [行为准则](CODE_OF_CONDUCT.md) / [安全策略](SECURITY.md)
 - [历史重构与审查文档](docs/history/README.md)
 
 ## 许可证

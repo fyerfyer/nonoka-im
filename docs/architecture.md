@@ -10,12 +10,12 @@ Module path: `github.com/fyerfyer/nonoka-im`.
 
 | Context | Packages | Responsibility |
 | --- | --- | --- |
-| IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group}` | message persistence, sequencing, delivery, receipts, conversations, groups, agent trigger outbox |
+| IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group,search}` | message persistence, sequencing, delivery, receipts, conversations, groups, search indexing, agent trigger outbox |
 | LLM | `internal/llm`, `internal/data/platform` | Direct OpenAI-compatible model catalog, provider key_ref resolution, runtime endpoint resolution |
-| Agent | `internal/agent/{domain,port,app,app/admin,eino,tools,mcp,skills,store,worker,executor,sweeper}` | agent configuration, run state machine, Eino runtime, capability presets/tool policies, approvals |
-| Platform | `internal/data/platform`, `internal/httpapi` | model/MCP/skill registries, idempotency, admin contracts |
-| Gateway | `internal/gateway`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport adapters only |
-| Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics` | Kafka, realtime push, IM integration ports, OpenFGA, metrics |
+| Agent | `internal/agent/{domain,port,app,app/admin,adapters,bootstrap,context,credential,eino,executor,fakeruntime,maintenance,mcp,metrics,ratelimit,runtimecache,skills,skillspec,store,sweeper,tools,worker}` | agent configuration, run state machine, Eino runtime, capability presets/tool policies, approvals, MCP/Skill adapters |
+| Platform | `internal/data/{platform,bot}`, `internal/httpapi` | model/MCP/skill/bot registries, idempotency, admin contracts |
+| Gateway | `internal/gateway`, `internal/gatewayregistry`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport adapters only |
+| Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics`, `internal/httpx`, `internal/alert`, `internal/logging`, `internal/topic` | Kafka, realtime push, IM integration ports, OpenFGA, metrics, HTTP clients, alerts, topic naming |
 
 ## 2. Application types
 
@@ -26,6 +26,7 @@ Module path: `github.com/fyerfyer/nonoka-im`.
 | `cmd/agent-worker` | `job` | Kafka consumer + run pool + probe servers | no |
 | `cmd/bot-worker` | `job` | Kafka consumer + Webhook delivery + probe servers | no |
 | `cmd/nonoka-migrate` / `authz-migrate` / `search-index` / `im-retention` | `task` | in-process one-shot | no |
+| `cmd/agent-bench` / `agent-load` / `mongo-bench` | developer tool | CLI benchmark/load generator | no |
 
 The job binaries are started with `kratos.New` and implement
 `transport.Server`:
@@ -169,6 +170,8 @@ Agent tools depend on `messaging.Reader`, `messaging.FileReader` and
 - Environment variables only override YAML values and inject secrets.
   `LOG_LEVEL` defaults to `info`; debug logging at gateway/msgworker fan-out
   rates is intentionally opt-in.
+- `NONOKA_ENV=production` enables fail-closed secret validation in the gateway
+  and in `agent-worker` / `bot-worker` / `msgworker` (`internal/envguard`).
 - Compose topologies run a one-shot `migrate` service before any app process
   and set `DB_MIGRATE=off` on application replicas. This prevents concurrent
   goose/`CREATE INDEX CONCURRENTLY` races during cold starts and rollouts.
@@ -182,8 +185,10 @@ Agent tools depend on `messaging.Reader`, `messaging.FileReader` and
 ## 7. Current state
 
 - IM code lives under `internal/im/...`; the old `internal/msgworker` package is gone.
-- Agent code is split into `domain`, `port`, `app`, `eino`, `tools/{catalog,builtin}`,
-  `mcp`, `skills`, `store`, `worker`, `executor` and `sweeper`.
+- Agent code is split into `domain`, `port`, `app`, `app/admin`, `adapters`,
+  `bootstrap`, `context`, `credential`, `eino`, `executor`, `fakeruntime`,
+  `maintenance`, `mcp`, `metrics`, `ratelimit`, `runtimecache`, `skills`,
+  `skillspec`, `store`, `sweeper`, `tools` and `worker`.
 - The platform uses a flat, curated `model_catalog` with direct OpenAI-compatible
   endpoints; there is no separate LLM gateway in the repository.
 - Self-service MCP (Streamable HTTP discovery, per-user credentials, SSRF guard,

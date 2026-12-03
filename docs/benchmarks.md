@@ -65,7 +65,10 @@ generator with `make loadtest` (or `go build ./test/loadtest`) before a run.
 | [`docs/history/agent-concurrency-2026-12.md`](history/agent-concurrency-2026-12.md) | Historical Agent queue/concurrency probe notes. |
 
 Older unstructured JSON and `pprof` files under `test/loadtest/reports/` are
-local experiment artifacts, not curated results.
+local experiment artifacts, not curated results. The tracked root-level
+`gateway_*.prof`, `msgworker_*.prof`, `*_metrics.txt` and `loadtest_*.json`
+files are historical snapshots too; use the directories listed above when you
+need a report that includes its environment and summary.
 
 ## Reporting a new result
 

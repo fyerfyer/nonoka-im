@@ -36,6 +36,7 @@ import (
 	agentdata "github.com/fyerfyer/nonoka-im/internal/data/agent"
 	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
 	platformdata "github.com/fyerfyer/nonoka-im/internal/data/platform"
+	"github.com/fyerfyer/nonoka-im/internal/envguard"
 	"github.com/fyerfyer/nonoka-im/internal/httpx"
 	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
 	imgroup "github.com/fyerfyer/nonoka-im/internal/im/group"
@@ -85,6 +86,16 @@ func main() {
 		panic(err)
 	}
 	secrets := bootstrap.ApplyEnv(&bc)
+	if err := (envguard.Options{
+		Env:   os.Getenv("NONOKA_ENV"),
+		Warnf: log.NewHelper(logger).Warnf,
+	}).Validate(
+		envguard.Secret{Name: "AGENT_WORKER_JWT_SECRET", Required: true, MinLength: 32},
+		envguard.Secret{Name: "AGENT_SECRET_KEY", Required: true, MinLength: 32},
+		envguard.Secret{Name: "INTERNAL_PUSH_TOKEN", Required: true, MinLength: 32},
+	); err != nil {
+		panic(err)
+	}
 	if err := bootstrap.Normalize(&bc, secrets); err != nil {
 		panic(err)
 	}

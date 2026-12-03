@@ -8,6 +8,10 @@ VERSION=$(shell git describe --tags --always)
 # test token into the demo stack and break OpenFGA auth there.
 TEST_OPENFGA_TOKEN := OPENFGA_API_TOKEN=nonoka-openfga-test-key
 
+# Upper bound for `make test-deps-up`; OpenFGA is behind a one-shot readiness
+# barrier, so --wait now covers every long-running dependency.
+TEST_DEPS_WAIT_TIMEOUT ?= 300
+
 ifeq ($(GOHOSTOS), windows)
 	#the `find.exe` is different from `find` in bash/shell.
 	#to see https://docs.microsoft.com/en-us/windows-server/administration/windows-commands/find.
@@ -87,11 +91,9 @@ db-budget:
 	@./scripts/db-budget.sh $(ARGS)
 
 .PHONY: test-deps-up test-deps-down
-# start test dependencies (postgres, redis, kafka)
+# start test dependencies (postgres, redis, kafka, openfga) and wait for health
 test-deps-up:
-	@docker compose -f docker-compose.test.yml up -d
-	@echo "Waiting for services to be ready..."
-	@sleep 5
+	@docker compose -f docker-compose.test.yml up -d --wait --wait-timeout $(TEST_DEPS_WAIT_TIMEOUT)
 
 # stop test dependencies
 test-deps-down:
@@ -299,6 +301,17 @@ migrate:
 generate:
 	go generate ./...
 	go mod tidy
+
+.PHONY: check-wire
+# verify cmd/nonoka-im/wire_gen.go is up to date without touching other files
+check-wire:
+	@go generate ./cmd/nonoka-im
+	@git diff --exit-code -- cmd/nonoka-im/wire_gen.go
+
+.PHONY: vulncheck
+# optional vulnerability scan; not part of the default CI gate (network + time)
+vulncheck:
+	@go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 .PHONY: all
 # generate all

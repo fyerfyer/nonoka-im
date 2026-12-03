@@ -537,7 +537,9 @@ docker compose -p nonoka-im -f docker-compose.test.yml down -v  # test deps only
 Before a load test or release:
 
 - `docker compose ... ps` shows every dependency healthy and `kafka-init`
-  exited 0.
+  exited 0. The one-shot `openfga-ready` (or `openfga-ready-test`) barrier must
+  also exit 0; OpenFGA's distroless image has no shell/wget, so that barrier is
+  the readiness probe for `/healthz`.
 - `docker compose ... logs kafka-init` lists all four topics.
 - msgworker `/healthz` and `/readyz` are green on every replica, and consumer
   lag is stable.

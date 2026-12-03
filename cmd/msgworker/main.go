@@ -14,6 +14,7 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/conf"
 	"github.com/fyerfyer/nonoka-im/internal/data"
 	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	"github.com/fyerfyer/nonoka-im/internal/envguard"
 	"github.com/fyerfyer/nonoka-im/internal/im/app"
 	imconsumer "github.com/fyerfyer/nonoka-im/internal/im/consumer"
 	imgroup "github.com/fyerfyer/nonoka-im/internal/im/group"
@@ -66,6 +67,15 @@ func main() {
 	}
 	if bc.Data == nil {
 		logger.Log(log.LevelFatal, "msg", "data config is required")
+		os.Exit(1)
+	}
+	if err := (envguard.Options{
+		Env:   os.Getenv("NONOKA_ENV"),
+		Warnf: log.NewHelper(logger).Warnf,
+	}).Validate(envguard.Secret{
+		Name: "INTERNAL_PUSH_TOKEN", Required: true, MinLength: 32,
+	}); err != nil {
+		logger.Log(log.LevelFatal, "msg", err.Error())
 		os.Exit(1)
 	}
 

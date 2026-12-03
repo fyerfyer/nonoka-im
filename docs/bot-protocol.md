@@ -1,6 +1,7 @@
 # Nonoka External Bot Protocol v1
 
-Status: **frozen for P2 implementation**
+Status: **stable v1**. Additive fields may be introduced without a version
+bump; breaking changes require a new protocol version.
 
 Nonoka bots are external services. A bot owns a dedicated bot user in the IM
 graph, receives message events from Nonoka, and replies through the bot HTTP

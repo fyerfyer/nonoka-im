@@ -18,6 +18,7 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/data"
 	botdata "github.com/fyerfyer/nonoka-im/internal/data/bot"
 	imdata "github.com/fyerfyer/nonoka-im/internal/data/im"
+	"github.com/fyerfyer/nonoka-im/internal/envguard"
 	imapp "github.com/fyerfyer/nonoka-im/internal/im/app"
 	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
 	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
@@ -66,6 +67,14 @@ func main() {
 	applyDataEnv(&bc)
 	if bc.Data.Mongodb == nil {
 		panic("mongodb config is required")
+	}
+	if err := (envguard.Options{
+		Env:   os.Getenv("NONOKA_ENV"),
+		Warnf: log.NewHelper(logger).Warnf,
+	}).Validate(envguard.Secret{
+		Name: "BOT_SECRET_KEY", Fallback: "AGENT_SECRET_KEY", Required: true, MinLength: 32,
+	}); err != nil {
+		panic(err)
 	}
 
 	dataLayer, cleanup, err := data.NewData(bc.Data)

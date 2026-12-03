@@ -18,13 +18,13 @@ jobs:
             exit 1
           fi
       - name: Validate compose configuration
-        run: |
-          docker compose -f docker-compose.yml config --quiet
-          docker compose -f docker-compose.scale.yml config --quiet
-          docker compose -f docker-compose.cluster.yml config --quiet
-          docker compose -f docker-compose.test.yml config --quiet
+        run: make compose-config
+      - name: Verify generated Wire code
+        run: make check-wire
+      - name: Build container image
+        run: docker build --build-arg GOPROXY=https://proxy.golang.org,direct -t nonoka-im-ci .
       - name: Start test dependencies
-        run: docker compose -f docker-compose.test.yml up -d --wait --wait-timeout 300
+        run: make test-deps-up
       - run: go vet ./...
       - run: make test-sdk-import
       - run: go test ./test/architecture/... -count=1

@@ -34,4 +34,7 @@ EXPOSE 8000
 EXPOSE 9002
 VOLUME /data/conf
 
-CMD ["/app/nonoka-im", "-conf", "/data/conf"]
+# Kratos file.NewSource loads every file in a directory. Default to one file so
+# mounting all of configs/ cannot merge config.docker.yaml, config.scale.yaml or
+# other overlays into the process. Compose still overrides -conf explicitly.
+CMD ["/app/nonoka-im", "-conf", "/data/conf/config.yaml"]
