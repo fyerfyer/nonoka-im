@@ -18,6 +18,24 @@ type Authorizer interface {
 	CanReadFile(ctx context.Context, userID int64, fileID string) error
 }
 
+// TopicFileAuthorizer is optional. Adapters that can scope a file read to the
+// current conversation implement it; the tool backend and attachment loader
+// then refuse files merely shared with a different conversation. Adapters
+// without this method keep the legacy global CanReadFile behavior (test
+// doubles only; the production OpenFGA adapter implements it).
+type TopicFileAuthorizer interface {
+	CanReadFileInTopic(ctx context.Context, userID int64, fileID, topic string) error
+}
+
+// CanReadFileForTopic performs the strongest available file check for one run
+// topic.
+func CanReadFileForTopic(ctx context.Context, a Authorizer, userID int64, fileID, topic string) error {
+	if scoped, ok := a.(TopicFileAuthorizer); ok {
+		return scoped.CanReadFileInTopic(ctx, userID, fileID, topic)
+	}
+	return a.CanReadFile(ctx, userID, fileID)
+}
+
 // DeniedClassifier is optional. Adapters that can distinguish a policy denial
 // from a transient authz outage implement it so the harness can choose between
 // a terminal and retryable failure.

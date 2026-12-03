@@ -321,6 +321,96 @@ func (s *captureSink) Publish(_ context.Context, event realtime.RunEvent, _ []in
 	return nil
 }
 
+// flakyReplySender fails the first len(failures) calls, then succeeds.
+type flakyReplySender struct {
+	calls     int
+	clientIDs []string
+	failures  []error
+	receiptID int64
+}
+
+func (s *flakyReplySender) Send(context.Context, string, string, string) error { return nil }
+func (s *flakyReplySender) SendCard(context.Context, string, string, string) (int64, error) {
+	return 1, nil
+}
+func (s *flakyReplySender) SendReply(_ context.Context, _, _, clientID string) (int64, error) {
+	s.clientIDs = append(s.clientIDs, clientID)
+	s.calls++
+	if s.calls <= len(s.failures) {
+		return 0, s.failures[s.calls-1]
+	}
+	return s.receiptID, nil
+}
+
+func TestFinalizeRetriesTransientReplySend(t *testing.T) {
+	store := &fakeRunStore{}
+	transient := messaging.Transient(errors.New("gateway 503"))
+	sender := &flakyReplySender{
+		failures:  []error{transient, transient},
+		receiptID: 77,
+	}
+	h := &Harness{Store: store, Sender: sender}
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-reply-retry", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	run := &domain.AgentRun{ID: 12, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "ok"}); err != nil {
+		t.Fatalf("transient reply failure must be retried: %v", err)
+	}
+	if sender.calls != 3 {
+		t.Fatalf("SendReply calls = %d, want 3", sender.calls)
+	}
+	wantClientID := stableClientID(ev.EventID, 7)
+	for i, got := range sender.clientIDs {
+		if got != wantClientID {
+			t.Fatalf("attempt %d client id = %q, want %q", i, got, wantClientID)
+		}
+	}
+	if store.completeCalls != 1 || store.values["status"] != domain.RunCompleted {
+		t.Fatalf("run not completed after retry: calls=%d values=%v", store.completeCalls, store.values)
+	}
+}
+
+func TestFinalizeDoesNotRetryPermanentReplyFailure(t *testing.T) {
+	store := &fakeRunStore{}
+	sender := &flakyReplySender{failures: []error{errors.New("send reply status 400 Bad Request")}}
+	h := &Harness{Store: store, Sender: sender}
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-reply-permanent", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	run := &domain.AgentRun{ID: 13, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "ok"}); err == nil {
+		t.Fatal("permanent reply failure must be returned")
+	}
+	if sender.calls != 1 {
+		t.Fatalf("SendReply calls = %d, want 1 (no retry for 4xx)", sender.calls)
+	}
+	if store.completeCalls != 0 {
+		t.Fatalf("permanent failure must not commit the run: calls=%d", store.completeCalls)
+	}
+}
+
+func TestFinalizeExhaustedTransientReplyIsRetryable(t *testing.T) {
+	store := &fakeRunStore{}
+	failures := []error{
+		messaging.Transient(errors.New("gateway 502")),
+		messaging.Transient(errors.New("gateway 502")),
+		messaging.Transient(errors.New("gateway 502")),
+	}
+	sender := &flakyReplySender{failures: failures}
+	h := &Harness{Store: store, Sender: sender}
+	ev := messaging.MessageEvent{SchemaVersion: messaging.SchemaVersion, EventID: "evt-reply-exhausted", MsgID: 1, Topic: "p2p_1_2", SenderID: 1, Content: "hi"}
+	run := &domain.AgentRun{ID: 14, AttemptID: "attempt-1", SessionID: 22, EventID: ev.EventID, ActorUserID: 1, Topic: ev.Topic}
+	if err := h.finalize(context.Background(), ev, ResolvedAgent{ID: 7, BotID: 2, Version: 1}, run, port.Result{Text: "ok"}); err == nil {
+		t.Fatal("exhausted transient reply failures must surface an error")
+	}
+	if sender.calls != 3 {
+		t.Fatalf("SendReply calls = %d, want 3", sender.calls)
+	}
+	if len(store.failures) != 1 {
+		t.Fatalf("FailRun calls = %d, want 1", len(store.failures))
+	}
+	if !store.failures[0].Retryable || store.failures[0].Class != string(port.ClassTransientInfra) {
+		t.Fatalf("reply failure must be classified retryable transient: %+v", store.failures[0])
+	}
+}
+
 func TestFinalizeCommitsReplyClientIDWithoutReceipt(t *testing.T) {
 	store := &fakeRunStore{}
 	sender := &recordingSender{}
@@ -369,6 +459,7 @@ type fakeRunStore struct {
 	completeFails int
 	turns         []domain.AgentTurn
 	values        map[string]interface{}
+	failures      []domain.Failure
 }
 
 func (f *fakeRunStore) UpdateRunFenced(context.Context, uint64, string, map[string]interface{}) error {
@@ -377,7 +468,8 @@ func (f *fakeRunStore) UpdateRunFenced(context.Context, uint64, string, map[stri
 func (f *fakeRunStore) ListRunCitations(context.Context, uint64) ([]domain.AgentRunCitation, error) {
 	return nil, nil
 }
-func (f *fakeRunStore) FailRun(context.Context, *domain.AgentRun, domain.Failure, int, map[string]interface{}) error {
+func (f *fakeRunStore) FailRun(_ context.Context, _ *domain.AgentRun, failure domain.Failure, _ int, _ map[string]interface{}) error {
+	f.failures = append(f.failures, failure)
 	return nil
 }
 func (f *fakeRunStore) CreateApproval(_ context.Context, row *domain.AgentApproval) error {

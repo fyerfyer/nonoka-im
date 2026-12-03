@@ -175,6 +175,39 @@ func TestAuthz_FileVisibility(t *testing.T) {
 	}
 }
 
+// TestAuthz_FileTopicScope verifies that the run-level file check does not
+// inherit the global "can_read via any shared topic" ACL: a file shared into
+// group A must not be readable by an agent run in group B.
+func TestAuthz_FileTopicScope(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+
+	tokenOwner, userOwner := registerAndLogin(t, "file-scope-owner", "pass123456")
+	_, userMember := registerAndLogin(t, "file-scope-member", "pass123456")
+	fileID := uploadTextFile(t, tokenOwner, "scoped.txt", "topic scoped content")
+
+	groupA := createGroupWithMembers(t, tokenOwner, "file-scope-a", []int64{userMember})
+	groupB := createGroupWithMembers(t, tokenOwner, "file-scope-b", []int64{userMember})
+	sendFileMessage(t, tokenOwner, "grp_"+groupA, fileID)
+
+	ctx := context.Background()
+	// The member can read the file globally because it is shared into group A.
+	if err := ts.openFGA.CanReadFile(ctx, userMember, fileID); err != nil {
+		t.Fatalf("global file read after group A share: %v", err)
+	}
+	if err := ts.openFGA.CanReadFileInTopic(ctx, userMember, fileID, "grp_"+groupA); err != nil {
+		t.Fatalf("file must be readable in the sharing topic: %v", err)
+	}
+	if err := ts.openFGA.CanReadFileInTopic(ctx, userMember, fileID, "grp_"+groupB); err == nil {
+		t.Fatal("member read a file shared only with another group topic")
+	}
+	// Ownership alone does not authorize a group run: the file must be shared
+	// with the current group conversation.
+	if err := ts.openFGA.CanReadFileInTopic(ctx, userOwner, fileID, "grp_"+groupB); err == nil {
+		t.Fatal("owner read their file in a group it was not shared with")
+	}
+}
+
 func uploadTextFile(t *testing.T, token, name, content string) string {
 	t.Helper()
 	body, contentType := multipartBody(t, name, content)

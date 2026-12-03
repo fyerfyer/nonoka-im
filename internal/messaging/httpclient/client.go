@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/messaging"
 )
 
 // Client posts messages through the Gateway internal HTTP API on behalf of a
@@ -99,11 +101,15 @@ func (c *Client) post(ctx context.Context, topic, content, clientID string, msgT
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, "", messaging.Transient(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return 0, "", fmt.Errorf("send reply status %s", resp.Status)
+		err := fmt.Errorf("send reply status %s", resp.Status)
+		if transientStatus(resp.StatusCode) {
+			return 0, "", messaging.Transient(err)
+		}
+		return 0, "", err
 	}
 	var ack struct {
 		MsgID int64 `json:"msgId,string"`
@@ -112,6 +118,14 @@ func (c *Client) post(ctx context.Context, topic, content, clientID string, msgT
 		return 0, "", err
 	}
 	return ack.MsgID, token, nil
+}
+
+// transientStatus reports whether an HTTP failure is safe to retry. The
+// gateway may legitimately return 502/503/504 while a worker drains or a node
+// restarts; other 4xx responses are permanent request errors.
+func transientStatus(code int) bool {
+	return code == http.StatusRequestTimeout || code == http.StatusTooEarly ||
+		code == http.StatusTooManyRequests || code >= 500
 }
 
 // lookupMessageID resolves the durable msg_id after the HTTP send ACK, which

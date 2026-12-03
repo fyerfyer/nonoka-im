@@ -230,23 +230,50 @@ func (s *Store) DecideAndRequeue(ctx context.Context, id uint64, decision string
 }
 
 // ConsumeApproval atomically claims an approved/rejected/expired approval for
-// the resume attempt. It returns the decision to feed the runtime. A second
-// resume for the same approval gets ok=false and must not execute the tool.
-func (s *Store) ConsumeApproval(ctx context.Context, id uint64, attemptID string) (decision string, ok bool, err error) {
+// the resume attempt. It returns the decision to feed the runtime. The run row
+// is locked first and must still be running under attemptID: cancellation (or
+// a lost lease) clears attempt_id, so a user cancel that races with an already
+// approved request makes the consume fail closed instead of executing the
+// side effect. A second resume for the same approval also gets ok=false.
+func (s *Store) ConsumeApproval(ctx context.Context, id, runID uint64, attemptID string) (decision string, ok bool, err error) {
+	if runID == 0 || attemptID == "" {
+		return "", false, nil
+	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock order matches cancelRun (run first, then approvals) to avoid a
+		// deadlock between cancel and resume.
+		var runRow AgentRunRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "status", "attempt_id").
+			First(&runRow, runID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if runRow.Status != domain.RunRunning || runRow.AttemptID != attemptID {
+			return nil
+		}
 		var row AgentApprovalRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
+		}
+		if row.RunID != runID {
+			return nil
 		}
 		switch row.Status {
 		case domain.ApprovalApproved, domain.ApprovalRejected, domain.ApprovalExpired:
 		default:
 			return nil
 		}
+		now := time.Now()
 		res := tx.Model(&AgentApprovalRow{}).
 			Where("id = ? AND status = ?", id, row.Status).
 			Updates(map[string]interface{}{
-				"status": domain.ApprovalConsumed, "consumed_at": time.Now(), "updated_at": time.Now(), "attempt_id": attemptID,
+				"status": domain.ApprovalConsumed, "consumed_at": now, "updated_at": now, "attempt_id": attemptID,
 			})
 		if res.Error != nil {
 			return res.Error

@@ -170,8 +170,9 @@ func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domai
 	if run == nil || run.AttemptID == "" {
 		return domain.ErrRunState
 	}
-	// A write tool that already committed an external effect makes the run
-	// unsafe to retry automatically, even if the failure itself is transient.
+	// A write tool whose intent was recorded (it may already have committed an
+	// external effect) makes the run unsafe to retry automatically, even if
+	// the failure itself is transient.
 	var sideEffectAt sql.NullTime
 	if err := s.db.WithContext(ctx).Model(&AgentRunRow{}).Where("id = ?", run.ID).Pluck("side_effect_at", &sideEffectAt).Error; err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrTransient, err)
@@ -300,9 +301,11 @@ func (s *Store) Heartbeat(ctx context.Context, id uint64, attemptID string, leas
 	return result.RowsAffected == 1, nil
 }
 
-// MarkRunSideEffect records that a write tool produced an external effect during
-// this attempt. It is fenced by the attempt token so a stale worker cannot mark
-// a run that has already been reclaimed.
+// MarkRunSideEffect records that a write tool is about to run under this
+// attempt. It is written before the external call so a timeout, crash or lease
+// loss after the tool committed is treated as an unknown side effect. It is
+// fenced by the attempt token: a canceled or reclaimed run returns ok=false
+// and the tool must not execute.
 func (s *Store) MarkRunSideEffect(ctx context.Context, id uint64, attemptID string) (bool, error) {
 	if attemptID == "" {
 		return false, nil
@@ -330,9 +333,9 @@ func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued, 
 	if maxAttempts <= 0 {
 		maxAttempts = 5
 	}
-	// A run that already committed a write-tool side effect must never be
-	// requeued automatically: the next attempt could ask the model/tool to
-	// perform the side effect again with a different call ID.
+	// A run that recorded a write-tool side effect must never be requeued
+	// automatically: the tool may have committed before the worker died, and
+	// the next attempt could perform the side effect again with a new call ID.
 	res := s.db.WithContext(ctx).Model(&AgentRunRow{}).
 		Where("status = ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NOT NULL", domain.RunRunning).
 		Updates(map[string]interface{}{

@@ -149,7 +149,8 @@ func (b *MessageTools) SendMessage(ctx context.Context, rc tools.RunContext, con
 }
 
 // ReadFile loads an attachment after checking the actor's read permission on
-// the file resource. Content is truncated to maxBytes.
+// the file resource and that the file belongs to the run's current topic.
+// Content is truncated to maxBytes.
 func (b *MessageTools) ReadFile(ctx context.Context, rc tools.RunContext, fileID string, maxBytes int) (string, string, []byte, bool, error) {
 	if b.Files == nil || b.Authorizer == nil {
 		return "", "", nil, false, fmt.Errorf("file tools unavailable")
@@ -157,7 +158,7 @@ func (b *MessageTools) ReadFile(ctx context.Context, rc tools.RunContext, fileID
 	if strings.ContainsAny(fileID, "/\\ \t\n") {
 		return "", "", nil, false, fmt.Errorf("invalid file id")
 	}
-	if err := b.Authorizer.CanReadFile(ctx, rc.ActorUserID, fileID); err != nil {
+	if err := CanReadFileForTopic(ctx, b.Authorizer, rc.ActorUserID, fileID, rc.Topic); err != nil {
 		return "", "", nil, false, fmt.Errorf("file access denied")
 	}
 	doc, err := b.Files.ReadFile(ctx, fileID)

@@ -114,6 +114,63 @@ func TestLedgerToolFailsClosedWhenOutcomeUnknown(t *testing.T) {
 	}
 }
 
+// TestLedgerToolMarksIntentBeforeInvocation verifies the run is marked as a
+// side-effect risk before the tool can commit anything. A timeout after this
+// point therefore cannot be retried automatically.
+func TestLedgerToolMarksIntentBeforeInvocation(t *testing.T) {
+	store := newLedgerStoreStub()
+	markedBeforeCall := false
+	// The tool observes whether the marker is already durable when it starts.
+	// It must always be true.
+	observed := false
+	wrapped := NewLedgerTool(&observingTool{onRun: func() { observed = markedBeforeCall }}, store, func(context.Context, RunContext) error {
+		markedBeforeCall = true
+		return nil
+	})
+	ctx := WithRunContext(context.Background(), RunContext{RunID: 10, ToolCallID: "call-timeout"})
+	if _, err := wrapped.InvokableRun(ctx, `{}`); err == nil {
+		t.Fatal("timed-out write must return an error")
+	}
+	if !observed {
+		t.Fatal("side-effect marker must be durable before the tool runs")
+	}
+	if store.failed != 1 {
+		t.Fatalf("failed ledger rows = %d, want 1", store.failed)
+	}
+}
+
+// TestLedgerToolFailsClosedWhenAttemptIsInactive verifies a canceled run that
+// lost its attempt fence cannot reach the wrapped tool.
+func TestLedgerToolFailsClosedWhenAttemptIsInactive(t *testing.T) {
+	store := newLedgerStoreStub()
+	inner := &countingTool{result: "ok"}
+	wrapped := NewLedgerTool(inner, store, func(context.Context, RunContext) error {
+		return domain.ErrRunState
+	})
+	ctx := WithRunContext(context.Background(), RunContext{RunID: 11, ToolCallID: "call-canceled", AttemptID: "stale"})
+	if _, err := wrapped.InvokableRun(ctx, `{}`); err == nil {
+		t.Fatal("inactive attempt must fail closed")
+	}
+	if inner.calls != 0 {
+		t.Fatalf("tool executed %d times, want 0", inner.calls)
+	}
+}
+
+type observingTool struct {
+	onRun func()
+}
+
+func (t *observingTool) Info(context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "send_message"}, nil
+}
+
+func (t *observingTool) InvokableRun(context.Context, string, ...tool.Option) (string, error) {
+	if t.onRun != nil {
+		t.onRun()
+	}
+	return "", context.DeadlineExceeded
+}
+
 func TestLedgerToolReplaysCachedFailure(t *testing.T) {
 	store := newLedgerStoreStub()
 	store.rows[ledgerKey(9, "call-1")] = &domain.ToolInvocation{

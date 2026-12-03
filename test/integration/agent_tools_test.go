@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -67,7 +68,7 @@ func TestAgentToolReadFileAuthorization(t *testing.T) {
 	}
 
 	mt := &app.MessageTools{Files: adapters.Files{Reader: messagingmongo.NewFiles(mongostore.NewFileStore(ts.mongoDB))}, Authorizer: ts.openFGA}
-	rc := tools.RunContext{ActorUserID: userOwner, AgentID: 1, BotID: 2, Topic: "p2p_1_2", EventID: "evt-1"}
+	rc := tools.RunContext{ActorUserID: userOwner, AgentID: 1, BotID: 2, Topic: fmt.Sprintf("p2p_%d_2", userOwner), EventID: "evt-1"}
 
 	name, mime, content, truncated, err := mt.ReadFile(context.Background(), rc, uploaded.FileID, 1<<20)
 	if err != nil {
@@ -78,6 +79,7 @@ func TestAgentToolReadFileAuthorization(t *testing.T) {
 	}
 
 	rc.ActorUserID = userOther
+	rc.Topic = fmt.Sprintf("p2p_%d_2", userOther)
 	if _, _, _, _, err := mt.ReadFile(context.Background(), rc, uploaded.FileID, 1<<20); err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Fatalf("expected file access denied for other user, got %v", err)
 	}

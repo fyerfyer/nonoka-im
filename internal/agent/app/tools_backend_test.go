@@ -218,6 +218,44 @@ func TestGroupMembersCapsAtTwoHundred(t *testing.T) {
 	}
 }
 
+type memoryFileReader struct{ data []byte }
+
+func (f memoryFileReader) ReadFile(context.Context, string) (File, error) {
+	return File{Name: "notes.txt", Mime: "text/plain", Data: f.data}, nil
+}
+
+// scopedFileAuthorizer implements TopicFileAuthorizer so the backend must
+// reject a file that is only visible through another conversation.
+type scopedFileAuthorizer struct {
+	allowedTopic string
+}
+
+func (a scopedFileAuthorizer) CanAccessTopic(context.Context, int64, string) error { return nil }
+func (a scopedFileAuthorizer) CanReadFile(context.Context, int64, string) error    { return nil }
+func (a scopedFileAuthorizer) CanReadFileInTopic(_ context.Context, _ int64, _ string, topic string) error {
+	if topic != a.allowedTopic {
+		return errors.New("file shared with another conversation")
+	}
+	return nil
+}
+
+func TestReadFileEnforcesCurrentTopicScope(t *testing.T) {
+	b := &MessageTools{
+		Authorizer: scopedFileAuthorizer{allowedTopic: "grp_current"},
+		Files:      memoryFileReader{data: []byte("secret")},
+	}
+	ctx := context.Background()
+	rc := tools.RunContext{ActorUserID: 7, Topic: "grp_current"}
+	name, _, _, _, err := b.ReadFile(ctx, rc, "file-1", 1024)
+	if err != nil || name != "notes.txt" {
+		t.Fatalf("current-topic read failed: name=%q err=%v", name, err)
+	}
+	rc.Topic = "grp_other"
+	if _, _, _, _, err := b.ReadFile(ctx, rc, "file-1", 1024); err == nil {
+		t.Fatal("file from another conversation was readable")
+	}
+}
+
 func TestFormatSearchHitKeepsStableRefs(t *testing.T) {
 	out := formatSearchHit(SearchHit{
 		MsgID: 42, Topic: "grp_core", TopicSeq: 7, SenderID: 3, Timestamp: 100,
