@@ -141,7 +141,7 @@ func TestDispatchLoopEnqueuesInsteadOfBlockingOnCallback(t *testing.T) {
 	realtime := &RealtimeClient{
 		cfg:      Config{Realtime: RealtimeConfig{DisableAutoAck: true}},
 		subs:     map[uint64]chan RealtimeEvent{},
-		receipts: map[string]chan *SendReceipt{},
+		receipts: map[sendReceiptKey]chan *SendReceipt{},
 	}
 	conversations := &ConversationsResource{clients: map[string]*ConversationClient{}}
 	conv := conversations.Get("p2p_1_2")

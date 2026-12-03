@@ -14,8 +14,34 @@ const (
 	RealtimeRecall          RealtimeEventType = "recall"
 	RealtimeGap             RealtimeEventType = "gap"
 	RealtimeAgentRunEvent   RealtimeEventType = "agent_run_event"
+	RealtimeBotStream       RealtimeEventType = "bot_stream"
 	RealtimeError           RealtimeEventType = "error"
 )
+
+// BotStreamEventType is the closed set of external-bot reply stream events.
+type BotStreamEventType string
+
+const (
+	BotStreamStarted BotStreamEventType = "started"
+	BotStreamDelta   BotStreamEventType = "delta"
+	BotStreamFinal   BotStreamEventType = "final"
+	BotStreamAborted BotStreamEventType = "aborted"
+)
+
+// BotStreamEvent is one transient external-bot reply update. Deltas are never
+// persisted; the final IM message remains the source of truth.
+type BotStreamEvent struct {
+	StreamID    string             `json:"streamId"`
+	Seq         uint64             `json:"seq"`
+	Type        BotStreamEventType `json:"type"`
+	Topic       string             `json:"topic"`
+	BotID       int64              `json:"botId"`
+	BotUserID   int64              `json:"botUserId"`
+	Delta       string             `json:"delta,omitempty"`
+	ClientMsgID string             `json:"clientMsgId,omitempty"`
+	ReplyMsgID  int64              `json:"replyMsgId,omitempty"`
+	TimestampMs int64              `json:"timestampMs"`
+}
 
 type SendReceipt struct {
 	ClientMessageID string
@@ -55,6 +81,7 @@ type RealtimeEvent struct {
 	ReadReceipt     *ReadReceipt
 	Recall          *RecallNotice
 	RunEvent        *RunEvent
+	BotStream       *BotStreamEvent
 	// Topic, ExpectedSeq and GotSeq are set on RealtimeGap. ExpectedSeq is the
 	// first missing seq after the last contiguous push (last seen + 1).
 	Topic       string

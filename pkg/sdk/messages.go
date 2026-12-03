@@ -16,6 +16,11 @@ import (
 	"github.com/google/uuid"
 )
 
+type sendCacheKey struct {
+	topic           string
+	clientMessageID string
+}
+
 type cachedSend struct {
 	result  SendResult
 	expires time.Time
@@ -26,7 +31,7 @@ type MessagesResource struct {
 	client *Client
 
 	mu    sync.Mutex
-	cache map[string]cachedSend
+	cache map[sendCacheKey]cachedSend
 }
 
 // Send persists one message with a stable client message ID. Network/429/5xx
@@ -42,14 +47,14 @@ func (r *MessagesResource) Send(ctx context.Context, req SendRequest) (*SendResu
 	if req.Type == MessageTypeUnspecified {
 		req.Type = MessageTypeText
 	}
-	if cached := r.cached(clientID); cached != nil {
+	if cached := r.cached(req.Topic, clientID); cached != nil {
 		return cached, nil
 	}
 	var lastErr error
 	if r.client != nil && r.client.Realtime != nil && r.client.Realtime.IsConnected() {
 		result, err := r.sendWebSocket(ctx, req, clientID)
 		if err == nil && result != nil && result.MessageID != 0 {
-			r.remember(clientID, result)
+			r.remember(req.Topic, clientID, result)
 			return result, nil
 		}
 		if err != nil {
@@ -89,7 +94,7 @@ func (r *MessagesResource) Send(ctx context.Context, req SendRequest) (*SendResu
 				Timestamp: reply.GetTimestamp(), TopicSeq: reply.GetTopicSeq(),
 				Confirmed: reply.GetMsgId() != 0,
 			}
-			r.remember(clientID, result)
+			r.remember(req.Topic, clientID, result)
 			return result, nil
 		}
 		lastErr = err
@@ -211,13 +216,20 @@ feed:
 
 // Sync pulls messages after afterSeq until the server reports no more pages or
 // maxMessages is reached. It is the client-side recovery path after a dropped
-// push: persist NextSeq locally and resume from it on reconnect.
+// push.
+//
+// The returned cursor is the highest TopicSeq actually applied, suitable as
+// afterSeq for the next Sync. It deliberately does not use the page's NextSeq:
+// the pull API treats LastSeq as "fetch messages with seq > LastSeq", while
+// NextSeq points one past the last returned message. Resuming from NextSeq
+// would skip the first message of the next page.
 func (r *MessagesResource) Sync(ctx context.Context, topic string, afterSeq uint64, maxMessages int32) ([]*Message, uint64, error) {
 	if maxMessages <= 0 {
 		maxMessages = 200
 	}
 	out := make([]*Message, 0, maxMessages)
 	cursor := afterSeq
+	seen := make(map[uint64]struct{}, maxMessages)
 	for int32(len(out)) < maxMessages {
 		pageSize := maxMessages - int32(len(out))
 		if pageSize > 100 {
@@ -230,20 +242,30 @@ func (r *MessagesResource) Sync(ctx context.Context, topic string, afterSeq uint
 		if len(page.Messages) == 0 {
 			break
 		}
-		out = append(out, page.Messages...)
-		next := page.NextSeq
-		if next <= cursor {
-			for _, m := range page.Messages {
-				if m.TopicSeq > next {
-					next = m.TopicSeq
-				}
+		applied := cursor
+		for _, message := range page.Messages {
+			if message == nil || message.TopicSeq <= cursor {
+				continue
+			}
+			if _, duplicate := seen[message.TopicSeq]; duplicate {
+				continue
+			}
+			if int32(len(out)) >= maxMessages {
+				break
+			}
+			seen[message.TopicSeq] = struct{}{}
+			out = append(out, message)
+			if message.TopicSeq > applied {
+				applied = message.TopicSeq
 			}
 		}
-		if next <= cursor {
+		if applied <= cursor {
+			// The server returned only duplicates or messages behind the
+			// cursor. Stop instead of spinning on the same page.
 			break
 		}
-		cursor = next
-		if !page.HasMore {
+		cursor = applied
+		if !page.HasMore || int32(len(out)) >= maxMessages {
 			break
 		}
 	}
@@ -315,7 +337,7 @@ func (r *MessagesResource) Search(ctx context.Context, req SearchRequest) (*Sear
 // sendWebSocket publishes through the live connection and waits for the
 // server's send receipt, which carries the durable msg_id and topic_seq.
 func (r *MessagesResource) sendWebSocket(ctx context.Context, req SendRequest, clientID string) (*SendResult, error) {
-	receipts, cancel, err := r.client.Realtime.waitSendReceipt(clientID)
+	receipts, cancel, err := r.client.Realtime.waitSendReceipt(req.Topic, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -358,16 +380,17 @@ func (r *MessagesResource) sendWebSocket(ctx context.Context, req SendRequest, c
 	}
 }
 
-func (r *MessagesResource) cached(clientID string) *SendResult {
-	if clientID == "" {
+func (r *MessagesResource) cached(topic, clientID string) *SendResult {
+	if topic == "" || clientID == "" {
 		return nil
 	}
+	key := sendCacheKey{topic: topic, clientMessageID: clientID}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	entry, ok := r.cache[clientID]
+	entry, ok := r.cache[key]
 	if !ok || time.Now().After(entry.expires) {
 		if ok {
-			delete(r.cache, clientID)
+			delete(r.cache, key)
 		}
 		return nil
 	}
@@ -375,14 +398,14 @@ func (r *MessagesResource) cached(clientID string) *SendResult {
 	return &copy
 }
 
-func (r *MessagesResource) remember(clientID string, result *SendResult) {
-	if clientID == "" || result == nil || result.MessageID == 0 {
+func (r *MessagesResource) remember(topic, clientID string, result *SendResult) {
+	if topic == "" || clientID == "" || result == nil || result.MessageID == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cache == nil {
-		r.cache = map[string]cachedSend{}
+		r.cache = map[sendCacheKey]cachedSend{}
 	}
 	if len(r.cache) > 4096 {
 		now := time.Now()
@@ -392,7 +415,8 @@ func (r *MessagesResource) remember(clientID string, result *SendResult) {
 			}
 		}
 	}
-	r.cache[clientID] = cachedSend{result: *result, expires: time.Now().Add(30 * time.Second)}
+	key := sendCacheKey{topic: topic, clientMessageID: clientID}
+	r.cache[key] = cachedSend{result: *result, expires: time.Now().Add(30 * time.Second)}
 }
 
 // lookupSent is a fallback for a lost send receipt. It asks the server to
