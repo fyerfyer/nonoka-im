@@ -273,7 +273,8 @@ export interface ToolInvocation {
 }
 
 export interface RunCitation {
-  msgId: number;
+  // Snowflake ID as an exact decimal string (64-bit; never a JS number).
+  msgId: string;
   topic: string;
   topicSeq: number;
   senderId: number;
@@ -288,14 +289,14 @@ export interface AgentRun {
   sessionId?: number;
   actorUserId: number;
   topic: string;
-  msgId?: number;
+  msgId?: string;
   topicSeq?: number;
   runClass?: string;
   status: string;
   errorCode?: string;
   errorClass?: string;
   attempts?: number;
-  replyMsgId?: number;
+  replyMsgId?: string;
   replyClientMsgId?: string;
   steps?: AgentRunStep[];
   toolInvocations?: ToolInvocation[];
@@ -434,14 +435,14 @@ export interface RunEvent {
   agentId: number;
   botUserId: number;
   actorUserId: number;
-  triggerMsgId?: number;
+  triggerMsgId?: string;
   delta?: string;
   tool?: string;
   toolCallId?: string;
   summary?: string;
   status?: string;
   approvalId?: number;
-  replyMsgId?: number;
+  replyMsgId?: string;
   clientMessageId?: string;
   errorCode?: string;
   errorClass?: string;
@@ -489,8 +490,8 @@ export const agentApi = {
     api.get<Page<AgentRun>>(
       `/v1/agents/${id}/runs?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
     ),
-  runByReply: (msgId: number) =>
-    api.get<AgentRun>(`/v1/agent-runs/by-reply/${msgId}`),
+  runByReply: (msgId: string) =>
+    api.get<AgentRun>(`/v1/agent-runs/by-reply/${encodeURIComponent(msgId)}`),
   runByClientMsgId: (clientMsgId: string) =>
     api.get<AgentRun>(`/v1/agent-runs/by-client/${encodeURIComponent(clientMsgId)}`),
   runDetail: (id: number) => api.get<AgentRun>(`/v1/agent-runs/${id}`),

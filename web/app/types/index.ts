@@ -36,7 +36,8 @@ export interface ApprovalState {
 
 export interface ChatMessage {
   clientMsgId: string;
-  msgId?: number;
+  // Snowflake IDs are 64-bit; keep the exact decimal string.
+  msgId?: string;
   topic: string;
   senderId: number;
   content: string;

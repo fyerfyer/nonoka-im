@@ -1,11 +1,12 @@
 import type { ChatMessage } from "@/types";
+import { idString } from "@/lib/ids";
 
 const MSG_TYPE_TEXT = 1;
 
-// PulledMessage is the HTTP pull payload shape (proto-JSON: int64 fields may
-// arrive as strings, bytes content as base64).
+// PulledMessage is the HTTP pull payload shape (proto-JSON: int64 fields,
+// including msgId, arrive as decimal strings; bytes content as base64).
 export interface PulledMessage {
-  msgId: number;
+  msgId: string;
   topic: string;
   senderId: number;
   msgType: number;
@@ -53,7 +54,7 @@ export function toChatMessage(msg: PulledMessage, userId: number): ChatMessage {
   const senderId = Number(msg.senderId);
   return {
     clientMsgId: msg.clientMsgId || `${msg.topicSeq}-${msg.msgId}`,
-    msgId: Number(msg.msgId),
+    msgId: idString(msg.msgId),
     topic: msg.topic,
     senderId,
     content: decodeMessageContent(msg.content, Number(msg.msgType)),

@@ -6,6 +6,17 @@ import {
   Group,
   GroupMember,
 } from "@/types";
+import { hasId, idString, sameId } from "@/lib/ids";
+
+// Keep at most this many rendered messages per conversation. The server still
+// holds the full history and paging cursors (hasMore / lastSeq) stay intact,
+// so scrolling further back or recovering a gap still works.
+const MAX_CONVERSATION_MESSAGES = 500;
+
+function capMessages(messages: ChatMessage[]): ChatMessage[] {
+  if (messages.length <= MAX_CONVERSATION_MESSAGES) return messages;
+  return messages.slice(messages.length - MAX_CONVERSATION_MESSAGES);
+}
 
 export interface BotStreamPayload {
   streamId: string;
@@ -16,7 +27,7 @@ export interface BotStreamPayload {
   botUserId: number;
   delta?: string;
   clientMsgId?: string;
-  replyMsgId?: number;
+  replyMsgId?: string;
   timestampMs?: number;
 }
 
@@ -65,10 +76,10 @@ interface ChatStore {
   removeBotStreamMessage: (topic: string, streamId: string) => void;
   applyBotStreamEvent: (event: BotStreamPayload) => void;
   removeMessage: (topic: string, clientMsgId: string) => void;
-  hasMessageID: (topic: string, msgId: number) => boolean;
-  setMessageCitations: (topic: string, msgId: number, citations: ChatMessage["citations"]) => void;
+  hasMessageID: (topic: string, msgId: string) => boolean;
+  setMessageCitations: (topic: string, msgId: string, citations: ChatMessage["citations"]) => void;
   hasClientMessageID: (topic: string, clientMessageId: string) => boolean;
-  recallMessage: (topic: string, topicSeq: number, msgId?: number) => void;
+  recallMessage: (topic: string, topicSeq: number, msgId?: string) => void;
   setMessagesLoading: (topic: string, flag: boolean) => void;
   prependMessages: (topic: string, msgs: ChatMessage[], hasMore: boolean) => void;
   mergeMessages: (topic: string, msgs: ChatMessage[]) => void;
@@ -218,7 +229,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         const existing = state.conversations.get(conv.topic);
         map.set(conv.topic, {
           ...conv,
-          messages: existing?.messages || conv.messages || [],
+          messages: capMessages(existing?.messages || conv.messages || []),
           name: conv.name || existing?.name,
           peerUsername: conv.peerUsername || existing?.peerUsername || "",
           peerIsBot: conv.peerIsBot ?? existing?.peerIsBot,
@@ -238,8 +249,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const existing = ensureConversation(map, conv.topic);
       // New object reference so zustand subscribers (Object.is) re-render.
       const merged = { ...existing, ...conv };
-      map.set(conv.topic, merged);
-      // A full message page (initial load) is a trustworthy recovery anchor.
+      // Derive the recovery anchor from the full page before applying the
+      // render-window cap; hasMore/lastSeq come from the server.
+      map.set(conv.topic, {
+        ...merged,
+        messages: capMessages(merged.messages || []),
+      });
       const pageSeq =
         conv.messages && conv.messages.length > 0
           ? renderedSeqFromMessages(merged)
@@ -259,6 +274,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const existsIdx = conv.messages.findIndex(
         (m) =>
           m.clientMsgId === msg.clientMsgId ||
+          sameId(m.msgId, msg.msgId) ||
           (msg.topicSeq !== undefined &&
             m.topicSeq !== undefined &&
             // Proto-JSON pull yields string seqs while realtime push yields
@@ -269,7 +285,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       if (existsIdx >= 0) {
         const existing = conv.messages[existsIdx];
         // A real message replaces its local bot-stream placeholder.
-        if ((existing.streaming || existing.botStreamId) && msg.msgId) {
+        if ((existing.streaming || existing.botStreamId) && hasId(msg.msgId)) {
           messages = [...conv.messages];
           messages[existsIdx] = {
             ...existing,
@@ -282,6 +298,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         messages = insertBySeq(conv.messages, msg);
       }
       const msgSeq = msg.topicSeq !== undefined ? Number(msg.topicSeq) : undefined;
+      // Advance the cursor over the full retained window before capping, so a
+      // trim never rewinds gap recovery.
       let renderedSeq =
         state.renderedSeqs.get(topic) ?? renderedSeqFromMessages(conv);
       if (msgSeq !== undefined) {
@@ -291,7 +309,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       renderedSeqs.set(topic, renderedSeq);
       map.set(topic, {
         ...conv,
-        messages,
+        messages: capMessages(messages),
         lastMsgPreview: previewForMessage(msg),
         lastMsgAt: msg.timestamp,
         lastSeq:
@@ -336,7 +354,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
       map.set(topic, {
         ...conv,
-        messages: [...conv.messages, msg],
+        messages: capMessages([...conv.messages, msg]),
         lastMsgPreview: msg.content || "Agent is responding…",
         lastMsgAt: msg.timestamp,
       });
@@ -351,7 +369,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
       map.set(topic, {
         ...conv,
-        messages: [...conv.messages, msg],
+        messages: capMessages([...conv.messages, msg]),
         lastMsgPreview: msg.content || "Bot is responding…",
         lastMsgAt: msg.timestamp,
       });
@@ -462,7 +480,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const existing = conv?.messages.find(
         (m) => m.botStreamId === event.streamId
       );
-      if (existing?.msgId !== undefined) {
+      if (hasId(existing?.msgId)) {
         // The durable message already replaced the placeholder.
         return;
       }
@@ -492,7 +510,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const durable = conv?.messages.find(
         (m) =>
           m !== existing &&
-          m.msgId !== undefined &&
+          hasId(m.msgId) &&
           event.clientMsgId !== undefined &&
           m.clientMsgId === event.clientMsgId
       );
@@ -546,7 +564,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const map = new Map(state.conversations);
       const conv = map.get(topic);
       if (!conv) return state;
-      const idx = conv.messages.findIndex((m) => Number(m.msgId) === msgId);
+      const idx = conv.messages.findIndex((m) => sameId(m.msgId, msgId));
       if (idx < 0) return state;
       const messages = [...conv.messages];
       messages[idx] = { ...messages[idx], citations };
@@ -554,8 +572,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       return { conversations: map };
     }),
   hasMessageID: (topic, msgId) => {
+    if (!hasId(msgId)) return false;
     const conv = get().conversations.get(topic);
-    return !!conv?.messages.some((m) => Number(m.msgId) === msgId);
+    return !!conv?.messages.some((m) => sameId(m.msgId, msgId));
   },
   hasClientMessageID: (topic, clientMessageId) => {
     if (!clientMessageId) return false;
@@ -570,11 +589,29 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!conv) return 0;
     return renderedSeqFromMessages(conv);
   },
-  recallMessage: (topic, topicSeq, msgId) => set((state) => {
-    const map = new Map(state.conversations); const conv = map.get(topic); if (!conv) return state;
-    const messages = conv.messages.map((m) => m.topicSeq !== undefined && (Number(m.topicSeq) === topicSeq || (!!msgId && Number(m.msgId) === msgId)) ? { ...m, content: "This message was recalled", status: "recalled" as const, recalled: true } : m);
-    map.set(topic, { ...conv, messages, lastMsgPreview: "This message was recalled" }); return { conversations: map };
-  }),
+  recallMessage: (topic, topicSeq, msgId) =>
+    set((state) => {
+      const map = new Map(state.conversations);
+      const conv = map.get(topic);
+      if (!conv) return state;
+      const messages = conv.messages.map((m) =>
+        m.topicSeq !== undefined &&
+        (Number(m.topicSeq) === topicSeq || sameId(m.msgId, msgId))
+          ? {
+              ...m,
+              content: "This message was recalled",
+              status: "recalled" as const,
+              recalled: true,
+            }
+          : m
+      );
+      map.set(topic, {
+        ...conv,
+        messages,
+        lastMsgPreview: "This message was recalled",
+      });
+      return { conversations: map };
+    }),
   setMessagesLoading: (topic, flag) =>
     set((state) => {
       const map = new Map(state.conversations);
@@ -612,8 +649,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const last = newMsgs.length > 0 ? newMsgs[newMsgs.length - 1] : undefined;
       map.set(topic, {
         ...conv,
-        messages: merged,
-        // hasMore comes from the server (limit+1 probing), not msg count.
+        messages: capMessages(merged),
+        // hasMore and lastSeq describe the server-side history, not the
+        // capped render window, so paging and recovery stay correct.
         hasMore,
         lastSeq:
           last?.topicSeq !== undefined && Number(last.topicSeq) > conv.lastSeq
@@ -629,12 +667,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       const conv = ensureConversation(map, topic);
       const messages = [...conv.messages];
       const bySeq = new Map<number, number>();
-      const byMsgId = new Map<number, number>();
+      const byMsgId = new Map<string, number>();
       const byClientId = new Map<string, number>();
       const indexMessage = (msg: ChatMessage, idx: number) => {
         const seq = messageSeq(msg);
         if (seq !== undefined) bySeq.set(seq, idx);
-        if (msg.msgId !== undefined) byMsgId.set(Number(msg.msgId), idx);
+        const msgId = idString(msg.msgId);
+        if (msgId) byMsgId.set(msgId, idx);
         if (msg.clientMsgId) byClientId.set(msg.clientMsgId, idx);
       };
       messages.forEach(indexMessage);
@@ -642,8 +681,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       for (const incoming of msgs) {
         const seq = messageSeq(incoming);
         let idx = seq !== undefined ? bySeq.get(seq) : undefined;
-        if (idx === undefined && incoming.msgId !== undefined) {
-          idx = byMsgId.get(Number(incoming.msgId));
+        const incomingMsgId = idString(incoming.msgId);
+        if (idx === undefined && incomingMsgId) {
+          idx = byMsgId.get(incomingMsgId);
         }
         if (idx === undefined) {
           idx = byClientId.get(incoming.clientMsgId);
@@ -659,7 +699,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           if (existing.citations) merged.citations = existing.citations;
           // A durable message replaces its local streaming placeholder, as
           // appendMessage does for realtime pushes.
-          if ((existing.streaming || existing.botStreamId) && incoming.msgId) {
+          if ((existing.streaming || existing.botStreamId) && hasId(incoming.msgId)) {
             merged.streaming = false;
             merged.streamStatus = "completed";
           }
@@ -697,7 +737,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       );
       map.set(topic, {
         ...conv,
-        messages,
+        // Cursor/high-water marks were computed above on the full window.
+        messages: capMessages(messages),
         lastSeq,
         lastMsgPreview: latest
           ? previewForMessage(latest)

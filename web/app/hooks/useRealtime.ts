@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useRunStreamStore } from "@/stores/runStreamStore";
 import type { RunEvent } from "@/lib/api/agents";
+import { sameId } from "@/lib/ids";
 import { ChatMessage, User } from "@/types";
 import { toast } from "sonner";
 
@@ -61,7 +62,7 @@ export function useRealtime() {
           (m) =>
             (m.topicSeq !== undefined &&
               Number(m.topicSeq) === detail.topicSeq) ||
-            (detail.msgId > 0 && Number(m.msgId) === detail.msgId)
+            sameId(m.msgId, detail.msgId)
         );
         if (alreadyRendered) return;
         // A push beyond cursor+1 means at least one earlier push was dropped.
@@ -128,7 +129,7 @@ export function useRealtime() {
 
 function handleIncomingMessage(
   detail: {
-    msgId: number;
+    msgId?: string;
     topic: string;
     senderId: number;
     msgType: number;
@@ -143,7 +144,7 @@ function handleIncomingMessage(
   const chatStore = useChatStore.getState();
   const myId = currentUser ? Number(currentUser.userId) : 0;
   const msg: ChatMessage = {
-    clientMsgId: detail.clientMsgId || `${detail.topicSeq}-${detail.msgId}`,
+    clientMsgId: detail.clientMsgId || `${detail.topicSeq}-${detail.msgId ?? ""}`,
     msgId: detail.msgId,
     topic: detail.topic,
     senderId: detail.senderId,

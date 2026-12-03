@@ -414,7 +414,7 @@ export const messageApi = {
   pullMessages: (topic: string, lastSeq: number, limit = 20, endSeq = 0) =>
     api.get<{
       messages: Array<{
-        msgId: number;
+        msgId: string;
         topic: string;
         senderId: number;
         msgType: number;

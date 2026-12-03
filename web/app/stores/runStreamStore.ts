@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { RunCitation, RunEvent } from "@/lib/api/agents";
 import type { ChatMessage, ToolCallState } from "@/types";
+import { idString, sameId } from "@/lib/ids";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 
@@ -21,7 +22,7 @@ export interface LiveRun {
   errorMessage?: string;
   retryAfterAt?: string;
   retryable?: boolean;
-  replyMsgId?: number;
+  replyMsgId?: string;
   clientMessageID?: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -200,14 +201,15 @@ export const useRunStreamStore = create<RunStreamStore>((set, get) => ({
       patch.streamStatus = "cancelled";
     }
     if (Object.keys(patch).length > 0) chat.updateStreamMessage(event.topic, event.runId, patch);
+    const replyMsgId = idString(event.replyMsgId);
     if (
       event.type === "completed" &&
-      ((event.replyMsgId && chat.hasMessageID(event.topic, Number(event.replyMsgId))) ||
+      ((replyMsgId && chat.hasMessageID(event.topic, replyMsgId)) ||
         (event.clientMessageId && chat.hasClientMessageID(event.topic, event.clientMessageId)))
     ) {
       get().onFinalMessage({
         clientMsgId: event.clientMessageId || "",
-        msgId: event.replyMsgId,
+        msgId: replyMsgId,
         topic: event.topic,
         senderId: live.botUserId,
         content: live.text,
@@ -219,13 +221,14 @@ export const useRunStreamStore = create<RunStreamStore>((set, get) => ({
 
   onFinalMessage: (message) => {
     const chat = useChatStore.getState();
+    const msgId = idString(message.msgId);
     for (const run of get().runs.values()) {
       if (
-        (run.replyMsgId && Number(run.replyMsgId) === Number(message.msgId)) ||
+        sameId(run.replyMsgId, msgId) ||
         (run.clientMessageID && run.clientMessageID === message.clientMsgId)
       ) {
-        if (run.citations && message.msgId) {
-          chat.setMessageCitations(run.topic, Number(message.msgId), run.citations);
+        if (run.citations && msgId) {
+          chat.setMessageCitations(run.topic, msgId, run.citations);
         }
         chat.removeMessage(run.topic, `run:${run.runId}`);
         return;
@@ -233,10 +236,10 @@ export const useRunStreamStore = create<RunStreamStore>((set, get) => ({
     }
     // The final IM push can arrive before the completed event. Remember the
     // message so the completed handler can remove the placeholder.
-    if (message.msgId && chat.hasMessageID(message.topic, Number(message.msgId))) {
+    if (msgId && chat.hasMessageID(message.topic, msgId)) {
       for (const run of get().runs.values()) {
         if (run.topic !== message.topic) continue;
-        if (run.status === "completed" && run.replyMsgId === Number(message.msgId)) {
+        if (run.status === "completed" && sameId(run.replyMsgId, msgId)) {
           chat.removeMessage(run.topic, `run:${run.runId}`);
         }
       }
