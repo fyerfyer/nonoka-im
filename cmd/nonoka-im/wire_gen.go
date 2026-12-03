@@ -270,12 +270,12 @@ func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID2 NodeID) GatewayURL {
 				return GatewayURL(gw.GatewayUrl)
 			}
 		}
-		if len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
-			return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
-		}
 	}
 
 	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
+	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+		return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
+	}
 	if wsAddr == "" {
 		wsAddr = "ws://localhost:8000/ws"
 	}
@@ -295,12 +295,12 @@ func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server
 				return GatewayGrpcAddr(gw.GetGatewayGrpcAddr())
 			}
 		}
-		if len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
-			return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
-		}
 	}
 
 	grpcAddr := os.Getenv("GATEWAY_GRPC_ADDR")
+	if grpcAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
+		return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
+	}
 	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil && serverConf.Grpc.Addr != "" {
 		grpcAddr = serverConf.Grpc.Addr
 	}
