@@ -2,13 +2,33 @@ package gateway
 
 import (
 	"context"
+	"regexp"
 	"time"
 
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 	"github.com/fyerfyer/nonoka-im/internal/authn"
 
 	jwt5 "github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/websocket"
 )
+
+// deviceIDPattern restricts client-supplied device identifiers to a compact,
+// log-safe ASCII set. Without a bound, a client could use megabytes of text as
+// a Redis hash field and blow up the shared session index.
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+func validDeviceID(deviceID string) bool {
+	return deviceIDPattern.MatchString(deviceID)
+}
+
+// sessionTTL returns the Redis session TTL derived from the heartbeat window.
+func (h *Handler) sessionTTL() time.Duration {
+	ttl := h.heartbeatTimeout * 2
+	if ttl <= 0 {
+		ttl = 90 * time.Second
+	}
+	return ttl
+}
 
 // handleAuth validates JWT token and binds the connection to a user.
 func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Packet) {
@@ -57,18 +77,53 @@ func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Pack
 	if deviceID == "" {
 		deviceID = "default"
 	}
+	if !validDeviceID(deviceID) {
+		h.log.Warnf("auth rejected: invalid device_id: conn=%s", c.ConnID())
+		h.sendError(c, packet.Seq, v1.Command_CMD_AUTH, 4001, "invalid device_id")
+		return
+	}
 
-	// Mark connection as authenticated
-	c.SetAuthed(userID, deviceID)
+	// Enforce the global per-user device cap against the shared session hash.
+	// The check is best-effort: a Redis outage fails open so an infrastructure
+	// incident cannot lock every user out of the IM service. Re-auth of an
+	// already-registered device is always allowed.
+	if h.sessionManager != nil && h.maxDevicesPerUser > 0 {
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		allowed, err := h.sessionManager.ReserveDevice(checkCtx, userID, deviceID, c.ConnID(), h.sessionTTL(), h.maxDevicesPerUser)
+		cancel()
+		switch {
+		case err != nil:
+			h.log.Warnf("device admission check failed (fail open): user_id=%d device_id=%s err=%v", userID, deviceID, err)
+		case !allowed:
+			if h.metrics != nil {
+				h.metrics.IncGatewayAdmissionRejected("device_limit")
+			}
+			h.log.Warnf("auth rejected: user_id=%d device_id=%s reason=device_limit conn=%s", userID, deviceID, c.ConnID())
+			h.sendError(c, packet.Seq, v1.Command_CMD_AUTH, errCodeTooManyDevices, "too many devices for this account")
+			c.CloseWithReason(websocket.ClosePolicyViolation, "too many devices")
+			return
+		}
+	}
+
+	// Mark connection as authenticated. A false result means an auth timeout
+	// or Close won the race; clean up a just-reserved slot and stop.
+	if !c.SetAuthed(userID, deviceID) {
+		if h.sessionManager != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			_ = h.sessionManager.DelSession(cleanupCtx, userID, deviceID, c.ConnID())
+			cancel()
+		}
+		return
+	}
 
 	// Register to connection manager
 	replaced := h.manager.Add(c)
 
 	// Register to distributed session index
 	if h.sessionManager != nil {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		sessionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		if err := h.sessionManager.SetSession(ctx, c.UserID(), deviceID, c.ConnID(), h.heartbeatTimeout*2); err != nil {
+		if err := h.sessionManager.SetSession(sessionCtx, c.UserID(), deviceID, c.ConnID(), h.sessionTTL()); err != nil {
 			h.log.Warnf("set session failed: user_id=%d, err=%v", c.UserID(), err)
 		}
 	}

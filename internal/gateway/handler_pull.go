@@ -15,6 +15,10 @@ func (h *Handler) handlePull(ctx context.Context, c *Connection, packet *v1.Pack
 		h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4001, "authentication required")
 		return
 	}
+	if !h.allowReceiptPacket(c) {
+		h.sendError(c, packet.Seq, v1.Command_CMD_PULL, errCodeRateLimited, "rate limit exceeded, slow down")
+		return
+	}
 	req := packet.GetPullReq()
 	if req == nil || req.Topic == "" {
 		h.sendError(c, packet.Seq, v1.Command_CMD_PULL, 4006, "topic required")
@@ -40,6 +44,9 @@ func (h *Handler) handlePull(ctx context.Context, c *Connection, packet *v1.Pack
 	}
 	messages := make([]*v1.PullMessage, len(result.Messages))
 	for i, msg := range result.Messages {
+		// Pulled messages are known to this socket, so a later read receipt
+		// above the push high-water mark remains legitimate for offline catch-up.
+		c.MarkKnownSeq(msg.Topic, msg.TopicSeq)
 		messages[i] = &v1.PullMessage{
 			MsgId: msg.ID, Topic: msg.Topic, SenderId: msg.SenderID, MsgType: int32(msg.Type),
 			Content: msg.Content, Timestamp: msg.Timestamp, TopicSeq: msg.TopicSeq,

@@ -497,7 +497,29 @@ type GatewayConfig struct {
 	// publish rate of a single connection without disconnecting it; excess
 	// publishes are rejected with an error packet. Zero/unset uses the
 	// server-side default (10 msg/s, burst 20).
-	MsgRateLimit  *RateLimit `protobuf:"bytes,8,opt,name=msg_rate_limit,json=msgRateLimit,proto3" json:"msg_rate_limit,omitempty"`
+	MsgRateLimit *RateLimit `protobuf:"bytes,8,opt,name=msg_rate_limit,json=msgRateLimit,proto3" json:"msg_rate_limit,omitempty"`
+	// Maximum number of accepted WebSocket connections per gateway. Upgrades
+	// beyond this limit are rejected with HTTP 503 before the handshake and
+	// with WebSocket close 1013 when the cap is reached during the upgrade.
+	// Zero/unset uses the server-side default (10000); it does NOT mean
+	// unlimited. Set an explicit high value for larger nodes.
+	MaxConnections int32 `protobuf:"varint,9,opt,name=max_connections,json=maxConnections,proto3" json:"max_connections,omitempty"`
+	// Maximum number of devices (distinct device_id values) one user may keep
+	// connected across all gateways. Enforced atomically against the shared
+	// Redis session hash; re-authenticating an existing device is always
+	// allowed. Zero/unset uses the server-side default (8). Redis outage fails
+	// open so availability wins over a best-effort admission check.
+	MaxDevicesPerUser int32 `protobuf:"varint,10,opt,name=max_devices_per_user,json=maxDevicesPerUser,proto3" json:"max_devices_per_user,omitempty"`
+	// Time a freshly upgraded WebSocket may stay unauthenticated. Connections
+	// that do not complete CMD_AUTH in time are closed with policy violation.
+	// Zero/unset uses the server-side default (10s).
+	AuthTimeout *durationpb.Duration `protobuf:"bytes,11,opt,name=auth_timeout,json=authTimeout,proto3" json:"auth_timeout,omitempty"`
+	// Per-connection ACK/READ_RECEIPT/PULL rate limit (token bucket), separate
+	// from the publish bucket. Excess packets are dropped (PULL receives an
+	// error) without closing the connection. Zero/unset uses the server-side
+	// default (200/s, burst 1000), which supports clients that ACK every P2P
+	// message while leaving room for batch ACKs, read receipts and pulls.
+	AckRateLimit  *RateLimit `protobuf:"bytes,12,opt,name=ack_rate_limit,json=ackRateLimit,proto3" json:"ack_rate_limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -584,6 +606,34 @@ func (x *GatewayConfig) GetRecallWindow() *durationpb.Duration {
 func (x *GatewayConfig) GetMsgRateLimit() *RateLimit {
 	if x != nil {
 		return x.MsgRateLimit
+	}
+	return nil
+}
+
+func (x *GatewayConfig) GetMaxConnections() int32 {
+	if x != nil {
+		return x.MaxConnections
+	}
+	return 0
+}
+
+func (x *GatewayConfig) GetMaxDevicesPerUser() int32 {
+	if x != nil {
+		return x.MaxDevicesPerUser
+	}
+	return 0
+}
+
+func (x *GatewayConfig) GetAuthTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.AuthTimeout
+	}
+	return nil
+}
+
+func (x *GatewayConfig) GetAckRateLimit() *RateLimit {
+	if x != nil {
+		return x.AckRateLimit
 	}
 	return nil
 }
@@ -2052,7 +2102,7 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1f\n" +
 	"\vgateway_url\x18\x02 \x01(\tR\n" +
 	"gatewayUrl\x12*\n" +
-	"\x11gateway_grpc_addr\x18\x03 \x01(\tR\x0fgatewayGrpcAddr\"\xe8\x03\n" +
+	"\x11gateway_grpc_addr\x18\x03 \x01(\tR\x0fgatewayGrpcAddr\"\xbd\x05\n" +
 	"\rGatewayConfig\x12H\n" +
 	"\x12heartbeat_interval\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x11heartbeatInterval\x12F\n" +
 	"\x11heartbeat_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x10heartbeatTimeout\x12<\n" +
@@ -2061,7 +2111,12 @@ const file_conf_conf_proto_rawDesc = "" +
 	"\x0fallowed_origins\x18\x05 \x03(\tR\x0eallowedOrigins\x12!\n" +
 	"\fcors_origins\x18\x06 \x03(\tR\vcorsOrigins\x12>\n" +
 	"\rrecall_window\x18\a \x01(\v2\x19.google.protobuf.DurationR\frecallWindow\x12;\n" +
-	"\x0emsg_rate_limit\x18\b \x01(\v2\x15.kratos.api.RateLimitR\fmsgRateLimit\"A\n" +
+	"\x0emsg_rate_limit\x18\b \x01(\v2\x15.kratos.api.RateLimitR\fmsgRateLimit\x12'\n" +
+	"\x0fmax_connections\x18\t \x01(\x05R\x0emaxConnections\x12/\n" +
+	"\x14max_devices_per_user\x18\n" +
+	" \x01(\x05R\x11maxDevicesPerUser\x12<\n" +
+	"\fauth_timeout\x18\v \x01(\v2\x19.google.protobuf.DurationR\vauthTimeout\x12;\n" +
+	"\x0eack_rate_limit\x18\f \x01(\v2\x15.kratos.api.RateLimitR\fackRateLimit\"A\n" +
 	"\tRateLimit\x12\x1e\n" +
 	"\vmsg_per_sec\x18\x01 \x01(\x01R\tmsgPerSec\x12\x14\n" +
 	"\x05burst\x18\x02 \x01(\x05R\x05burst\"\xdb\x01\n" +
@@ -2190,40 +2245,42 @@ var file_conf_conf_proto_depIdxs = []int32{
 	20, // 21: kratos.api.GatewayConfig.write_timeout:type_name -> google.protobuf.Duration
 	20, // 22: kratos.api.GatewayConfig.recall_window:type_name -> google.protobuf.Duration
 	7,  // 23: kratos.api.GatewayConfig.msg_rate_limit:type_name -> kratos.api.RateLimit
-	5,  // 24: kratos.api.Dispatch.gateways:type_name -> kratos.api.GatewayNode
-	20, // 25: kratos.api.Dispatch.heartbeat_interval:type_name -> google.protobuf.Duration
-	20, // 26: kratos.api.Dispatch.node_ttl:type_name -> google.protobuf.Duration
-	20, // 27: kratos.api.MsgworkerConfig.session_cache_ttl:type_name -> google.protobuf.Duration
-	20, // 28: kratos.api.MsgworkerConfig.receipt_batch_timeout:type_name -> google.protobuf.Duration
-	20, // 29: kratos.api.MsgworkerConfig.conversation_flush_interval:type_name -> google.protobuf.Duration
-	20, // 30: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
-	20, // 31: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
-	20, // 32: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
-	20, // 33: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
-	20, // 34: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
-	20, // 35: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
-	20, // 36: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
-	20, // 37: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
-	20, // 38: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
-	20, // 39: kratos.api.AgentWorker.fair_starvation_threshold:type_name -> google.protobuf.Duration
-	20, // 40: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
-	20, // 41: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
-	20, // 42: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
-	20, // 43: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
-	20, // 44: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
-	20, // 45: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
-	20, // 46: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
-	20, // 47: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
-	20, // 48: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
-	20, // 49: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
-	20, // 50: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
-	20, // 51: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
-	20, // 52: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
-	53, // [53:53] is the sub-list for method output_type
-	53, // [53:53] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	20, // 24: kratos.api.GatewayConfig.auth_timeout:type_name -> google.protobuf.Duration
+	7,  // 25: kratos.api.GatewayConfig.ack_rate_limit:type_name -> kratos.api.RateLimit
+	5,  // 26: kratos.api.Dispatch.gateways:type_name -> kratos.api.GatewayNode
+	20, // 27: kratos.api.Dispatch.heartbeat_interval:type_name -> google.protobuf.Duration
+	20, // 28: kratos.api.Dispatch.node_ttl:type_name -> google.protobuf.Duration
+	20, // 29: kratos.api.MsgworkerConfig.session_cache_ttl:type_name -> google.protobuf.Duration
+	20, // 30: kratos.api.MsgworkerConfig.receipt_batch_timeout:type_name -> google.protobuf.Duration
+	20, // 31: kratos.api.MsgworkerConfig.conversation_flush_interval:type_name -> google.protobuf.Duration
+	20, // 32: kratos.api.Search.timeout:type_name -> google.protobuf.Duration
+	20, // 33: kratos.api.Search.relay_interval:type_name -> google.protobuf.Duration
+	20, // 34: kratos.api.AgentWorker.run_timeout:type_name -> google.protobuf.Duration
+	20, // 35: kratos.api.AgentWorker.lease:type_name -> google.protobuf.Duration
+	20, // 36: kratos.api.AgentWorker.heartbeat:type_name -> google.protobuf.Duration
+	20, // 37: kratos.api.AgentWorker.queued_poll:type_name -> google.protobuf.Duration
+	20, // 38: kratos.api.AgentWorker.sweep_interval:type_name -> google.protobuf.Duration
+	20, // 39: kratos.api.AgentWorker.dispatch_timeout:type_name -> google.protobuf.Duration
+	20, // 40: kratos.api.AgentWorker.queue_metrics_interval:type_name -> google.protobuf.Duration
+	20, // 41: kratos.api.AgentWorker.fair_starvation_threshold:type_name -> google.protobuf.Duration
+	20, // 42: kratos.api.Server.HTTP.timeout:type_name -> google.protobuf.Duration
+	20, // 43: kratos.api.Server.GRPC.timeout:type_name -> google.protobuf.Duration
+	20, // 44: kratos.api.Data.Database.conn_max_lifetime:type_name -> google.protobuf.Duration
+	20, // 45: kratos.api.Data.Redis.read_timeout:type_name -> google.protobuf.Duration
+	20, // 46: kratos.api.Data.Redis.write_timeout:type_name -> google.protobuf.Duration
+	20, // 47: kratos.api.Data.Kafka.batch_timeout:type_name -> google.protobuf.Duration
+	20, // 48: kratos.api.Data.Kafka.write_timeout:type_name -> google.protobuf.Duration
+	20, // 49: kratos.api.Data.Kafka.read_timeout:type_name -> google.protobuf.Duration
+	20, // 50: kratos.api.Data.Kafka.max_wait:type_name -> google.protobuf.Duration
+	20, // 51: kratos.api.Data.Kafka.commit_interval:type_name -> google.protobuf.Duration
+	20, // 52: kratos.api.Data.Kafka.commit_flush_interval:type_name -> google.protobuf.Duration
+	20, // 53: kratos.api.Data.Kafka.transient_backoff:type_name -> google.protobuf.Duration
+	20, // 54: kratos.api.Data.Kafka.dlq_replay_interval:type_name -> google.protobuf.Duration
+	55, // [55:55] is the sub-list for method output_type
+	55, // [55:55] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_conf_conf_proto_init() }

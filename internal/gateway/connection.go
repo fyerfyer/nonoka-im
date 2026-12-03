@@ -53,6 +53,23 @@ const (
 	sendLaneStream
 )
 
+const (
+	// maxTrackedPushedTopics bounds the per-connection group high-water map.
+	maxTrackedPushedTopics = 256
+	// maxTrackedPushedSeqs bounds how many seq -> msg_id entries are retained
+	// for one group topic. ACKs normally arrive immediately after a push, so a
+	// generous window covers reconnect/retry bursts without unbounded memory.
+	maxTrackedPushedSeqs = 4096
+)
+
+// pushedTopicState is the per-topic high-water mark used to validate client
+// ACK/read-receipt sequences. msgIDs retains the canonical msg_id for recent
+// seqs so delivery receipts never echo a client-supplied id.
+type pushedTopicState struct {
+	maxSeq uint64
+	msgIDs map[uint64]int64
+}
+
 // ConnState represents the current state of a connection.
 type ConnState int32
 
@@ -104,8 +121,11 @@ type Connection struct {
 
 	// lifecycleMu serializes auth/register against Close. Without it, a
 	// connection that closes between SetAuthed and Manager.Add can be inserted
-	// into the manager after cleanup and leak forever.
+	// into the manager after cleanup and leak forever. It also guards the
+	// auth timeout timer so a timeout cannot close a connection that just won
+	// the race and authenticated.
 	lifecycleMu sync.RWMutex
+	authTimer   *time.Timer
 
 	lastActive atomic.Int64 // UnixNano for atomic access (#28)
 
@@ -116,6 +136,14 @@ type Connection struct {
 	// close.
 	recentTopicsMu sync.RWMutex
 	recentTopics   map[string]struct{}
+
+	// pushedTopics tracks the highest topic_seq this socket has seen for each
+	// group topic plus the canonical msg_id for recent seqs. ACKs and read
+	// receipts above the high-water mark are implausible (the client cannot
+	// have observed that message) and are rejected. Both maps are bounded;
+	// clearing on overflow only loses receipt dedup, never delivery.
+	pushedMu     sync.RWMutex
+	pushedTopics map[string]*pushedTopicState
 
 	onClose func(c *Connection)
 
@@ -576,8 +604,15 @@ func (c *Connection) Close() {
 		return
 	}
 	c.state.Store(int32(ConnStateClosed))
+	c.stopAuthTimerLocked()
 	c.lifecycleMu.Unlock()
 
+	c.finalizeClose()
+}
+
+// finalizeClose releases the socket and notifies the owner exactly once. The
+// caller must have won the state transition under lifecycleMu.
+func (c *Connection) finalizeClose() {
 	if c.wsConn != nil {
 		c.wsConn.Close()
 	}
@@ -592,17 +627,66 @@ func (c *Connection) State() ConnState {
 	return ConnState(c.state.Load())
 }
 
-// SetAuthed marks the connection as authenticated. It is a no-op if the
-// connection has already been closed.
-func (c *Connection) SetAuthed(userID int64, deviceID string) {
+// StartAuthTimer closes an unauthenticated connection after d. The timer is
+// cancelled by SetAuthed or Close under the same lifecycle lock, so an auth
+// that wins the race is never closed by a stale timeout. A non-positive
+// duration disables the timer.
+func (c *Connection) StartAuthTimer(d time.Duration, onTimeout func()) {
+	if c == nil || d <= 0 || onTimeout == nil {
+		return
+	}
 	c.lifecycleMu.Lock()
 	defer c.lifecycleMu.Unlock()
 	if c.state.Load() != int32(ConnStateConnected) {
 		return
 	}
+	c.stopAuthTimerLocked()
+	c.authTimer = time.AfterFunc(d, onTimeout)
+}
+
+// FailIfUnauthenticated transitions a still-unauthenticated connection to
+// closed, writes the given close frame and runs normal cleanup. It returns
+// false when the connection authenticated or closed first; the caller should
+// then not count an admission rejection.
+func (c *Connection) FailIfUnauthenticated(code int, reason string) bool {
+	if c == nil {
+		return false
+	}
+	c.lifecycleMu.Lock()
+	if c.state.Load() != int32(ConnStateConnected) {
+		c.lifecycleMu.Unlock()
+		return false
+	}
+	c.state.Store(int32(ConnStateClosed))
+	c.stopAuthTimerLocked()
+	c.lifecycleMu.Unlock()
+
+	c.SendCloseFrame(code, reason)
+	c.finalizeClose()
+	return true
+}
+
+func (c *Connection) stopAuthTimerLocked() {
+	if c.authTimer != nil {
+		c.authTimer.Stop()
+		c.authTimer = nil
+	}
+}
+
+// SetAuthed marks the connection as authenticated. It returns false when the
+// connection already closed (for example an auth timeout fired first); callers
+// must not register or acknowledge such a connection.
+func (c *Connection) SetAuthed(userID int64, deviceID string) bool {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	if c.state.Load() != int32(ConnStateConnected) {
+		return false
+	}
+	c.stopAuthTimerLocked()
 	c.userID = userID
 	c.deviceID = deviceID
 	c.state.Store(int32(ConnStateAuthed))
+	return true
 }
 
 // UserID returns the associated user ID (0 if not authenticated).
@@ -653,6 +737,121 @@ func (c *Connection) KnowsTopic(topic string) bool {
 	_, ok := c.recentTopics[topic]
 	c.recentTopicsMu.RUnlock()
 	return ok
+}
+
+// MarkPushedMessages records that this socket was sent an ordered group notify
+// batch. The highest topic_seq becomes the ACK/read-receipt high-water mark and
+// the canonical msg_ids are retained for receipts. Callers invoke it before
+// enqueueing the frame so a client that reacts instantly can never ACK a seq
+// the gateway has not recorded yet. Marking before an enqueue that later fails
+// is harmless: the client never observes that seq and cannot ACK it.
+func (c *Connection) MarkPushedMessages(topic string, msgs []*v1.MessagePush) {
+	if c == nil || topic == "" || len(msgs) == 0 || !strings.HasPrefix(topic, "grp_") {
+		return
+	}
+	c.MarkTopic(topic)
+
+	c.pushedMu.Lock()
+	defer c.pushedMu.Unlock()
+	if c.pushedTopics == nil {
+		c.pushedTopics = make(map[string]*pushedTopicState, 16)
+	}
+	state := c.pushedTopics[topic]
+	if state == nil {
+		if len(c.pushedTopics) >= maxTrackedPushedTopics {
+			clear(c.pushedTopics)
+		}
+		state = &pushedTopicState{msgIDs: make(map[uint64]int64, len(msgs))}
+		c.pushedTopics[topic] = state
+	}
+	for _, msg := range msgs {
+		if msg == nil || msg.GetTopicSeq() == 0 {
+			continue
+		}
+		seq := msg.GetTopicSeq()
+		if seq > state.maxSeq {
+			state.maxSeq = seq
+		}
+		if id := msg.GetMsgId(); id != 0 {
+			state.msgIDs[seq] = id
+		}
+	}
+	c.trimPushedLocked(state)
+}
+
+// MarkKnownSeq advances the high-water mark for a group topic after a pull.
+// Pulled messages are durable and readable by the client even though they were
+// not pushed, so a subsequent read receipt for them is legitimate.
+func (c *Connection) MarkKnownSeq(topic string, seq uint64) {
+	if c == nil || topic == "" || seq == 0 || !strings.HasPrefix(topic, "grp_") {
+		return
+	}
+	c.MarkTopic(topic)
+
+	c.pushedMu.Lock()
+	defer c.pushedMu.Unlock()
+	if c.pushedTopics == nil {
+		c.pushedTopics = make(map[string]*pushedTopicState, 16)
+	}
+	state := c.pushedTopics[topic]
+	if state == nil {
+		if len(c.pushedTopics) >= maxTrackedPushedTopics {
+			clear(c.pushedTopics)
+		}
+		state = &pushedTopicState{msgIDs: make(map[uint64]int64)}
+		c.pushedTopics[topic] = state
+	}
+	if seq > state.maxSeq {
+		state.maxSeq = seq
+	}
+}
+
+// trimPushedLocked keeps the canonical msg_id window bounded. Older ids are
+// dropped; a later ACK for such a seq still updates delivery state but skips
+// the receipt rather than trusting the client's msg_id.
+func (c *Connection) trimPushedLocked(state *pushedTopicState) {
+	if len(state.msgIDs) <= maxTrackedPushedSeqs {
+		return
+	}
+	floor := uint64(0)
+	if state.maxSeq > maxTrackedPushedSeqs {
+		floor = state.maxSeq - maxTrackedPushedSeqs
+	}
+	for seq := range state.msgIDs {
+		if seq <= floor {
+			delete(state.msgIDs, seq)
+		}
+	}
+	if len(state.msgIDs) > maxTrackedPushedSeqs*2 {
+		clear(state.msgIDs)
+	}
+}
+
+// IsKnownPushedSeq reports whether seq is within the highest group topic_seq
+// this socket has been sent (or pulled). seq 0 is never plausible.
+func (c *Connection) IsKnownPushedSeq(topic string, seq uint64) bool {
+	if c == nil || seq == 0 {
+		return false
+	}
+	c.pushedMu.RLock()
+	defer c.pushedMu.RUnlock()
+	state := c.pushedTopics[topic]
+	return state != nil && seq <= state.maxSeq
+}
+
+// PushedMsgID returns the canonical msg_id observed for a pushed group seq.
+func (c *Connection) PushedMsgID(topic string, seq uint64) (int64, bool) {
+	if c == nil || seq == 0 {
+		return 0, false
+	}
+	c.pushedMu.RLock()
+	defer c.pushedMu.RUnlock()
+	state := c.pushedTopics[topic]
+	if state == nil {
+		return 0, false
+	}
+	id, ok := state.msgIDs[seq]
+	return id, ok && id != 0
 }
 
 func (c *Connection) IsIdle(timeout time.Duration) bool {

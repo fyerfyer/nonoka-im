@@ -65,6 +65,14 @@ gateway:
   heartbeat_interval: 30s
   heartbeat_timeout: 90s
   read_timeout: 60s
+  # Integration tests deliberately open/reconnect multiple sockets; keep the
+  # caps generous and the ACK bucket effectively unshaped.
+  max_connections: 20000
+  max_devices_per_user: 32
+  auth_timeout: 60s
+  ack_rate_limit:
+    msg_per_sec: 1000
+    burst: 10000
   cors_origins:
     - http://localhost:3000
 auth:

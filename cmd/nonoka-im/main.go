@@ -119,27 +119,60 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 	)
 }
 
-// validateRuntimeConfig rejects the known demo secrets in a production
-// profile. Local demos keep working with a loud warning, but an operator who
-// sets NONOKA_ENV=production gets a fail-closed startup instead of an
-// internet-facing JWT key that is published in the repository.
+// weakJWTSecret reports whether the configured HMAC key looks like a demo
+// placeholder rather than an operator-generated secret.
+func weakJWTSecret(secret string) bool {
+	secret = strings.TrimSpace(secret)
+	lower := strings.ToLower(secret)
+	return len(secret) < 32 ||
+		strings.Contains(lower, "change-me") ||
+		strings.Contains(lower, "do-not-use-in-production")
+}
+
+func envTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// productionConfigViolations returns the unsafe settings that must reject a
+// NONOKA_ENV=production startup. Local/demo profiles keep warnings only, so a
+// developer checkout still runs without extra setup.
+func productionConfigViolations(bc *conf.Bootstrap, getenv func(string) string) []string {
+	var issues []string
+	if weakJWTSecret(bc.GetAuth().GetJwtSecret()) {
+		issues = append(issues, "auth.jwt_secret is a demo/weak secret; set a random 32+ byte value")
+	}
+	if len(bc.GetGateway().GetAllowedOrigins()) == 0 {
+		issues = append(issues, "gateway.allowed_origins is empty; WebSocket would accept every origin")
+	}
+	if !envTruthy(getenv("OBSERVABILITY_PPROF_DISABLED")) && strings.TrimSpace(getenv("OBSERVABILITY_PPROF_TOKEN")) == "" {
+		issues = append(issues, "pprof is enabled without OBSERVABILITY_PPROF_TOKEN; set the token or OBSERVABILITY_PPROF_DISABLED=1")
+	}
+	if strings.TrimSpace(getenv("INTERNAL_PUSH_TOKEN")) == "" {
+		issues = append(issues, "INTERNAL_PUSH_TOKEN is empty; internal push RPCs would be unauthenticated/disabled")
+	}
+	return issues
+}
+
+// validateRuntimeConfig rejects unsafe settings in the production profile.
+// Local demos keep working with a loud warning for the same findings.
 func validateRuntimeConfig(bc *conf.Bootstrap, logger log.Logger) {
 	helper := log.NewHelper(logger)
-	secret := ""
-	if bc != nil && bc.Auth != nil {
-		secret = strings.TrimSpace(bc.Auth.JwtSecret)
-	}
-	weak := len(secret) < 32 ||
-		strings.Contains(strings.ToLower(secret), "change-me") ||
-		strings.Contains(strings.ToLower(secret), "do-not-use-in-production")
+	issues := productionConfigViolations(bc, os.Getenv)
 	production := strings.EqualFold(strings.TrimSpace(os.Getenv("NONOKA_ENV")), "production")
-	if !weak {
+	if production {
+		if len(issues) > 0 {
+			helper.Fatalf("unsafe production configuration: %s", strings.Join(issues, "; "))
+		}
 		return
 	}
-	if production {
-		helper.Fatalf("auth.jwt_secret is a demo/weak secret; set a random 32+ byte value before NONOKA_ENV=production")
+	for _, issue := range issues {
+		helper.Warnf("unsafe runtime configuration (allowed outside NONOKA_ENV=production): %s", issue)
 	}
-	helper.Warnf("auth.jwt_secret is a demo/weak secret; do not expose this deployment to the internet")
 }
 
 func main() {

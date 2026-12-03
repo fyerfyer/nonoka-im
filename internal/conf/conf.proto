@@ -168,6 +168,28 @@ message GatewayConfig {
   // publishes are rejected with an error packet. Zero/unset uses the
   // server-side default (10 msg/s, burst 20).
   RateLimit msg_rate_limit = 8;
+  // Maximum number of accepted WebSocket connections per gateway. Upgrades
+  // beyond this limit are rejected with HTTP 503 before the handshake and
+  // with WebSocket close 1013 when the cap is reached during the upgrade.
+  // Zero/unset uses the server-side default (10000); it does NOT mean
+  // unlimited. Set an explicit high value for larger nodes.
+  int32 max_connections = 9;
+  // Maximum number of devices (distinct device_id values) one user may keep
+  // connected across all gateways. Enforced atomically against the shared
+  // Redis session hash; re-authenticating an existing device is always
+  // allowed. Zero/unset uses the server-side default (8). Redis outage fails
+  // open so availability wins over a best-effort admission check.
+  int32 max_devices_per_user = 10;
+  // Time a freshly upgraded WebSocket may stay unauthenticated. Connections
+  // that do not complete CMD_AUTH in time are closed with policy violation.
+  // Zero/unset uses the server-side default (10s).
+  google.protobuf.Duration auth_timeout = 11;
+  // Per-connection ACK/READ_RECEIPT/PULL rate limit (token bucket), separate
+  // from the publish bucket. Excess packets are dropped (PULL receives an
+  // error) without closing the connection. Zero/unset uses the server-side
+  // default (200/s, burst 1000), which supports clients that ACK every P2P
+  // message while leaving room for batch ACKs, read receipts and pulls.
+  RateLimit ack_rate_limit = 12;
 }
 
 // RateLimit is a token-bucket rate limit definition.

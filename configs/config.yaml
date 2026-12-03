@@ -71,6 +71,16 @@ gateway:
   msg_rate_limit:
     msg_per_sec: 10
     burst: 20
+  # Admission controls. The defaults keep a laptop demo comfortable while
+  # still bounding resource use; production deployments should tune these.
+  max_connections: 10000
+  max_devices_per_user: 8
+  auth_timeout: 10s
+  # ACK/READ_RECEIPT/PULL bucket, separate from publish. 200/s supports
+  # per-message ACKs plus batch ACKs, read receipts and pulls.
+  ack_rate_limit:
+    msg_per_sec: 200
+    burst: 1000
   allowed_origins:
     - http://localhost:3001
     - http://127.0.0.1:3001

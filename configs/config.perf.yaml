@@ -78,6 +78,14 @@ gateway:
   read_timeout: 60s
   write_timeout: 10s
   recall_window: 120s
+  # Perf gates use 1000 distinct users; keep admission limits above the load
+  # population and use a high ACK bucket so auto-ACK throughput is not shaped.
+  max_connections: 20000
+  max_devices_per_user: 16
+  auth_timeout: 30s
+  ack_rate_limit:
+    msg_per_sec: 1000
+    burst: 10000
   allowed_origins:
     - http://localhost:3001
     - http://127.0.0.1:3001

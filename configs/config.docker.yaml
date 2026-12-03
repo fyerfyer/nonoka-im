@@ -61,6 +61,12 @@ gateway:
   read_timeout: 60s
   write_timeout: 10s
   recall_window: 120s
+  max_connections: 10000
+  max_devices_per_user: 8
+  auth_timeout: 10s
+  ack_rate_limit:
+    msg_per_sec: 200
+    burst: 1000
   allowed_origins:
     - http://localhost:3001
     - http://127.0.0.1:3001

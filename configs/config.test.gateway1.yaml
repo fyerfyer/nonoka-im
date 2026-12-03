@@ -66,6 +66,12 @@ gateway:
   heartbeat_timeout: 90s
   read_timeout: 60s
   write_timeout: 10s
+  max_connections: 20000
+  max_devices_per_user: 32
+  auth_timeout: 60s
+  ack_rate_limit:
+    msg_per_sec: 1000
+    burst: 10000
   allowed_origins: []
   cors_origins:
     - http://localhost:3000
