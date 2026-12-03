@@ -21,6 +21,7 @@ import (
 
 	"github.com/go-kratos/kratos/v2/log"
 	segkafka "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -323,8 +324,13 @@ func (w *Worker) HandleMessage(ctx context.Context, key, value []byte, headers m
 	if err != nil {
 		return err
 	}
+	ctx, span := startConsumeSpan(ctx, headers[kafka.TraceParentHeader], "im.persist",
+		attribute.String("messaging.topic", msg.Topic),
+		attribute.Int64("messaging.sender_id", msg.SenderID))
+	defer span.End()
 	result, err := w.Messages.HandleIncoming(ctx, msg)
 	if err != nil {
+		span.RecordError(err)
 		return err
 	}
 	w.enqueuePushBatch([]app.HandleResult{result})
@@ -383,8 +389,13 @@ func (w *Worker) HandleBatch(ctx context.Context, msgs []segkafka.Message) (err 
 			return fmt.Errorf("batch topic mismatch: key=%s message=%s", string(msgs[0].Key), domainMsgs[i].Topic)
 		}
 	}
+	ctx, span := startConsumeSpan(ctx, traceParentFromKafkaHeaders(msgs[0].Headers), "im.persist_batch",
+		attribute.String("messaging.topic", domainMsgs[0].Topic),
+		attribute.Int("messaging.count", len(domainMsgs)))
+	defer span.End()
 	results, err := w.Messages.HandleIncomingGroupBatch(ctx, domainMsgs)
 	if err != nil {
+		span.RecordError(err)
 		return err
 	}
 	w.enqueuePushBatch(results)

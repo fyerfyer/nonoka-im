@@ -165,6 +165,9 @@ func (s *OutboxService) Relay(ctx context.Context, limit int) (int, error) {
 			}
 			return processed, err
 		}
+		if age, ok := outboxPublishAge(row.CreatedAt, time.Now()); ok {
+			s.Metrics.ObserveAgentOutboxPublishAge(age.Seconds())
+		}
 		if err := s.Repo.MarkOutboxPublished(ctx, row.ID); err != nil {
 			return processed, err
 		}

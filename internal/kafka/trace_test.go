@@ -29,4 +29,14 @@ func TestTraceParentRoundTrip(t *testing.T) {
 	if _, ok := ParseTraceParent("not-a-traceparent"); ok {
 		t.Fatal("invalid traceparent must not parse")
 	}
+
+	remote := ContextFromTraceParent(context.Background(), raw)
+	remoteSC := trace.SpanContextFromContext(remote)
+	if !remoteSC.IsValid() || remoteSC.TraceID() != traceID || remoteSC.SpanID() != spanID {
+		t.Fatalf("context mismatch: %v", remoteSC)
+	}
+	unchanged := ContextFromTraceParent(context.Background(), "not-a-traceparent")
+	if trace.SpanContextFromContext(unchanged).IsValid() {
+		t.Fatal("invalid traceparent must not change the context")
+	}
 }

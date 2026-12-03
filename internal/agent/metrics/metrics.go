@@ -20,6 +20,7 @@ type Metrics struct {
 	QueueDepth             prometheus.Gauge
 	ApprovalsTotal         *prometheus.CounterVec
 	DispatchTotal          *prometheus.CounterVec
+	DispatchEventAge       *prometheus.HistogramVec
 	ToolCallsTotal         *prometheus.CounterVec
 	ToolDuration           *prometheus.HistogramVec
 	ModelTokensTotal       *prometheus.CounterVec
@@ -111,6 +112,11 @@ func New() *Metrics {
 			Namespace: "nonoka", Subsystem: "agent_worker", Name: "dispatch_total",
 			Help: "Dispatched agent-trigger events.",
 		}, []string{"result"}),
+		DispatchEventAge: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "nonoka", Subsystem: "agent_worker", Name: "dispatch_event_age_seconds",
+			Help:    "Age from the IM message timestamp to agent run creation, including IM dispatch and outbox relay delay.",
+			Buckets: prometheus.ExponentialBuckets(0.01, 2, 16),
+		}, []string{"class"}),
 		ToolCallsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "nonoka", Subsystem: "agent", Name: "tool_calls_total",
 			Help: "Agent tool calls by tool and terminal status.",
@@ -301,7 +307,7 @@ func New() *Metrics {
 		}, []string{"table"}),
 	}
 	m.Registry.MustRegister(m.RunsTotal, m.RunDuration, m.SweepsTotal, m.SweepDuration,
-		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal,
+		m.StaleRunsRequeuedTotal, m.StaleRunsFailedTotal, m.QueueDepth, m.ApprovalsTotal, m.DispatchTotal, m.DispatchEventAge,
 		m.ToolCallsTotal, m.ToolDuration, m.ModelTokensTotal, m.EstimatedCostUSD, m.ApprovalWait,
 		m.StreamEventsTotal, m.QueueQueued, m.QueueOldestAge, m.QueueDepthByClass, m.QueueOldestByClass,
 		m.QueueWait, m.ActiveRuns, m.WorkerUtilization, m.PoolWorkers, m.AgentRunning,
@@ -353,6 +359,15 @@ func (m *Metrics) ObserveStreamEvent(eventType string) {
 		return
 	}
 	m.StreamEventsTotal.WithLabelValues(eventType).Inc()
+}
+
+// ObserveDispatchEventAge records the IM-message-to-run-creation delay by
+// run class.
+func (m *Metrics) ObserveDispatchEventAge(class string, seconds float64) {
+	if m == nil || m.DispatchEventAge == nil {
+		return
+	}
+	m.DispatchEventAge.WithLabelValues(normalizeClass(class)).Observe(seconds)
 }
 
 // SetQueueStats updates queue depth and oldest age gauges.

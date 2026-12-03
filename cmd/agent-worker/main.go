@@ -442,7 +442,7 @@ func main() {
 	mcpAdmin.Cache = runtimeInvalidator
 	dispatcher := &worker.Dispatcher{
 		Store: store, Authorizer: az, Reader: toolsBackend.Reader,
-		Quota: quotaService, Notifier: quotaNotifier, Log: log.NewHelper(logger),
+		Quota: quotaService, Notifier: quotaNotifier, Metrics: agentMetrics, Log: log.NewHelper(logger),
 	}
 	sweeperRunner := &sweeper.Sweeper{Store: store, Metrics: agentMetrics, Log: log.NewHelper(logger), Interval: aw.SweepInterval.AsDuration(), MaxAttempts: int(aw.MaxAttempts)}
 

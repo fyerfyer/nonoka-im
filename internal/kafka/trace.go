@@ -42,3 +42,16 @@ func LinkFromTraceParent(raw string) (trace.Link, bool) {
 	}
 	return trace.Link{SpanContext: sc}, true
 }
+
+// ContextFromTraceParent returns ctx carrying the remote producer span context
+// parsed from a W3C traceparent value. A child span started from the returned
+// context continues the producer trace. Empty or invalid values leave ctx
+// unchanged, so consumer code can call it unconditionally.
+func ContextFromTraceParent(ctx context.Context, raw string) context.Context {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ctx
+	}
+	carrier := propagation.MapCarrier{TraceParentHeader: raw}
+	return propagation.TraceContext{}.Extract(ctx, carrier)
+}
