@@ -78,6 +78,10 @@ MSG_WORKERS="${MSG_WORKERS:-3}"
 AGENT_EVENTS_GROUP="${AGENT_EVENTS_GROUP:-nonoka-agent-worker}"
 KAFKA_CONTAINER="${KAFKA_CONTAINER:-}"
 KAFKA_BOOTSTRAP="${KAFKA_BOOTSTRAP:-}"
+# 8 agent workers need 520 direct PostgreSQL connections; the scale default
+# of 500 would make that row stall on connection acquisition.
+POSTGRES_MAX_CONNECTIONS="${POSTGRES_MAX_CONNECTIONS:-800}"
+export POSTGRES_MAX_CONNECTIONS
 SETUP_CONCURRENCY="${SETUP_CONCURRENCY:-4}"
 LAG_WAIT_TIMEOUT="${LAG_WAIT_TIMEOUT:-180}"
 QUEUE_DRAIN_TIMEOUT="${QUEUE_DRAIN_TIMEOUT:-300}"
@@ -615,8 +619,18 @@ PY
 }
 
 write_environment() {
+  local compose_rel="$COMPOSE_FILE"
+  if [[ "$compose_rel" == "$ROOT/"* ]]; then
+    compose_rel="${compose_rel#"$ROOT/"}"
+  fi
   cat >"$OUT_DIR/environment.txt" <<EOF
-compose_file=$COMPOSE_FILE
+compose_file=$compose_rel
+git_commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
+host=$(hostname)
+kernel=$(uname -sr)
+cpus=$(nproc)
+memory=$(awk '/^MemTotal:/{printf "%.1fGiB", $2/1024/1024}' /proc/meminfo)
+postgres_max_connections=$POSTGRES_MAX_CONNECTIONS
 replicas=$REPLICAS
 partitions=$PARTITIONS
 users=$USERS
