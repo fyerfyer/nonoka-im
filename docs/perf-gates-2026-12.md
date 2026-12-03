@@ -1,9 +1,10 @@
 # Perf gates and hardening drills — runbook (2026-12)
 
-Status: tooling and runbooks added. No benchmark numbers in this file were
-measured as part of the change that added the tooling; the result tables are
-deliberately left as `<...>` placeholders. Fill them from `summary.json` after a
-real run. Do not copy numbers from a different host or durability profile.
+Status: tooling and runbooks are in place. The 2026-12-01 reference run below
+has measured `ack-50k` and `ack-100k` numbers; the Kafka broker fault drill and
+the 2026-12-01 Mongo write benchmark are marked `not measured`. Fill new results
+from `summary.json` after a real run. Do not copy numbers from a different host
+or durability profile.
 
 This runbook covers:
 
@@ -156,9 +157,9 @@ Before and after each measured run the script snapshots the container cgroup
 metrics directory:
 
 ```text
-<scenario>/metrics/profiles/<container>.pprof
-<scenario>/metrics/cgroup/before/<container>.cpu.stat
-<scenario>/metrics/cgroup/after/<container>.cpu.stat
+push-100k/metrics/profiles/          PROFILE=1: one .pprof per container
+push-100k/metrics/cgroup/before/     PROFILE=1: one .cpu.stat per container
+push-100k/metrics/cgroup/after/
 ```
 
 Profiling is best-effort and diagnostic: a missing pprof endpoint or cgroup
@@ -168,7 +169,7 @@ Docker plus pprof endpoints that are not disabled
 
 ### Outputs
 
-`test/loadtest/reports/perf-gates-<timestamp>/`:
+`test/loadtest/reports/perf-gates-YYYYMMDD-HHMMSS/`:
 
 ```text
 summary.json                    overall pass/fail + per-scenario summaries
@@ -210,7 +211,7 @@ Defaults are in `scripts/perf-gates.sh`; override with environment variables.
 The script exits non-zero if any selected scenario fails; all selected
 scenarios still run so one run produces a comparable matrix.
 
-### Result template
+### Recording results
 
 #### Reference run (2026-12-01, 12 vCPU host)
 
@@ -228,26 +229,26 @@ throttled periods; Kafka had 141 periods / 13.4s, and nginx (1 CPU) had
 809 periods / 112.8s. The next headroom item is nginx/LB, not the Go services.
 These are lab numbers on one host, not a production SLA.
 
-#### Template for a new run
+#### Recording a new run
 
-Fill after a run on the same host/durability profile. Keep the raw report paths.
+Scenario coverage on the 2026-12-01 profile:
 
-| Scenario | Offered msg/s | Expected push/s | Gateway push/s | Sent | Publish ACK % | Push P99 | ACK P99 | Drops | DLQ | Lag after | Status |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `push-100k` | `<...>` | 100000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
-| `ack-100k` | `<...>` | 100000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
-| `ack-50k` | `<...>` | 50000 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | 0/0/0 | 0 | `<...>` | `<...>` |
+- `push-100k` — `not measured`;
+- `ack-100k` — pass on 2026-12-01 (numbers above);
+- `ack-50k` — pass on 2026-12-01 (numbers above).
 
-Host, CPU, memory, storage, kernel, Docker limits, commit SHA, config files and
-raw report directory:
+After a new run, copy the offered rate, expected and actual gateway push/s, sent
+count, publish ACK %, P99 latencies, drops, DLQ, lag and pass/fail per scenario
+from `summary.json`. Do not copy values from a different host or durability
+profile.
 
-```text
-host: <...>
-commit: <...>
-config: <...>
-duration: <...>
-report: test/loadtest/reports/perf-gates-<...>/
-```
+Record the run context next to the table:
+
+- host, CPU, memory, storage and kernel;
+- Docker CPU limits and the `configs/*.yaml` files used;
+- commit SHA and measured duration;
+- raw report directory, for example
+  `test/loadtest/reports/perf-gates-20261201-002136/`.
 
 ## 2. Kafka broker fault drill
 
@@ -279,24 +280,25 @@ The broker kill is a `docker kill` (SIGKILL). The script temporarily suspends
 the container restart policy so Docker does not silently bring the broker back
 before recovery, then restarts the container and restores the policy.
 
-### Fault result template
+### Drill status and result record
 
-| Field | Value |
-| --- | --- |
-| Date / commit | `<...>` |
-| Topic / partitions / RF / min ISR | `<...>` |
-| Consumer group / members | `<...>` |
-| Killed broker | `<...>` |
-| Rebalance observed | `<...>` |
-| Recovery time to Stable + lag 0 | `<...>` |
-| Gateway published (ACK proxy) delta | `<...>` |
-| Gateway pushed delta | `<...>` |
-| Msgworker processed delta | `<...>` |
-| Gateway push/control/receipt drops | `<...>/<...>/<...>` |
-| Msgworker push drops / DLQ | `<...>/<...>` |
-| Final status | `<pass/fail>` |
+Drill status: `not measured` — the Kafka HA drill was not run when the tooling
+was added.
 
-Raw: `test/loadtest/reports/fault-kafka-<...>/summary.json`, `metrics/`.
+When it is run, capture these fields from `summary.json` and the `metrics/`
+directory:
+
+- date and commit SHA;
+- topic, partition count, RF and min ISR;
+- consumer group and member count;
+- killed broker, and whether a rebalance was observed;
+- recovery time to `Stable` with lag 0;
+- gateway published (ACK proxy), gateway pushed and msgworker processed deltas;
+- gateway push/control/receipt and msgworker push/DLQ drop deltas;
+- final pass/fail from `summary.json`.
+
+Raw artifacts: `test/loadtest/reports/fault-kafka-*/summary.json` and
+`metrics/`.
 
 Limits: three brokers on one host survive a broker process kill, not a host
 loss. A single drill does not prove multi-AZ behavior or disk-loss recovery.
@@ -384,17 +386,14 @@ A run with gateways limited to 1.5 CPU (Go `GOMAXPROCS=1`) still reported
 quota. That run showed the gate's throughput metric alone is not sufficient:
 resource headroom must be checked with P99 and cgroup throttle data.
 
-### Mongo result template
+### Mongo result status
 
-| Config | Writers | Write concern | Messages/s | Documents/s | P50 ms | P95 ms | P99 ms | Errors | Report |
-| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 3-node RS, majority | 48 | majority | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
-| 3-node RS, majority | 96 | majority | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
-| 3-node RS, j=false | 96 | majority_jfalse | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
-| 3-node RS, w1 | 96 | w1 | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` | `<...>` |
+Mongo write benchmark on the 2026-12-01 profile: `not measured`. The latest
+measured majority numbers are the 2026-11-30 runs below; re-run the commands
+above before comparing a different host or durability profile.
 
 Record MongoDB version, replica-set topology, journal commit interval, storage
-type, CPU quota and whether the load generator or MongoDB shared the host.
+type, CPU quota and whether the load generator shared the host.
 
 ## Measured results (2026-11-30)
 
