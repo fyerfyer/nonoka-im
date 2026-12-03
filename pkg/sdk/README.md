@@ -39,6 +39,15 @@ result, err := conv.SendText(ctx, "hello!")
 Server-side SDK clients must set `RealtimeConfig.Origin` when the gateway
 configures `allowed_origins`; browser clients provide it automatically.
 
+## Lifecycle and cleanup
+
+`Client.Close` is idempotent and safe to call from multiple goroutines. It
+closes the WebSocket, stops reconnect/heartbeat work and the callback
+dispatcher, and waits (bounded at 2 seconds) for the realtime pump, dispatch
+loop and callback workers to exit. A user callback or realtime hook that blocks
+cannot make `Close` hang forever, but its goroutine may outlive the client;
+callbacks and hooks must stay short. A closed client cannot be reused.
+
 Messages with attachments use `MediaContent` (not a bare URL):
 
 ```go
@@ -235,6 +244,12 @@ hand heavy work (database writes, rendering, network calls) to your own queue.
 `RealtimeConfig.InlineDispatch` is available for tests and special cases but is
 not recommended in production.
 
+`Conversations.Get` caches at most `DefaultConversationCacheSize` (1024) topic
+clients with LRU eviction. Evicting a topic drops the callbacks installed on
+that `ConversationClient`; a later `Get` returns a fresh client with no
+callbacks. Hold the returned pointer for long-lived conversations, or reinstall
+callbacks after a cache miss. Eviction never removes stored messages.
+
 ### Stats and slow-consumer recovery
 
 ```go
@@ -307,7 +322,9 @@ Gap rules:
   the tracker backwards.
 - The tracker is per topic and survives reconnects. A message pushed while the
   socket was down leaves a hole, so the first push after reconnect reports it.
-  Only closing the client discards the tracker.
+  It keeps at most `DefaultTopicSeqCacheSize` (4096) topics using LRU eviction.
+  An evicted topic re-seeds on its next push and that transition reports no
+  gap; only closing the client clears the whole tracker.
 - Only pushes move the tracker automatically. Prefer `SyncAndMark`, which marks
   only after a successful pull. If you call `Messages.Sync` yourself, follow it
   with `Realtime.MarkSynced(topic, lastAppliedSeq)` (monotonic, no event) so a

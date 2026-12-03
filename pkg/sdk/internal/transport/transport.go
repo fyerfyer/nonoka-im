@@ -173,10 +173,8 @@ func (t *Client) DoJSON(ctx context.Context, method, path string, query url.Valu
 			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
 				delay = apiErr.RetryAfter
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(delay):
+			if err := waitRetry(ctx, delay); err != nil {
+				return err
 			}
 		}
 		err = t.once(ctx, method, endpoint, payload, out)
@@ -301,10 +299,8 @@ func (t *Client) DoProto(ctx context.Context, method, path string, query url.Val
 			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
 				delay = apiErr.RetryAfter
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(delay):
+			if err := waitRetry(ctx, delay); err != nil {
+				return err
 			}
 		}
 		err = t.onceProto(ctx, method, endpoint, payload, out)
@@ -429,4 +425,21 @@ func DecodeAPIError(resp *http.Response) error {
 func retryableError(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Retryable
+}
+
+// waitRetry waits for the retry backoff with a stoppable timer. Using
+// time.After inside the retry loop would keep a timer alive after an early
+// context cancellation.
+func waitRetry(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

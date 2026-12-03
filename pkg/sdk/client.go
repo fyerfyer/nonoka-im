@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Client is the single entry point of the SDK. Resources are grouped by
@@ -14,6 +15,13 @@ type Client struct {
 	cfg        Config
 	http       *apiTransport
 	dispatcher *eventDispatcher
+
+	// loopDone is closed when dispatchLoop returns. closeTimeout bounds the
+	// Close wait; zero uses defaultCloseWait.
+	loopDone     chan struct{}
+	closeTimeout time.Duration
+	closeOnce    sync.Once
+	closeErr     error
 
 	Auth          *AuthResource
 	Users         *UsersResource
@@ -42,14 +50,16 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("%w: base URL is required", ErrInvalidConfiguration)
 	}
 	client := &Client{
-		cfg:  cfg,
-		http: newAPITransport(cfg.BaseURL, cfg.HTTPClient, cfg.TokenSource, cfg.UserAgent),
+		cfg:      cfg,
+		http:     newAPITransport(cfg.BaseURL, cfg.HTTPClient, cfg.TokenSource, cfg.UserAgent),
+		loopDone: make(chan struct{}),
 	}
 	client.Messages = &MessagesResource{http: client.http, client: client}
 	client.Auth = &AuthResource{http: client.http}
 	client.Users = &UsersResource{http: client.http}
 	client.Conversations = &ConversationsResource{
 		http: client.http, messages: client.Messages, clients: map[string]*ConversationClient{},
+		maxClients: DefaultConversationCacheSize,
 	}
 	client.Groups = &GroupsResource{http: client.http}
 	client.Files = &FilesResource{http: client.http}
@@ -82,23 +92,49 @@ func (c *Client) Connect(ctx context.Context) error {
 	return c.Realtime.Connect(ctx)
 }
 
-// Close closes the realtime connection and HTTP transports.
+// Close releases the client. It is idempotent and safe to call from multiple
+// goroutines: the first call performs the shutdown and later calls return the
+// same error.
+//
+// Close stops realtime reconnect/heartbeat work, closes subscriptions and the
+// WebSocket, stops the callback dispatcher, and waits for the realtime pump,
+// dispatch loop and dispatcher workers to exit. The wait is bounded by
+// defaultCloseWait (currently 2 seconds) so a user callback or hook that
+// blocks cannot make Close hang forever; such a callback may still keep its
+// own goroutine alive after Close returns. Conversation callbacks and realtime
+// hooks must therefore stay short and must not block.
+//
+// A Client cannot be reused after Close.
 func (c *Client) Close() error {
-	var firstErr error
-	if c.Realtime != nil {
-		if err := c.Realtime.Close(); err != nil {
-			firstErr = err
+	if c == nil {
+		return nil
+	}
+	c.closeOnce.Do(func() {
+		timeout := c.closeTimeout
+		if timeout <= 0 {
+			timeout = defaultCloseWait
 		}
-	}
-	if c.dispatcher != nil {
-		c.dispatcher.close()
-	}
-	if c.http != nil {
-		// The SDK does not own a custom transport's lifecycle, but releasing
-		// idle sockets is always safe and matches the documented Close behavior.
-		c.http.CloseIdleConnections()
-	}
-	return firstErr
+		deadline := time.Now().Add(timeout)
+		if c.Realtime != nil {
+			c.closeErr = c.Realtime.closeWithTimeout(time.Until(deadline))
+		}
+		if c.dispatcher != nil {
+			c.dispatcher.close()
+		}
+		// dispatchLoop exits once realtime closes its event subscription. If
+		// it was never started (a manually constructed Client) the nil channel
+		// is treated as already done.
+		waitForDone(c.loopDone, time.Until(deadline))
+		if c.dispatcher != nil {
+			waitForWaitGroup(&c.dispatcher.done, time.Until(deadline))
+		}
+		if c.http != nil {
+			// The SDK does not own a custom transport's lifecycle, but releasing
+			// idle sockets is always safe and matches the documented Close behavior.
+			c.http.CloseIdleConnections()
+		}
+	})
+	return c.closeErr
 }
 
 // Config returns the effective client configuration. TokenSource is an

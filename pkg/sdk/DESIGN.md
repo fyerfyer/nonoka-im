@@ -16,6 +16,10 @@
   received messages and send receipts.
 - Batch sends use a bounded client-side pipeline without changing the single
   per-connection write lock.
+- Topic-scoped state is bounded: conversation clients and the realtime gap
+  tracker use conservative LRU caches with documented eviction semantics.
+- `Client.Close` is idempotent and deterministic: it stops all SDK goroutines
+  and waits for them with a bounded timeout.
 
 ## Layers
 
@@ -74,6 +78,23 @@ zero-value booleans, so an explicit false is representable. The internal
 connection state machine owns dial/auth/heartbeat/reconnect; `Disconnect`
 closes only the socket so a caller or reconnect-storm test can reconnect
 without losing subscriptions.
+
+## Lifecycle and bounded topic state
+
+`Client.Close` is idempotent and safe under concurrent calls. It closes the
+WebSocket and subscriptions, stops the keyed dispatcher, and waits for the
+realtime pump, dispatch loop and workers to exit. The wait is bounded (two
+seconds) because a user callback or hook may block; such a callback keeps only
+its own goroutine alive after `Close` returns. Callers that never call `Close`
+see the previous long-lived behavior.
+
+`Conversations.Get` keeps topic helpers in a 1024-entry LRU. A topic client is
+stateless apart from its callbacks, so eviction is safe: the next `Get` builds
+a fresh client and the application reinstalls callbacks if needed. The realtime
+gap tracker uses the same approach with 4096 topics. Evicting a tracker entry
+means the next push for that topic only re-seeds it, exactly like the first
+push after subscribing mid-topic; this is documented as a best-effort gap
+detector, not an application message store.
 
 ## RunStream
 

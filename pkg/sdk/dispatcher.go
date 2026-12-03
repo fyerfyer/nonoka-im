@@ -68,6 +68,13 @@ func (d *eventDispatcher) enqueue(event RealtimeEvent) bool {
 func (d *eventDispatcher) worker(queue <-chan RealtimeEvent) {
 	defer d.done.Done()
 	for {
+		// Prefer stop once Close has been requested so queued callbacks do not
+		// delay shutdown. A callback already running is allowed to finish.
+		select {
+		case <-d.stop:
+			return
+		default:
+		}
 		select {
 		case event := <-queue:
 			if d.handler != nil {

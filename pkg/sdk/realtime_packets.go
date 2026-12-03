@@ -1,8 +1,60 @@
 package sdk
 
 import (
+	"container/list"
+
 	v1 "github.com/fyerfyer/nonoka-im/api/im/v1"
 )
+
+type topicSeqCacheEntry struct {
+	topic string
+}
+
+// initTopicSeqLocked prepares the bounded LRU behind lastTopicSeq. It keeps a
+// manually seeded map usable by rebuilding the order index on first use.
+func (c *RealtimeClient) initTopicSeqLocked() {
+	if c.lastTopicSeq == nil {
+		c.lastTopicSeq = make(map[string]uint64)
+	}
+	if c.seqOrder == nil {
+		c.seqOrder = list.New()
+	}
+	if c.seqOrderEntries == nil {
+		c.seqOrderEntries = make(map[string]*list.Element, len(c.lastTopicSeq))
+		for topic := range c.lastTopicSeq {
+			c.seqOrderEntries[topic] = c.seqOrder.PushBack(&topicSeqCacheEntry{topic: topic})
+		}
+	}
+}
+
+// setTopicSeqLocked records the newest seq for a topic and refreshes its LRU
+// position. The caller must hold seqMu. The least recently pushed topic is
+// evicted when the configured bound is reached; its next push only re-seeds
+// the tracker and emits no gap.
+func (c *RealtimeClient) setTopicSeqLocked(topic string, seq uint64) {
+	c.initTopicSeqLocked()
+	if element, ok := c.seqOrderEntries[topic]; ok {
+		c.lastTopicSeq[topic] = seq
+		c.seqOrder.MoveToBack(element)
+		return
+	}
+	maxTopics := c.maxTopicSeq
+	if maxTopics <= 0 {
+		maxTopics = DefaultTopicSeqCacheSize
+	}
+	for len(c.lastTopicSeq) >= maxTopics {
+		oldest := c.seqOrder.Front()
+		if oldest == nil {
+			break
+		}
+		evicted := oldest.Value.(*topicSeqCacheEntry)
+		c.seqOrder.Remove(oldest)
+		delete(c.seqOrderEntries, evicted.topic)
+		delete(c.lastTopicSeq, evicted.topic)
+	}
+	c.lastTopicSeq[topic] = seq
+	c.seqOrderEntries[topic] = c.seqOrder.PushBack(&topicSeqCacheEntry{topic: topic})
+}
 
 func (c *RealtimeClient) handlePacket(packet *v1.Packet) {
 	if packet.GetCmd() == v1.Command_CMD_HEARTBEAT {
@@ -109,18 +161,16 @@ func (c *RealtimeClient) observePushSeq(topic string, seq uint64) (expected uint
 	}
 	c.seqMu.Lock()
 	defer c.seqMu.Unlock()
+	c.initTopicSeqLocked()
 	last, ok := c.lastTopicSeq[topic]
 	if !ok {
-		if c.lastTopicSeq == nil {
-			c.lastTopicSeq = make(map[string]uint64)
-		}
-		c.lastTopicSeq[topic] = seq
+		c.setTopicSeqLocked(topic, seq)
 		return 0, false
 	}
 	if seq <= last {
 		return 0, false
 	}
-	c.lastTopicSeq[topic] = seq
+	c.setTopicSeqLocked(topic, seq)
 	if seq > last+1 {
 		return last + 1, true
 	}
@@ -138,13 +188,11 @@ func (c *RealtimeClient) MarkSynced(topic string, upToSeq uint64) {
 	}
 	c.seqMu.Lock()
 	defer c.seqMu.Unlock()
+	c.initTopicSeqLocked()
 	if last, ok := c.lastTopicSeq[topic]; ok && upToSeq <= last {
 		return
 	}
-	if c.lastTopicSeq == nil {
-		c.lastTopicSeq = make(map[string]uint64)
-	}
-	c.lastTopicSeq[topic] = upToSeq
+	c.setTopicSeqLocked(topic, upToSeq)
 }
 
 func runEventFromProto(event *v1.AgentRunEvent) *RunEvent {
