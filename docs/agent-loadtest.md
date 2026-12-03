@@ -226,6 +226,12 @@ latency close to the configured `AGENT_FAKE_RUNTIME_DELAY` plus queueing.
 > use them for capacity decisions. No clean 2/4/8 result is recorded in this
 > document yet.
 
+A single-combination harness smoke on 2026-12-03 (`REPLICAS=2`, 64 partitions,
+8 users, 15 s window) completed 60/60 runs with `send_errors=0`,
+`timed_out=0`, zero lag and an empty `agent_runs` queue after the window; the
+before/after metric deltas contained no negative series. That validates the
+drain gates and delta arithmetic only, not replica scaling.
+
 Each combination is now isolated end to end:
 
 1. Scale `agent-worker` to the requested replica count and wait for readiness.
