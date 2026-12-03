@@ -63,7 +63,7 @@ services:
       # and OPENFGA_API_TOKEN exported by the integration test runner.
       OPENFGA_AUTHN_PRESHARED_KEYS: nonoka-openfga-test-key
     ports:
-      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:${OPENFGA_TEST_PORT:-8081}:8080"
     depends_on:
       openfga-migrate-test:
         condition: service_completed_successfully

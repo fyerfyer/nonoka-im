@@ -493,25 +493,27 @@ func TestGateway_ConnectionClose_Cleanup(t *testing.T) {
 	}
 }
 
-// TestGateway_Connection_ReadTimeout verifies that idle connections are eventually closed.
+// TestGateway_Connection_ReadTimeout verifies that the server closes a
+// connection that never sends a frame once its read deadline expires.
 func TestGateway_Connection_ReadTimeout(t *testing.T) {
+	previous := testWSReadTimeout
+	testWSReadTimeout = time.Second
+	t.Cleanup(func() { testWSReadTimeout = previous })
+
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
 	wsConn := wsConnect(t)
 	defer wsConn.Close()
 
-	// Don't send anything, wait for server-side read timeout
-	// The default read timeout in WebSocketServer is 60s which is too long for a test.
-	// Instead, we test the IsIdle logic indirectly by checking the idle checker functionality.
-	// For this test, we'll verify the connection is alive initially.
-
-	wsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	// The server read deadline is one second; allow generous client-side
+	// slack so a loaded host does not turn this into a 60s package timeout.
+	_ = wsConn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	defer wsConn.SetReadDeadline(time.Time{})
 
 	_, _, err := wsConn.ReadMessage()
 	if err == nil {
-		t.Fatal("expected timeout or close after idle period")
+		t.Fatal("expected server to close the idle connection")
 	}
 }
 

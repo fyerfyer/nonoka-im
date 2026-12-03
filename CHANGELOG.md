@@ -23,6 +23,11 @@ First public release. The Go module path is
   spans.
 - `scripts/sdk-import-smoke.sh` / `make test-sdk-import` to verify that an
   external module can import the SDK.
+- Optional `make im-retention` / `cmd/im-retention` batch purge for old IM
+  messages, inboxes and mention inboxes, with dry-run and Meilisearch delete
+  tasks.
+- `NONOKA_TEST_OPENFGA_URL` / `OPENFGA_TEST_PORT` to run integration tests when
+  the default OpenFGA port is occupied.
 - `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and current
   architecture, API contract and bot protocol documents.
 
@@ -39,7 +44,7 @@ First public release. The Go module path is
   combinations and reports pre/post metric deltas; the earlier 2/4/8 matrix is
   marked historical and contaminated.
 - CI now checks Go formatting, runs the frontend linter and verifies the SDK
-  import path.
+  import path; it also runs the race-detector subset and release-gate scenarios.
 - SDK `Close` is deterministic and bounded; conversation and topic-sequence
   caches are bounded LRUs.
 
@@ -54,6 +59,8 @@ First public release. The Go module path is
   fails closed when the published demo JWT secret is still configured.
 - Username length validation now matches the PostgreSQL `varchar(50)` column
   (3-50 characters) instead of the previous 32-character cap.
+- Access tokens encode `user_id` as a string and all transports parse legacy
+  numeric claims through one helper, avoiding float64 precision loss.
 - The demo/scale Kafka health check now has a start period and more retries, so
   a fresh volume no longer aborts the first `make demo` run.
 

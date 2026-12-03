@@ -73,7 +73,6 @@ const (
 	testKafkaBroker = "127.0.0.1:9092"
 	testKafkaTopic  = "im-messages-test"
 
-	testOpenFGAURL          = "http://127.0.0.1:8081"
 	testOpenFGADefaultToken = "nonoka-openfga-test-key"
 	testMeilisearchURL      = "http://127.0.0.1:7700"
 	testMeilisearchKey      = "nonoka-search-test-key"
@@ -81,6 +80,17 @@ const (
 )
 
 var (
+	// testWSReadTimeout is a test seam so timeout tests do not wait 60s.
+	testWSReadTimeout = 60 * time.Second
+
+	// testOpenFGAURL can point at a port-forward or an alternate compose
+	// project when 8081 is already occupied on the host.
+	testOpenFGAURL = func() string {
+		if value := strings.TrimSpace(os.Getenv("NONOKA_TEST_OPENFGA_URL")); value != "" {
+			return strings.TrimRight(value, "/")
+		}
+		return "http://127.0.0.1:8081"
+	}()
 	testLogger = log.NewStdLogger(os.Stdout)
 	httpClient = &http.Client{Timeout: 5 * time.Second}
 
@@ -225,7 +235,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,
 	}, testLogger)
 	gwHandler.SetMessageRateLimit(0, 0)
-	wsServer := gateway.NewWebSocketServer(gwHandler, testLogger, 60*time.Second, 10*time.Second, nil)
+	wsServer := gateway.NewWebSocketServer(gwHandler, testLogger, testWSReadTimeout, 10*time.Second, nil)
 
 	msgSvc := service.NewMessageService(messageApp, query, testLogger)
 	userSvc := service.NewUserService(authUC)
