@@ -28,11 +28,11 @@ func decodeMCPServer(t *testing.T, resp *http.Response) mcpServerView {
 	return server
 }
 
-// TestMCPConnectionChangeRequiresReview verifies that an approved shared
+// TestAgentMCPConnectionChangeRequiresReview verifies that an approved shared
 // server is disabled and returns to pending when its URL changes, that the
 // owner cannot re-enable it before review, and that private servers skip the
 // review reset.
-func TestMCPConnectionChangeRequiresReview(t *testing.T) {
+func TestAgentMCPConnectionChangeRequiresReview(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
