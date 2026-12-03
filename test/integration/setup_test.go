@@ -238,7 +238,13 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,
 	}, testLogger)
 	gwHandler.SetMessageRateLimit(0, 0)
+	// Integration tests intentionally open many sockets and use high-rate ACK
+	// loops; keep admission/ACK caps generous while dedicated tests exercise
+	// the configured limits directly.
+	gwHandler.SetMaxDevicesPerUser(32)
+	gwHandler.SetAckRateLimit(1000, 10000)
 	wsServer := gateway.NewWebSocketServer(gwHandler, testLogger, testWSReadTimeout, 10*time.Second, nil)
+	wsServer.SetAdmissionLimits(20000, 60*time.Second)
 
 	msgSvc := service.NewMessageService(messageApp, query, testLogger)
 	userSvc := service.NewUserService(authUC)
