@@ -25,7 +25,7 @@ Module path: `github.com/fyerfyer/nonoka-im`.
 | `cmd/msgworker` | `job` | Kafka consumer + probe server | no |
 | `cmd/agent-worker` | `job` | Kafka consumer + run pool + probe servers | no |
 | `cmd/bot-worker` | `job` | Kafka consumer + Webhook delivery + probe servers | no |
-| `cmd/nonoka-migrate` / `authz-migrate` / `search-index` | `task` | in-process one-shot | no |
+| `cmd/nonoka-migrate` / `authz-migrate` / `search-index` / `im-retention` | `task` | in-process one-shot | no |
 
 The job binaries are started with `kratos.New` and implement
 `transport.Server`:

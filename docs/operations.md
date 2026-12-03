@@ -116,6 +116,18 @@ PgBouncer sizing are documented in [`docs/pgbouncer-sizing.md`](pgbouncer-sizing
 - To rebuild an optional Meilisearch index from MongoDB:
   `make search-reindex` (`cmd/search-index`). Search failures are isolated from
   the message write path.
+- IM history retention is opt-in and disabled by default. The batch job deletes
+  old `messages`, `inboxes` and `mention_inboxes` rows while keeping
+  `topic_seqs` and conversation summaries; with Meilisearch it enqueues durable
+  index-delete tasks for the relay. Preview and run it with:
+
+  ```bash
+  RETENTION_DAYS=180 RETENTION_DRY_RUN=1 make im-retention
+  RETENTION_DAYS=180 make im-retention
+  ```
+
+  `cmd/im-retention` creates the `created_at` retention indexes on first use and
+  is bounded by `RETENTION_ARGS` such as `-batch 5000 -max-batches 1000`.
 
 ## Benchmarks and load
 
@@ -147,5 +159,11 @@ hosts, replication factors or write concerns.
 - Agent runs require a reachable OpenAI-compatible provider and a curated model
   row. Without a provider key, IM works but Agent runs fail.
 - Search is optional; when disabled, search APIs return `SEARCH_UNAVAILABLE`.
+- IM history retention is opt-in (`make im-retention`); there is no automatic
+  TTL. Deleting MongoDB rows does not shrink a Meilisearch index synchronously;
+  the command enqueues durable delete tasks for the index relay.
+- WebSocket message rate limits are per connection. A user with many devices
+  can exceed the per-connection budget; account-level quotas and connection
+  policy must be enforced at the ingress or identity layer.
 - External bot webhook and MCP private-network access are deny-by-default and
   must be enabled explicitly for local development.

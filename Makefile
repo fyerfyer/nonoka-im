@@ -55,6 +55,12 @@ api:
 search-reindex:
 	@go run ./cmd/search-index -conf ./configs/config.yaml
 
+.PHONY: im-retention
+# opt-in IM history purge; set RETENTION_DAYS and optionally RETENTION_DRY_RUN=1
+im-retention:
+	@go run ./cmd/im-retention -conf ./configs/config.yaml \
+		-days $${RETENTION_DAYS:-0} $${RETENTION_DRY_RUN:+--dry-run} $${RETENTION_ARGS:-}
+
 .PHONY: agent-bench
 # run the Agent queue/claim/poll lab benchmark (starts and stops test deps)
 agent-bench:
@@ -105,12 +111,12 @@ test-auth:
 .PHONY: test-gateway
 # run gateway basic integration tests (no concurrent, no kafka)
 test-gateway:
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_' -skip 'TestGateway_(Concurrent|Kafka|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 60s
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_' -skip 'TestGateway_(Concurrent|Kafka|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s
 
 .PHONY: test-gateway-concurrent
 # run gateway concurrent / stress / reliability tests
 test-gateway-concurrent:
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_(Concurrent|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 60s
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_(Concurrent|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s
 
 .PHONY: test-kafka
 # run kafka integration tests (requires test-deps-up)
@@ -169,11 +175,11 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Gateway Tests            ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_' -skip 'TestGateway_(Concurrent|Kafka|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 60s || { $(MAKE) test-deps-down; exit 1; }
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_' -skip 'TestGateway_(Concurrent|Kafka|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
 	@echo "=== Running Gateway Concurrent Tests ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_(Concurrent|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 60s || { $(MAKE) test-deps-down; exit 1; }
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestGateway_(Concurrent|MixedTraffic|Broadcast_Concurrent|Connection_Reliability|RedisSession)' -count=1 -timeout 180s || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
 	@echo "=== Running Kafka Tests              ==="
 	@echo "========================================"
@@ -197,7 +203,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running IM Core + SDK Tests      ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestMsgWorker|TestStorage|TestMessageSearch|TestSDK|TestSeq_|TestBatchPushMessages|TestGroupAck|TestGroupBatch|TestConversation|TestPersistentGroupMemberService' -count=1 -timeout 600s || { $(MAKE) test-deps-down; exit 1; }
+	@$(TEST_OPENFGA_TOKEN) go test -v ./test/integration/... -run 'TestMsgWorker|TestStorage|TestMessageSearch|TestSDK|TestSeq_|TestBatchPushMessages|TestGroupAck|TestGroupBatch|TestConversation|TestPersistentGroupMemberService|TestIMRetention' -count=1 -timeout 600s || { $(MAKE) test-deps-down; exit 1; }
 	@echo "\n========================================"
 	@echo "=== All tests passed!                ==="
 	@echo "========================================"

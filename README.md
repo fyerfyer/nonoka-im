@@ -96,7 +96,8 @@ Authorization: OpenFGA
 │   ├── bot-worker             # 外部 bot Webhook 事件消费与投递
 │   ├── nonoka-migrate         # PostgreSQL schema 迁移
 │   ├── authz-migrate          # OpenFGA 模型/历史数据回填
-│   └── search-index           # 从 MongoDB 重建可选 Meilisearch 索引
+│   ├── search-index           # 从 MongoDB 重建可选 Meilisearch 索引
+│   └── im-retention           # 可选的 IM 历史消息/收件箱保留期清理
 ├── internal
 │   ├── im/                    # IM domain/app/storage/consumer/push/seq/search
 │   ├── agent/                 # Agent domain/port/app/eino/tools/mcp/skills/worker
@@ -240,6 +241,7 @@ docker compose -f docker-compose.scale.yml logs -f msgworker
 - Compose 拓扑是开发/演示参考，不是生产编排；demo 使用单 Kafka broker、12 分区、单副本，生产环境应提高 broker/副本数并配置监控、认证与保留策略。仓库当前不提供 Helm/Kubernetes 清单。
 - 消息搜索默认使用 MongoDB fallback，可切换 Meilisearch 或自定义后端；未启用搜索时搜索 API 返回 `SEARCH_UNAVAILABLE`，不影响 IM 收发。详见 [docs/search-backend.md](docs/search-backend.md)。
 - Agent 运行依赖已配置的 OpenAI-compatible provider key；没有 `DEEPSEEK_API_KEY`（或对应 `key_ref`）时 Agent run 会失败，IM 主链路不受影响。
+- IM 历史保留默认不删除；需要时显式运行 `make im-retention`（`RETENTION_DAYS` / `RETENTION_DRY_RUN`）。WebSocket 消息限流是 per-connection，多设备会叠加，账号级配额应由接入层或身份层限制。
 - 集成测试依赖 PostgreSQL、Redis、MongoDB、Kafka、OpenFGA；CI 会启动测试依赖并跑完整 `go test ./...`，本地完整门禁请运行 `make test`。
 
 ## WebSocket 协议
