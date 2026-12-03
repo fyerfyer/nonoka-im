@@ -94,9 +94,11 @@ func validateUsername(username string) error {
 	if !utf8.ValidString(username) {
 		return errors.BadRequest("INVALID_USERNAME", "username must be valid UTF-8")
 	}
+	// users.username is varchar(50) in PostgreSQL, which limits characters
+	// rather than bytes, so the rune count is the right bound.
 	n := utf8.RuneCountInString(username)
-	if n < 3 || n > 32 {
-		return errors.BadRequest("INVALID_USERNAME", "username must be 3-32 characters")
+	if n < 3 || n > 50 {
+		return errors.BadRequest("INVALID_USERNAME", "username must be 3-50 characters")
 	}
 	for _, r := range username {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '-' {

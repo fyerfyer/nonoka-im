@@ -159,6 +159,12 @@ func TestAuthRegisterRejectsInvalidCredentials(t *testing.T) {
 	if _, err := uc.Register(context.Background(), "bad name", "pass123456"); err == nil {
 		t.Fatal("expected username with whitespace to be rejected")
 	}
+	if _, err := uc.Register(context.Background(), strings.Repeat("a", 51), "pass123456"); err == nil {
+		t.Fatal("expected username longer than the DB column to be rejected")
+	}
+	if _, err := uc.Register(context.Background(), strings.Repeat("b", 50), "pass123456"); err != nil {
+		t.Fatalf("username at the DB column limit should be accepted: %v", err)
+	}
 	if _, err := uc.Register(context.Background(), "valid-user", "short"); err == nil {
 		t.Fatal("expected too-short password to be rejected")
 	}

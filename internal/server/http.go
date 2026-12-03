@@ -66,9 +66,17 @@ func NewHTTPServer(c *conf.Server, auth *service.AuthService, dispatch *gateway.
 		// Skip JWT validation for public endpoints and bot runtime routes.
 		// Bot runtime routes authenticate an opaque bot token in the handler.
 		if tr, ok := transport.FromServerContext(ctx); ok {
-			if requestTransport, ok := tr.(interface{ Request() *http.Request }); ok && requestTransport.Request() != nil &&
-				strings.HasPrefix(requestTransport.Request().URL.Path, "/v1/bot/") {
-				return false
+			if requestTransport, ok := tr.(interface{ Request() *http.Request }); ok && requestTransport.Request() != nil {
+				path := requestTransport.Request().URL.Path
+				switch {
+				case strings.HasPrefix(path, "/v1/bot/"),
+					path == "/healthz",
+					path == "/readyz",
+					path == "/metrics",
+					path == "/ws",
+					strings.HasPrefix(path, "/debug/pprof/"):
+					return false
+				}
 			}
 		}
 		switch operation {

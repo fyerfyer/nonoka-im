@@ -13,6 +13,13 @@ func TestSecurity_MessageAndAuthPolicy(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
+	health := httpGet(t, testBaseURL+"/healthz", "")
+	health.Body.Close()
+	assertStatusCode(t, health, http.StatusOK)
+	ready := httpGet(t, testBaseURL+"/readyz", "")
+	ready.Body.Close()
+	assertStatusCode(t, ready, http.StatusOK)
+
 	weak := httpPost(t, testBaseURL+"/v1/auth/register", map[string]string{
 		"username": "ab",
 		"password": "pass123456",
