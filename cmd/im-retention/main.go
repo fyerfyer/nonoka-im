@@ -67,8 +67,11 @@ func main() {
 	defer func() { _ = client.Disconnect(context.Background()) }()
 	store := mongostore.NewStore(client.Database(bc.Data.Mongodb.Database), log.DefaultLogger)
 	store.SetSearchEnabled(search.Backend(bc.Search) == search.BackendMeilisearch)
-	if err := store.EnsureRetentionIndexes(ctx); err != nil {
-		panic(err)
+	if !dryRun {
+		// Creating indexes mutates the database, so a dry-run stays read-only.
+		if err := store.EnsureRetentionIndexes(ctx); err != nil {
+			panic(err)
+		}
 	}
 
 	cutoff := time.Now().AddDate(0, 0, -days)

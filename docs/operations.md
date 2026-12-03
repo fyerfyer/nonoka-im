@@ -126,8 +126,10 @@ PgBouncer sizing are documented in [`docs/pgbouncer-sizing.md`](pgbouncer-sizing
   RETENTION_DAYS=180 make im-retention
   ```
 
-  `cmd/im-retention` creates the `created_at` retention indexes on first use and
-  is bounded by `RETENTION_ARGS` such as `-batch 5000 -max-batches 1000`.
+  `cmd/im-retention` creates the `created_at` retention indexes on the first
+  non-dry-run pass and is bounded by `RETENTION_ARGS` such as
+  `-batch 5000 -max-batches 1000`. Dry-run performs no writes (and may scan
+  until those indexes exist).
 
 ## Benchmarks and load
 
