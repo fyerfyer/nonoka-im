@@ -14,6 +14,13 @@ const (
 	// DefaultSubscriberBuffer is the default Realtime event subscription
 	// buffer. Use SubscribeWithBuffer to tune slow producers.
 	DefaultSubscriberBuffer = 256
+	// DefaultConversationCacheSize bounds the topic-scoped ConversationClient
+	// cache behind ConversationsResource.Get. The least recently used topic is
+	// evicted together with its callbacks.
+	DefaultConversationCacheSize = 1024
+	// DefaultTopicSeqCacheSize bounds the per-topic gap tracker. The least
+	// recently pushed topic is evicted; a later push re-seeds its tracker.
+	DefaultTopicSeqCacheSize = 4096
 )
 
 // RealtimeConfig controls the WebSocket client. AutoReconnect/AutoAck are

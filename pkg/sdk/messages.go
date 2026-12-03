@@ -74,10 +74,8 @@ func (r *MessagesResource) Send(ctx context.Context, req SendRequest) (*SendResu
 			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
 				delay = apiErr.RetryAfter
 			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(delay):
+			if err := sleepContext(ctx, delay); err != nil {
+				return nil, err
 			}
 		}
 		var reply v1.SendMessageReply
@@ -411,10 +409,8 @@ func (r *MessagesResource) lookupSent(ctx context.Context, topic, clientID strin
 		if attempt == 2 {
 			break
 		}
-		select {
-		case <-ctx.Done():
+		if err := sleepContext(ctx, delay); err != nil {
 			return nil
-		case <-time.After(delay):
 		}
 		delay *= 2
 	}

@@ -21,6 +21,12 @@ func conversationEvent(event RealtimeEvent) bool {
 
 // ConversationClient is a lightweight, stateless convenience wrapper around a
 // topic. It does not keep a message cache; callers own their store.
+//
+// ConversationsResource.Get caches clients in a bounded LRU. When the cache is
+// full, the least recently used topic is evicted together with its callbacks;
+// a later Get for that topic returns a fresh client. Hold the returned pointer
+// for the lifetime of an active conversation, or reinstall callbacks after a
+// cache miss.
 type ConversationClient struct {
 	Topic string
 
@@ -117,15 +123,37 @@ func (c *ConversationClient) MarkReadUpTo(ctx context.Context, upToSeq uint64) e
 	return c.api.MarkReadUpTo(ctx, c.Topic, upToSeq)
 }
 
-// Get returns the lightweight client for a topic.
+// Get returns the lightweight client for a topic. Clients are cached in a
+// bounded LRU (DefaultConversationCacheSize topics). When the cache is full,
+// the least recently used ConversationClient is evicted; a later Get returns a
+// fresh client with no callbacks installed. Eviction only removes the topic
+// helper and its callbacks; it never touches stored messages. Applications
+// with a larger active set should keep the returned pointers or reinstall
+// callbacks after a cache miss.
 func (r *ConversationsResource) Get(topic string) *ConversationClient {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing, ok := r.clients[topic]; ok {
+	r.initClientsLocked()
+	if existing := r.lookupClientLocked(topic); existing != nil {
 		return existing
+	}
+	maxClients := r.maxClients
+	if maxClients <= 0 {
+		maxClients = DefaultConversationCacheSize
+	}
+	for len(r.clients) >= maxClients {
+		oldest := r.clientOrder.Front()
+		if oldest == nil {
+			break
+		}
+		evicted := oldest.Value.(*conversationCacheEntry)
+		r.clientOrder.Remove(oldest)
+		delete(r.clientOrderIndex, evicted.topic)
+		delete(r.clients, evicted.topic)
 	}
 	client := &ConversationClient{Topic: topic, messages: r.messages, api: r}
 	r.clients[topic] = client
+	r.clientOrderIndex[topic] = r.clientOrder.PushBack(&conversationCacheEntry{topic: topic, client: client})
 	return client
 }
 
@@ -133,6 +161,9 @@ func (r *ConversationsResource) Get(topic string) *ConversationClient {
 // It only enqueues conversation events: application callbacks never run on the
 // WebSocket read path. InlineDispatch executes them on this loop instead.
 func (c *Client) dispatchLoop() {
+	if c.loopDone != nil {
+		defer close(c.loopDone)
+	}
 	if c.Realtime == nil {
 		return
 	}
@@ -173,7 +204,7 @@ func (r *ConversationsResource) dispatch(event RealtimeEvent) {
 		topic = event.ReadReceipt.Topic
 	}
 	r.mu.Lock()
-	client := r.clients[topic]
+	client := r.lookupClientLocked(topic)
 	r.mu.Unlock()
 	if client == nil {
 		return

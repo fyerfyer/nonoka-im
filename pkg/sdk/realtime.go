@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"container/list"
 	"context"
 	"fmt"
 	"net/http"
@@ -17,6 +18,11 @@ type RealtimeClient struct {
 	cfg  Config
 	conn *rt.Client
 	stop func()
+	// pumpDone is closed when the event pump exits. It is nil for manually
+	// constructed test clients that drive pump directly.
+	pumpDone  chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 
 	mu      sync.Mutex
 	subs    map[uint64]chan RealtimeEvent
@@ -26,11 +32,16 @@ type RealtimeClient struct {
 	receipts map[string]chan *SendReceipt
 	closed   bool
 
-	// seqMu guards lastTopicSeq, the highest push seq observed per topic.
-	// It is intentionally not reset on reconnect: a push missed while offline
-	// must surface as a gap on the first push after the socket comes back.
-	seqMu        sync.Mutex
-	lastTopicSeq map[string]uint64
+	// seqMu guards lastTopicSeq, the highest push seq observed per topic. The
+	// map is a bounded LRU: seqOrder/seqOrderEntries evict the least recently
+	// pushed topic once maxTopicSeq is reached. It is intentionally not reset
+	// on reconnect: a push missed while offline must surface as a gap on the
+	// first push after the socket comes back.
+	seqMu           sync.Mutex
+	lastTopicSeq    map[string]uint64
+	seqOrder        *list.List
+	seqOrderEntries map[string]*list.Element
+	maxTopicSeq     int
 
 	stats realtimeCounters
 
@@ -54,9 +65,11 @@ func newRealtimeClient(cfg Config, httpTransport *apiTransport) *RealtimeClient 
 	}, cfg.TokenSource, &dispatchAdapter{http: httpTransport})
 	client := &RealtimeClient{
 		cfg: cfg, conn: conn,
+		pumpDone:     make(chan struct{}),
 		subs:         map[uint64]chan RealtimeEvent{},
 		receipts:     map[string]chan *SendReceipt{},
 		lastTopicSeq: map[string]uint64{},
+		maxTopicSeq:  DefaultTopicSeqCacheSize,
 		hooks:        cfg.Realtime.Hooks,
 	}
 	events, stop := conn.Subscribe()
@@ -101,6 +114,9 @@ func (d *dispatchAdapter) GatewayURLs(ctx context.Context, token string) ([]stri
 }
 
 func (c *RealtimeClient) pump(events <-chan rt.Event) {
+	if c.pumpDone != nil {
+		defer close(c.pumpDone)
+	}
 	for event := range events {
 		switch event.Type {
 		case rt.EventConnected:
@@ -316,14 +332,29 @@ func (c *RealtimeClient) Disconnect() error {
 	return c.conn.Disconnect()
 }
 
-// Close stops reconnect/heartbeat and closes the WebSocket.
+// Close stops reconnect/heartbeat, closes the WebSocket and subscriptions, and
+// waits up to defaultCloseWait for the event pump to exit. It is idempotent;
+// later calls return the first call's error. A hook that blocks on the pump
+// goroutine can outlive Close; hooks must not block.
 func (c *RealtimeClient) Close() error {
-	err := c.conn.Close()
-	if c.stop != nil {
-		c.stop()
+	return c.closeWithTimeout(defaultCloseWait)
+}
+
+func (c *RealtimeClient) closeWithTimeout(timeout time.Duration) error {
+	if c == nil {
+		return nil
 	}
-	c.closeEvents()
-	return err
+	c.closeOnce.Do(func() {
+		if c.conn != nil {
+			c.closeErr = c.conn.Close()
+		}
+		if c.stop != nil {
+			c.stop()
+		}
+		c.closeEvents()
+		waitForDone(c.pumpDone, timeout)
+	})
+	return c.closeErr
 }
 
 func (c *RealtimeClient) setTokenSource(source TokenSource) {
