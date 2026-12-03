@@ -51,7 +51,7 @@ repository does not currently ship Helm or Kubernetes manifests.
 
 | Process | Endpoints |
 | --- | --- |
-| `nonoka-im` gateway | HTTP `:8000` (`/healthz`, `/readyz`, `/metrics`), gRPC `:9002`, WebSocket `/ws`. Compose healthcheck uses `/healthz`. |
+| `nonoka-im` gateway | HTTP `:8000` (`/healthz`, `/readyz`, `/metrics`), gRPC `:9002`, WebSocket `/ws`. `/readyz` checks the Redis routing dependency; Compose healthcheck uses `/healthz`. |
 | `msgworker` | Probe port `9001` in scale/perf, `18001` by default: `/healthz`, `/readyz`, `/metrics`. Readiness checks Kafka, PostgreSQL and MongoDB. |
 | `agent-worker` | Health `:8090` (`/healthz`, `/readyz`), metrics `:8091`. |
 | `bot-worker` | Health `:8092` (`/healthz`, `/readyz`), metrics `:8093`. |

@@ -360,6 +360,7 @@ make test-deps-up
 
 # 运行全部测试
 make test
+make test-sdk-import   # 外部 module 导入 SDK 的 smoke test
 
 # 单独运行分组测试
 make test-auth

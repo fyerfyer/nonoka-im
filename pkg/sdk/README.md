@@ -4,6 +4,10 @@ A Go SDK for IM and the Nonoka Agent platform. It exposes resource modules for
 HTTP APIs plus a typed WebSocket client and resumable agent run streams. The
 SDK never exposes generated protobuf types.
 
+```bash
+go get github.com/fyerfyer/nonoka-im/pkg/sdk
+```
+
 ## Quick start
 
 ```go

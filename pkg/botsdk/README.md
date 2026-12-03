@@ -1,6 +1,11 @@
 # Nonoka External Bot SDK (Go)
 
 Reference implementation of the [External Bot Protocol v1](../../docs/bot-protocol.md).
+
+```bash
+go get github.com/fyerfyer/nonoka-im/pkg/botsdk
+```
+
 It provides:
 
 - typed HTTP client for sending text, resolving receipts and reading history;

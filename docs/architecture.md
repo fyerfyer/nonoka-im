@@ -4,6 +4,8 @@
 > application types and lifecycle conventions. The code and architecture tests
 > are authoritative when this document drifts.
 
+Module path: `github.com/fyerfyer/nonoka-im`.
+
 ## 1. Bounded contexts
 
 | Context | Packages | Responsibility |
@@ -22,14 +24,16 @@
 | `cmd/nonoka-im` | `interface` / `service` | HTTP + gRPC + WebSocket | yes |
 | `cmd/msgworker` | `job` | Kafka consumer + probe server | no |
 | `cmd/agent-worker` | `job` | Kafka consumer + run pool + probe servers | no |
-| `cmd/nonoka-migrate` / `authz-migrate` | `task` | in-process one-shot | no |
+| `cmd/bot-worker` | `job` | Kafka consumer + Webhook delivery + probe servers | no |
+| `cmd/nonoka-migrate` / `authz-migrate` / `search-index` | `task` | in-process one-shot | no |
 
-Both job binaries are started with `kratos.New` and implement
+The job binaries are started with `kratos.New` and implement
 `transport.Server`:
 
 - `internal/im/consumer.Worker` — Kafka consumer, delivery pool, outbox relay.
 - `internal/agent/worker.Worker` — Kafka consumer, queued-run replay, executor
   pool, sweeper.
+- `internal/bot/worker.Worker` — Kafka consumer and Webhook delivery loop.
 - `internal/server.ProbeServer` — `/healthz`, `/readyz`, `/metrics`.
 
 Kafka consumer groups provide partition assignment and load balancing. Job
@@ -58,14 +62,14 @@ adapters:
 
 Forbidden dependencies are enforced by `test/architecture/architecture_test.go`:
 
-- `service` -> `data/*`, `msgworker`, `filestore`
-- `agent/app` -> `agent/eino`, `data/*`, `msgworker`, `filestore`
+- `service` -> `data/*`, `im/storage`
+- `agent/app` -> `agent/eino`, `data/*`, `im/storage`
 - `agent/domain`, `im/domain` -> gorm, mongo, eino, `net/http`, generated API
 - `internal/llm` -> `agent/eino`, transport packages
-- `im/app` -> storage/consumer/push adapters, `data`, `msgworker`
+- `im/app` -> storage/consumer/push adapters, `data`
 - `gateway` -> `data/*`, `im/storage`
 - `internal/messaging` root -> storage/data adapters
-- `data/*` -> `service`, `api/im/v1`, `msgworker`
+- `data/*` -> `service`, `api/im/v1`
 
 ## 3.1 Topic authorization
 
@@ -92,7 +96,7 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
 ```
 
 - Mongo collection names and document shapes are unchanged from the previous
-  `internal/msgworker` implementation.
+  `internal/im/storage/mongo` implementation.
 - `domain.Message` is the boundary type; protobuf mapping happens in
   `internal/im/consumer`, BSON mapping in `internal/im/storage/mongo`.
 - `messaging.MessageEvent` is the cross-service agent trigger contract.
@@ -159,7 +163,8 @@ Agent tools depend on `messaging.Reader`, `messaging.FileReader` and
 
 ## 6. Configuration and lifecycle
 
-- Both jobs use Kratos `config` with a `-conf` flag and `internal/conf`.
+- Job processes (msgworker, agent-worker, bot-worker) use Kratos `config` with a
+  `-conf` flag and `internal/conf`.
 - `configs/agent-worker.yaml` uses the same `Bootstrap` schema as the gateway.
 - Environment variables only override YAML values and inject secrets.
   `LOG_LEVEL` defaults to `info`; debug logging at gateway/msgworker fan-out
