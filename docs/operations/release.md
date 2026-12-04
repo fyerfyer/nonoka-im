@@ -6,7 +6,6 @@
 
 - [ ] `CHANGELOG.md` 的 `Unreleased` 覆盖所有用户可见变化、安全修复、配置变化和迁移。
 - [ ] 把 `Unreleased` 条目移到 `## [x.y.z] - YYYY-MM-DD`，保留新的空 `Unreleased`。
-- [ ] `SECURITY.md` 的支持版本说明仍然匹配 release line。
 - [ ] 文档索引 `docs/README.md` 已更新；没有 orphan 文档。
 
 ## 2. 生成代码与配置

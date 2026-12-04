@@ -78,8 +78,6 @@
 这些文档与代码或部署文件放在一起，`docs/` 只负责索引：
 
 - [AGENTS.md](../AGENTS.md) — AI 编码助手和贡献者必读的项目规则。
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — 分支、提交、测试和 PR 流程。
-- [SECURITY.md](../SECURITY.md) — 安全策略与漏洞报告。
 - [CHANGELOG.md](../CHANGELOG.md) — 版本变更记录。
 - [deploy/compose/README.md](../deploy/compose/README.md) — Compose 文件地图和拓扑选择。
 - [deploy/compose/KAFKA_HA.md](../deploy/compose/KAFKA_HA.md) — 3-broker Kafka HA lab。

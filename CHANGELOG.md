@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Restructured `docs/` into getting-started, development, architecture, design, operations, reference, benchmarks and archive sections. The README and AGENTS guide are now concise entry points; historical plans and superseded reports moved to `docs/archive/` with status banners.
 - Documented message delivery, Agent runtime, configuration, WebSocket protocol, metrics and troubleshooting from the current code. Fixed stale Redis sequence wording, Agent DTO fields and the `agent-events` key comment.
 - Markdown is no longer hard-wrapped; `make docs-format` / `make docs-check` and a docs CI workflow enforce Prettier formatting and relative links.
+- Removed the standalone `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` and `SECURITY.md` governance files; contribution guidance now lives in the README and `docs/development.md`.
 
 ### Added
 

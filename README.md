@@ -190,6 +190,10 @@ make test-deps-down    # 清理测试依赖
 
 分组测试见 [docs/development.md](docs/development.md)。CI 还会跑 `go vet`、Wire drift、Docker build、前端 lint/tsc/build 和 release gate。
 
+## 贡献
+
+欢迎提交 issue 和 PR。提交前至少跑 `make test` 和 `make docs-check`；开发约定和目录边界见 [AGENTS.md](AGENTS.md) 与 [docs/development.md](docs/development.md)。
+
 ## 许可证
 
 [MIT](LICENSE)
