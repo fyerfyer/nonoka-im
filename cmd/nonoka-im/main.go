@@ -58,7 +58,7 @@ func init() {
 	flag.StringVar(&nodeID, "node-id", "", "gateway node id, defaults to hostname")
 }
 
-func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gateway.GatewayRegistry, peerBus *gateway.PeerBus, ws *gateway.WebSocketServer, hb gateway.HeartbeatConfig, models *llm.Service, producer *gateway.KafkaProducer) *kratos.App {
+func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gateway.GatewayRegistry, peerBus *gateway.PeerBus, ws *gateway.WebSocketServer, system *gateway.SystemHTTP, hb gateway.HeartbeatConfig, models *llm.Service, producer *gateway.KafkaProducer) *kratos.App {
 	return kratos.New(
 		kratos.ID(id),
 		kratos.Name(Name),
@@ -75,9 +75,6 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 				if err := models.EnsurePlatformAdmins(ctx, platformAdminIDs()); err != nil {
 					log.NewHelper(logger).Warnf("bootstrap platform admins: %v", err)
 				}
-			}
-			if registry != nil {
-				registry.StartHeartbeat()
 			}
 			if peerBus != nil {
 				if err := peerBus.Start(ctx); err != nil {
@@ -98,14 +95,25 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 			}
 			return nil
 		}),
+		kratos.AfterStart(func(context.Context) error {
+			// Advertise only after the HTTP/WebSocket listeners have started.
+			if registry != nil {
+				registry.StartHeartbeat()
+			}
+			return nil
+		}),
 		kratos.BeforeStop(func(ctx context.Context) error {
-			if producer != nil {
-				_ = producer.Close()
+			// Fail readiness before unregistering or closing listeners so the
+			// load balancer stops sending new clients to this pod.
+			if system != nil {
+				system.BeginDrain()
 			}
 			// Stop advertising this gateway first, then let existing WebSocket
 			// sessions drain before the cross-node peer bus disappears.
 			if registry != nil {
-				registry.Stop(ctx)
+				unregisterCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				registry.Stop(unregisterCtx)
+				cancel()
 			}
 			if ws != nil {
 				shutdownCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -115,12 +123,38 @@ func newApp(logger log.Logger, gs *grpc.Server, hs *http.Server, registry *gatew
 					log.NewHelper(logger).Warnf("websocket drain did not finish cleanly: %v", err)
 				}
 			}
+			return nil
+		}),
+		kratos.AfterStop(func(context.Context) error {
+			// Close shared transports only after HTTP/gRPC and WebSocket handlers
+			// have stopped, so no in-flight request can use a closed producer or
+			// peer bus.
+			if producer != nil {
+				runShutdownStep(logger, "close kafka producer", 5*time.Second, func() {
+					_ = producer.Close()
+				})
+			}
 			if peerBus != nil {
-				peerBus.Stop()
+				runShutdownStep(logger, "stop peer bus", 5*time.Second, peerBus.Stop)
 			}
 			return nil
 		}),
 	)
+}
+
+// runShutdownStep bounds a close/stop call during shutdown. A step that does
+// not finish is logged; the process is already exiting and must not hang.
+func runShutdownStep(logger log.Logger, name string, timeout time.Duration, fn func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		log.NewHelper(logger).Warnf("%s did not finish within %s", name, timeout)
+	}
 }
 
 // weakJWTSecret reports whether the configured HMAC key looks like a demo
@@ -246,6 +280,14 @@ func main() {
 	if err := c.Scan(&bc); err != nil {
 		panic(err)
 	}
+	if bc.Data == nil {
+		bc.Data = &conf.Data{}
+	}
+	conf.ApplyDataEnv(bc.Data)
+	if bc.Auth == nil {
+		bc.Auth = &conf.Auth{}
+	}
+	conf.ApplyAuthEnv(bc.Auth)
 	validateRuntimeConfig(&bc, logger)
 	if issue := gatewayNodeConfigIssue(&bc); issue != "" {
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("NONOKA_ENV")), "production") {

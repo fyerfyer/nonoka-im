@@ -1,0 +1,121 @@
+# Base gateway configuration rendered into the nonoka-im ConfigMap.
+#
+# Non-secret connection endpoints are intentionally left empty here. The
+# Deployment injects them through environment variables (POSTGRES_DSN,
+# MONGODB_URI, REDIS_*, KAFKA_BROKERS, AUTH_JWT_SECRET, ...), which the
+# application applies over this file at startup.
+server:
+  http:
+    addr: 0.0.0.0:8000
+    timeout: 30s
+  grpc:
+    addr: 0.0.0.0:9002
+    timeout: 30s
+
+data:
+  database:
+    driver: postgres
+    source: ""
+    max_open_conns: 50
+    max_idle_conns: 10
+    conn_max_lifetime: 1800s
+  redis:
+    mode: single
+    addr: ""
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  mongodb:
+    uri: ""
+    database: nonoka_im
+    write_concern: majority
+  kafka:
+    brokers: []
+    topic: im-messages
+    partitions: 12
+    dlq_topic: im-messages-dlq
+    consumer_group: msgworker-group
+    batch_size: 1000
+    batch_timeout: 0.01s
+    compression: lz4
+    required_acks: all
+    async: false
+    max_attempts: 3
+    write_timeout: 10s
+    read_timeout: 10s
+    worker_count: 0
+    min_bytes: 1
+    max_bytes: 10485760
+    max_wait: 0.05s
+    commit_interval: 0s
+    max_retries: 3
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
+    commit_batch_size: 20
+    commit_flush_interval: 1s
+
+# Gateway nodes are discovered through Redis heartbeats. Each pod injects its
+# own GATEWAY_NODE_ID / GATEWAY_WS_ADDR / GATEWAY_GRPC_ADDR.
+dispatch:
+  strategy: consistent_hash
+  heartbeat_interval: 10s
+  node_ttl: 30s
+
+gateway:
+  heartbeat_interval: 30s
+  heartbeat_timeout: 90s
+  read_timeout: 60s
+  write_timeout: 10s
+  recall_window: 120s
+  msg_rate_limit:
+    msg_per_sec: 10
+    burst: 20
+  max_connections: 10000
+  max_devices_per_user: 8
+  auth_timeout: 10s
+  ack_rate_limit:
+    msg_per_sec: 200
+    burst: 1000
+  # Replace with the exact browser origin before exposing the gateway.
+  allowed_origins:
+    - https://nonoka.example.com
+  cors_origins:
+    - https://nonoka.example.com
+
+auth:
+  # AUTH_JWT_SECRET is injected from the existing Secret and overrides this.
+  jwt_secret: ""
+  token_ttl: 3600s
+  refresh_token_ttl: 2592000s
+  bcrypt_cost: 10
+  rate_limit:
+    login_ip_per_minute: 10
+    login_user_per_minute: 5
+    register_ip_per_minute: 5
+    refresh_ip_per_minute: 10
+    http_send_user_per_minute: 300
+
+msgworker:
+  session_cache_ttl: 5s
+  receipt_batch_size: 32
+  receipt_batch_timeout: 0.01s
+  group_batch_size: 16
+  consumer_workers: 16
+  consumer_inflight_per_worker: 256
+  group_fanout_lanes: 4
+  group_fanout_min_users: 250
+  conversation_flush_interval: 0.1s
+  conversation_queue_size: 10000
+  conversation_workers: 4
+
+search:
+  enabled: true
+  backend: mongo
+  url: ""
+  index: messages
+  timeout: 5s
+  max_content_bytes: 16384
+  relay_interval: 1s
+  relay_batch_size: 1000

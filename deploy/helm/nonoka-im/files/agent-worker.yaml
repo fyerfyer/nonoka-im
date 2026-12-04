@@ -1,0 +1,83 @@
+# Base agent-worker configuration rendered into the nonoka-im ConfigMap.
+#
+# Data endpoints and agent secrets are injected by the Deployment environment
+# overlay. Kafka topic/group/partition values are also overridable there so the
+# same image can follow the deployment topology.
+data:
+  database:
+    driver: postgres
+    source: ""
+    max_open_conns: 30
+    max_idle_conns: 5
+    conn_max_lifetime: 1800s
+  mongodb:
+    uri: ""
+    database: nonoka_im
+    write_concern: majority
+  redis:
+    mode: single
+    addr: ""
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  kafka:
+    brokers: []
+    topic: agent-events
+    consumer_group: nonoka-agent-worker
+    dlq_topic: agent-events-dlq
+    partitions: 64
+    worker_count: 64
+    max_retries: 2
+    transient_max_retries: -1
+    transient_backoff: 1s
+    dlq_replay_enabled: true
+    dlq_replay_interval: 5s
+    dlq_max_replays: 5
+    max_wait: 10s
+    commit_batch_size: 100
+    commit_flush_interval: 1s
+
+# GATEWAY_GRPC_ADDR points the run-event pusher at the headless gateway-grpc
+# Service; IM_HTTP_URL points agent tool calls at the gateway HTTP Service.
+dispatch:
+  strategy: consistent_hash
+  heartbeat_interval: 10s
+  node_ttl: 30s
+
+agent_worker:
+  run_workers: 8
+  batch_run_workers: 2
+  run_timeout: 120s
+  lease: 180s
+  heartbeat: 45s
+  queued_poll: 0.2s
+  claim_batch_size: 16
+  disable_fair_scheduler: false
+  fair_heads_per_poll: 64
+  fair_runs_per_agent: 4
+  fair_starvation_threshold: 60s
+  queue_metrics_interval: 10s
+  sweep_interval: 30s
+  max_attempts: 5
+  dispatch_timeout: 10s
+  im_http_url: ""
+  bootstrap_agent_id: 1
+  bootstrap_bot_id: 0
+  bootstrap_owner_id: 0
+  bootstrap_name: "Nonoka Assistant"
+  bootstrap_instruction: "You are the Nonoka IM assistant. Use concise, helpful answers."
+  bootstrap_model: "deepseek-flash"
+
+observability:
+  health_addr: ":8090"
+  metrics_addr: ":8091"
+  otlp_traces_endpoint: ""
+
+search:
+  enabled: true
+  backend: mongo
+  url: ""
+  index: messages
+  timeout: 5s
+  max_content_bytes: 16384
+  relay_interval: 1s
+  relay_batch_size: 32

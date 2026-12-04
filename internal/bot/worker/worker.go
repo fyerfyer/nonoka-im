@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	botapp "github.com/fyerfyer/nonoka-im/internal/bot/app"
@@ -30,6 +31,7 @@ type Worker struct {
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
+	stopping atomic.Bool
 	wg       sync.WaitGroup
 }
 
@@ -71,6 +73,7 @@ func (w *Worker) Start(ctx context.Context) error {
 }
 
 func (w *Worker) Stop(ctx context.Context) error {
+	w.stopping.Store(true)
 	w.stopOnce.Do(func() {
 		if w.stopCh != nil {
 			close(w.stopCh)
@@ -91,6 +94,13 @@ func (w *Worker) Stop(ctx context.Context) error {
 		w.log().Warnf("bot worker shutdown timed out after %s", w.StopGrace)
 	}
 	return err
+}
+
+// Ready reports whether the Kafka consumer is connected and the worker is not
+// shutting down. The probe must fail as soon as Stop begins so a draining pod
+// leaves the service endpoints.
+func (w *Worker) Ready() bool {
+	return !w.stopping.Load() && w.Consumer != nil && w.Consumer.Ready()
 }
 
 // HandleEvent implements kafka.MessageHandler.

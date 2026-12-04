@@ -27,6 +27,12 @@ jobs:
         run: go mod tidy -diff
       - name: Validate compose configuration
         run: make compose-config
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Lint Helm chart
+        run: make k8s-lint
       - name: Verify generated Wire code
         run: make check-wire
       - name: Build container image

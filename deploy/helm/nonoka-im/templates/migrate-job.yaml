@@ -1,0 +1,74 @@
+{{- if .Values.migration.enabled }}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" "migrate") | fromYaml -}}
+{{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "migrate") | fromYaml) -}}
+{{- $podLabels := mergeOverwrite (dict) .Values.commonLabels (deepCopy $selector) -}}
+{{- $annotations := mergeOverwrite (dict) .Values.commonAnnotations .Values.migration.annotations -}}
+{{- $_ := set $annotations "helm.sh/hook" "pre-install,pre-upgrade" -}}
+{{- $_ := set $annotations "helm.sh/hook-weight" "0" -}}
+{{- $_ := set $annotations "helm.sh/hook-delete-policy" "before-hook-creation" -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "nonoka.fullname" . }}-migrate
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  annotations:
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  backoffLimit: {{ .Values.migration.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migration.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $podLabels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      # pre-install hooks run before the chart's ServiceAccount is created, so
+      # the migration job must not reference it. It only needs PostgreSQL and
+      # never talks to the Kubernetes API.
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "nonoka.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/nonoka-migrate"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: NONOKA_ENV
+              value: {{ .Values.nonokaEnv | quote }}
+            - name: DB_MIGRATE
+              value: "on"
+            {{- with .Values.data.postgres.dsn }}
+            - name: POSTGRES_DSN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.existingSecret .Values.extraEnvFrom }}
+          envFrom:
+            {{- with .Values.existingSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.migration.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

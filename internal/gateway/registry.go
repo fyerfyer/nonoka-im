@@ -39,8 +39,9 @@ type GatewayRegistry struct {
 	manager  *Manager
 	log      *log.Helper
 
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	wg       sync.WaitGroup
 
 	lastReconcile time.Time
 }
@@ -86,17 +87,36 @@ func (r *GatewayRegistry) StartHeartbeat() {
 }
 
 // Stop stops the heartbeat goroutine and removes this node from the registry.
+// It is safe to call more than once. The unregister write is bounded when the
+// caller did not supply a deadline so shutdown cannot hang on Redis.
 func (r *GatewayRegistry) Stop(ctx context.Context) {
-	close(r.stopCh)
-	r.wg.Wait()
-
-	// Remove this node from the registry
-	pipe := r.redis.Pipeline()
-	pipe.SRem(ctx, gatewayregistry.NodesKey, r.nodeID)
-	pipe.Del(ctx, gatewayregistry.NodeKey(r.nodeID))
-	if _, err := pipe.Exec(ctx); err != nil {
-		r.log.Warnf("failed to unregister node %s: %v", r.nodeID, err)
+	if r == nil {
+		return
 	}
+	r.stopOnce.Do(func() {
+		close(r.stopCh)
+		r.wg.Wait()
+
+		if r.redis == nil {
+			return
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+		}
+
+		// Remove this node from the registry.
+		pipe := r.redis.Pipeline()
+		pipe.SRem(ctx, gatewayregistry.NodesKey, r.nodeID)
+		pipe.Del(ctx, gatewayregistry.NodeKey(r.nodeID))
+		if _, err := pipe.Exec(ctx); err != nil {
+			r.log.Warnf("failed to unregister node %s: %v", r.nodeID, err)
+		}
+	})
 }
 
 // reportOnce writes the current node state to Redis.

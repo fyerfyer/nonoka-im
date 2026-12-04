@@ -37,6 +37,7 @@
 | [reports/2026-11-im-baseline.md](reports/2026-11-im-baseline.md) | 单 12 vCPU 宿主上的 P2P/group baseline；同时记录 non-durable lab profile 和 majority/`acks=all` cluster profile。适合看相对变化和瓶颈位置，不是生产容量。 |
 | [reports/2026-12-perf-gates.md](reports/2026-12-perf-gates.md) | 2026-12 的 `ack-50k`/`ack-100k` gate、post-hardening smoke、revalidation 和 cgroup 信息。 |
 | [reports/2026-12-agent-replica-matrix.md](reports/2026-12-agent-replica-matrix.md) | 干净的 2/4/8 agent-worker replica matrix；pre/post lag、queue-drain gate、counter-only delta、64 partitions。32 users @0.5 msg/s（16 offered/s）低于饱和，适合看延迟/隔离，不是容量上限。 |
+| [reports/2026-12-k8s-fault-drills.md](reports/2026-12-k8s-fault-drills.md) | kind 单节点 app-HA lab 的 gateway/msgworker Pod kill drill；ACK、Mongo 持久化、Kafka lag/DLQ 和浏览器重连证据，不是生产 HA 容量结论。 |
 | `test/loadtest/reports/` | 原始 JSON/CSV、`summary.md`、metrics/profile snapshots。文件内嵌环境信息；比较前先读。 |
 | [../archive/performance-report-2026-06.md](../archive/performance-report-2026-06.md) | 2026-06 单节点 baseline；已被 2026-11 报告取代，只作历史背景。 |
 | [../archive/agent-concurrency-2026-12.md](../archive/agent-concurrency-2026-12.md) | 历史 Agent queue/concurrency probe notes。 |

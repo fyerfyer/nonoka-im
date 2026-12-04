@@ -3,8 +3,11 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/authn"
@@ -15,6 +18,11 @@ import (
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
 	jwt5 "github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
+)
+
+var (
+	errGatewayDraining  = errors.New("gateway draining")
+	errRedisUnavailable = errors.New("redis unavailable")
 )
 
 const (
@@ -30,6 +38,7 @@ type SystemHTTP struct {
 	strategy   string
 	nodeTTL    time.Duration
 	authorizer authz.PlatformAuthorizer
+	draining   atomic.Bool
 }
 
 func NewSystemHTTP(redisClient redis.UniversalClient, dispatch *conf.Dispatch, authorizer authz.PlatformAuthorizer) *SystemHTTP {
@@ -84,19 +93,45 @@ func (s *SystemHTTP) Healthz(c khttp.Context) error {
 	return nil
 }
 
-// Readyz is a dependency-aware admission check. It intentionally does not
+// BeginDrain marks this gateway as shutting down. Readiness starts failing
+// immediately so the load balancer removes the node before its listeners stop.
+func (s *SystemHTTP) BeginDrain() {
+	if s == nil {
+		return
+	}
+	s.draining.Store(true)
+}
+
+// Ready is the dependency-aware admission check. It intentionally does not
 // look at connection count: a busy but healthy gateway must stay in the load
-// balancer, while a gateway that cannot reach Redis should be removed.
+// balancer, while a draining gateway or one that cannot reach Redis must be
+// removed.
+func (s *SystemHTTP) Ready(ctx context.Context) error {
+	if s == nil {
+		return errRedisUnavailable
+	}
+	if s.draining.Load() {
+		return errGatewayDraining
+	}
+	if s.redis == nil {
+		return errRedisUnavailable
+	}
+	if err := s.redis.Ping(ctx).Err(); err != nil {
+		return fmt.Errorf("%w: %v", errRedisUnavailable, err)
+	}
+	return nil
+}
+
+// Readyz exposes Ready over HTTP for Kubernetes-style probes.
 func (s *SystemHTTP) Readyz(c khttp.Context) error {
 	ctx, cancel := context.WithTimeout(c.Request().Context(), time.Second)
 	defer cancel()
-	if s.redis == nil || s.redis.Ping(ctx).Err() != nil {
-		c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if err := s.Ready(ctx); err != nil {
 		c.Response().WriteHeader(http.StatusServiceUnavailable)
-		_, _ = c.Response().Write([]byte("redis unavailable"))
+		_, _ = c.Response().Write([]byte(err.Error()))
 		return nil
 	}
-	c.Response().Header().Set("Content-Type", "text/plain; charset=utf-8")
 	c.Response().WriteHeader(http.StatusOK)
 	_, _ = c.Response().Write([]byte("ready"))
 	return nil

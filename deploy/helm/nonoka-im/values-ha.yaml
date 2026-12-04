@@ -1,0 +1,166 @@
+# HA-oriented overlay. It assumes external, production-grade dependencies and
+# a pre-created Secret named nonoka-im-secrets. Endpoints are deliberately not
+# hard-coded: put POSTGRES_DSN/MONGODB_URI/REDIS_ADDR/KAFKA_BROKERS in the
+# Secret, or override the non-secret `data` values.
+#
+# Replace the ingress host/TLS secret and provide the OpenFGA endpoint plus
+# pinned store/model ids through the existing Secret or explicit values before
+# applying this file to a real cluster.
+
+nonokaEnv: production
+
+openfga:
+  # Leave these empty so the existing Secret can supply the real endpoint and
+  # pinned ids. Set them explicitly only when OpenFGA is not in the Secret.
+  apiUrl: ""
+  autoBootstrap: false
+  storeId: ""
+  modelId: ""
+
+data:
+  kafka:
+    ensureTopics: false
+    strictPartitions: false
+    replicationFactor: 3
+
+gateway:
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: nonoka.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: nonoka-im-tls
+        hosts:
+          - nonoka.example.com
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+  # The chart template derives wss://nonoka.example.com/ws from the TLS entry.
+  publicUrl: ""
+
+msgworker:
+  replicas: 3
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 12
+    targetCPUUtilizationPercentage: 70
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+
+agentWorker:
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+
+botWorker:
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+
+config:
+  gateway:
+    gateway:
+      allowed_origins:
+        - https://nonoka.example.com
+      cors_origins:
+        - https://nonoka.example.com
+
+networkPolicy:
+  enabled: true
+  ingressController:
+    namespace: ingress-nginx
+    podSelector: {}
+  monitoring:
+    namespace: monitoring
+    podSelector: {}
+  egress:
+    allowAllEgress: false
+    dnsNamespace: kube-system
+    appNamespace: ""
+    # Private ranges cover typical cluster/VPC data services. Add the exact
+    # managed-service CIDRs for external PostgreSQL/Redis/MongoDB/Kafka/OpenFGA.
+    dataCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+    dataPorts:
+      - 5432
+      - 6379
+      - 27017
+      - 9092
+      - 8080
+    httpsCIDRs:
+      - 0.0.0.0/0
+    httpsPort: 443

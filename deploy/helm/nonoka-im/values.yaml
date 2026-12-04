@@ -1,0 +1,532 @@
+# Default values for the nonoka-im Helm chart.
+#
+# Safe defaults: one replica per workload, autoscaling / disruption budgets /
+# network policies / ingress disabled, and a single shared image. External
+# dependencies (PostgreSQL, Redis, MongoDB, Kafka, OpenFGA) are never installed
+# by this chart. Provide their endpoints through the existing Secret or the
+# non-secret `data` values below.
+
+nameOverride: ""
+fullnameOverride: ""
+# Used to build the in-cluster fallback GATEWAY_WS_ADDR when neither publicUrl
+# nor an Ingress host is configured.
+clusterDomain: cluster.local
+
+image:
+  # One image contains nonoka-im, msgworker, agent-worker, bot-worker and
+  # nonoka-migrate.
+  repository: nonoka-im
+  # Empty means Chart.appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Name of a pre-created Secret. It is consumed with envFrom on every workload
+# and on the migration Job. This chart never creates a Secret.
+existingSecret: nonoka-im-secrets
+
+serviceAccount:
+  create: true
+  # Empty means the fullname helper result.
+  name: ""
+  automountServiceAccountToken: false
+  annotations: {}
+
+# NONOKA_ENV=production makes the applications reject weak/demo secrets and
+# unsafe settings. Use "dev" only for an isolated lab.
+nonokaEnv: production
+logLevel: info
+
+openfga:
+  # OPENFGA_API_URL, store and model ids are non-secret endpoints. They may
+  # instead be supplied by the existing Secret (envFrom) if left empty here.
+  apiUrl: ""
+  # Production should pin a store/model and keep auto bootstrap disabled.
+  autoBootstrap: false
+  storeId: ""
+  modelId: ""
+  storeName: ""
+  # Optional lab override. Prefer putting OPENFGA_API_TOKEN in the Secret.
+  apiToken: ""
+
+observability:
+  # Production gateways refuse to start with unprotected pprof. Keep it off
+  # unless OBSERVABILITY_PPROF_TOKEN is supplied through the Secret.
+  pprofDisabled: true
+
+data:
+  # POSTGRES_DSN. Leave empty to take it from the existing Secret.
+  postgres:
+    dsn: ""
+  mongodb:
+    uri: ""
+    database: nonoka_im
+  redis:
+    # single | sentinel | cluster
+    mode: single
+    addr: ""
+    addrs: []
+    username: ""
+    password: ""
+    db: 0
+    masterName: ""
+  kafka:
+    brokers: ""
+    topic: im-messages
+    consumerGroup: msgworker-group
+    # Shared by msgworker and agent-worker topic bootstrap/validation.
+    ensureTopics: false
+    strictPartitions: false
+    replicationFactor: 3
+    # msgworker publishes agent trigger events to this topic.
+    agentEventsTopic: agent-events
+
+# Extra environment variables added to every workload. Use a list of normal
+# Kubernetes EnvVar objects (value / valueFrom).
+extraEnv: []
+extraEnvFrom: []
+
+# Extra labels/annotations applied to every object and pod template.
+commonLabels: {}
+commonAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  capabilities:
+    drop:
+      - ALL
+
+revisionHistoryLimit: 5
+
+migration:
+  # Runs as a pre-install/pre-upgrade Helm hook before the Deployments roll.
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  annotations: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+metrics:
+  enabled: true
+  # Adds prometheus.io/scrape, path and port pod annotations.
+  annotations: true
+  path: /metrics
+  serviceMonitor:
+    # Requires the Prometheus Operator CRDs.
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+    relabelings: []
+    metricRelabelings: []
+
+networkPolicy:
+  enabled: false
+  ingressController:
+    namespace: ingress-nginx
+    podSelector: {}
+  monitoring:
+    namespace: monitoring
+    podSelector: {}
+  egress:
+    # When true, only the DNS allow rule is rendered; every other egress is
+    # permitted. Intended for lab clusters or clusters with an external egress
+    # gateway.
+    allowAllEgress: false
+    dnsNamespace: kube-system
+    # Empty means the release namespace.
+    appNamespace: ""
+    # Additional CIDRs allowed to reach the shared data ports below. Populate
+    # this when PostgreSQL/Redis/MongoDB/Kafka/OpenFGA live outside the release
+    # namespace.
+    dataCIDRs: []
+    dataPorts:
+      - 5432
+      - 6379
+      - 27017
+      - 9092
+      - 8080
+    httpsCIDRs:
+      - 0.0.0.0/0
+    httpsPort: 443
+
+gateway:
+  replicas: 1
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 60
+  # preStop drain window before SIGTERM. The app also drains WebSockets and
+  # stops advertising itself during its own shutdown.
+  preStopSleepSeconds: 10
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  ports:
+    http: 8000
+    grpc: 9002
+    metrics: 8000
+  service:
+    type: ClusterIP
+    port: 8000
+    # Set only for NodePort/LoadBalancer. Kubernetes rejects an explicit
+    # nodePort on a ClusterIP Service.
+    nodePort: null
+    annotations: {}
+    externalTrafficPolicy: Cluster
+    loadBalancerIP: ""
+    loadBalancerSourceRanges: []
+    sessionAffinity: None
+  grpcService:
+    # Headless Service used by msgworker/agent-worker as a fallback dial target.
+    enabled: true
+    annotations: {}
+  # Complete public WebSocket URL, for example wss://im.example.com/ws.
+  # When empty it is derived from the first Ingress host (wss when TLS is
+  # configured, ws otherwise), then from the in-cluster Service DNS name.
+  publicUrl: ""
+  ingress:
+    enabled: false
+    className: nginx
+    annotations: {}
+    hosts:
+      - host: nonoka.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+  probes:
+    startup:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+      successThreshold: 1
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    # Used only when metrics is empty.
+    targetCPUUtilizationPercentage: 70
+    # Arbitrary autoscaling/v2 metrics, e.g. a custom gateway connection
+    # metric. When set, targetCPUUtilizationPercentage is ignored.
+    metrics: []
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+  extraEnv: []
+  extraEnvFrom: []
+
+msgworker:
+  replicas: 1
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 60
+  preStopSleepSeconds: 5
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  # msgworker serves /healthz, /readyz and /metrics from one listener.
+  ports:
+    metrics: 18001
+  # Empty means the chart's headless gateway-grpc Service.
+  gatewayGrpcAddr: ""
+  probes:
+    startup:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+      successThreshold: 1
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 12
+    targetCPUUtilizationPercentage: 70
+    metrics: []
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+  extraEnv: []
+  extraEnvFrom: []
+
+agentWorker:
+  replicas: 1
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 60
+  preStopSleepSeconds: 5
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  ports:
+    health: 8090
+    metrics: 8091
+  # Empty means the chart's gateway HTTP Service.
+  imHttpUrl: ""
+  # Empty means the chart's headless gateway-grpc Service.
+  gatewayGrpcAddr: ""
+  fakeRuntime:
+    enabled: false
+    delay: 150ms
+  kafka:
+    topic: agent-events
+    consumerGroup: nonoka-agent-worker
+    dlqTopic: agent-events-dlq
+    partitions: 64
+    workerCount: 64
+    ensureTopics: false
+    strictPartitions: false
+  probes:
+    startup:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+      successThreshold: 1
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+    metrics: []
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 1
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+  extraEnv: []
+  extraEnvFrom: []
+
+botWorker:
+  replicas: 1
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  terminationGracePeriodSeconds: 60
+  preStopSleepSeconds: 5
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  ports:
+    health: 8092
+    metrics: 8093
+  events:
+    topic: agent-events
+    consumerGroup: nonoka-bot-worker
+    dlqTopic: agent-events-dlq
+  deliveryWorkers: 8
+  webhook:
+    # Production should keep both false.
+    allowPrivate: false
+    allowInsecureHTTP: false
+  probes:
+    startup:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 30
+      successThreshold: 1
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+      successThreshold: 1
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+    metrics: []
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 1
+            periodSeconds: 60
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 120
+  extraEnv: []
+  extraEnvFrom: []
+
+# Deep YAML overrides merged over files/<component>.yaml. Keys are camelCase;
+# the rendered ConfigMap keys are gateway.yaml, msgworker.yaml,
+# agent-worker.yaml and bot-worker.yaml.
+config:
+  gateway: {}
+  msgworker: {}
+  agentWorker: {}
+  botWorker: {}

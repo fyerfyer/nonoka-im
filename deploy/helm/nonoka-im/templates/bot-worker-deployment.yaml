@@ -1,0 +1,168 @@
+{{- $component := "bot-worker" -}}
+{{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
+{{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" $component) | fromYaml) -}}
+{{- $podLabels := mergeOverwrite (dict) .Values.commonLabels .Values.botWorker.podLabels (deepCopy $selector) -}}
+{{- $annotations := mergeOverwrite (dict) .Values.commonAnnotations .Values.botWorker.podAnnotations -}}
+{{- $_ := set $annotations "checksum/config" (include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum) -}}
+{{- if and .Values.metrics.enabled .Values.metrics.annotations -}}
+{{- $_ := set $annotations "prometheus.io/scrape" "true" -}}
+{{- $_ := set $annotations "prometheus.io/path" .Values.metrics.path -}}
+{{- $_ := set $annotations "prometheus.io/port" (toString .Values.botWorker.ports.metrics) -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.botWorker.replicas }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  minReadySeconds: 10
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $podLabels | nindent 8 }}
+      annotations:
+        {{- toYaml $annotations | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "nonoka.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.botWorker.terminationGracePeriodSeconds }}
+      {{- with .Values.botWorker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.botWorker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.botWorker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.botWorker.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bot-worker
+          image: {{ include "nonoka.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/bot-worker"]
+          args: ["-conf", "/etc/nonoka/bot-worker/bot-worker.yaml"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.botWorker.ports.health }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.botWorker.ports.metrics }}
+              protocol: TCP
+          env:
+            {{- include "nonoka.commonEnv" . | nindent 12 }}
+            - name: BOT_PROBE_ADDR
+              value: ":{{ .Values.botWorker.ports.health }}"
+            - name: BOT_METRICS_ADDR
+              value: ":{{ .Values.botWorker.ports.metrics }}"
+            - name: BOT_EVENTS_TOPIC
+              value: {{ .Values.botWorker.events.topic | quote }}
+            - name: BOT_EVENTS_GROUP
+              value: {{ .Values.botWorker.events.consumerGroup | quote }}
+            {{- with .Values.botWorker.events.dlqTopic }}
+            - name: BOT_EVENTS_DLQ_TOPIC
+              value: {{ . | quote }}
+            {{- end }}
+            - name: BOT_DELIVERY_WORKERS
+              value: {{ .Values.botWorker.deliveryWorkers | quote }}
+            - name: BOT_WEBHOOK_ALLOW_PRIVATE
+              value: {{ .Values.botWorker.webhook.allowPrivate | quote }}
+            - name: BOT_WEBHOOK_ALLOW_INSECURE_HTTP
+              value: {{ .Values.botWorker.webhook.allowInsecureHTTP | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.botWorker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.botWorker.extraEnvFrom }}
+          envFrom:
+            {{- with .Values.existingSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.botWorker.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.botWorker.probes.startup.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.botWorker.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.botWorker.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.botWorker.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.botWorker.probes.startup.failureThreshold }}
+            successThreshold: {{ .Values.botWorker.probes.startup.successThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.botWorker.probes.liveness.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.botWorker.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.botWorker.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.botWorker.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.botWorker.probes.liveness.failureThreshold }}
+            successThreshold: {{ .Values.botWorker.probes.liveness.successThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.botWorker.probes.readiness.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.botWorker.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.botWorker.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.botWorker.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.botWorker.probes.readiness.failureThreshold }}
+            successThreshold: {{ .Values.botWorker.probes.readiness.successThreshold }}
+          {{- if gt (int .Values.botWorker.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ .Values.botWorker.preStopSleepSeconds }}"]
+          {{- end }}
+          resources:
+            {{- toYaml .Values.botWorker.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nonoka/bot-worker
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "nonoka.fullname" . }}-config
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,41 @@
+{{- if and .Values.metrics.enabled .Values.metrics.serviceMonitor.enabled }}
+{{- $sm := .Values.metrics.serviceMonitor -}}
+{{- $workloads := list
+  (dict "component" "gateway" "port" "http")
+  (dict "component" "msgworker" "port" "metrics")
+  (dict "component" "agent-worker" "port" "metrics")
+  (dict "component" "bot-worker" "port" "metrics")
+-}}
+{{- range $workloads }}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" .component) | fromYaml -}}
+{{- $labels := mergeOverwrite (dict) $.Values.commonLabels $sm.labels (include "nonoka.labels" (dict "root" $ "component" .component) | fromYaml) }}
+{{- printf "\n---\n" }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" .component) }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  endpoints:
+    - port: {{ .port }}
+      path: {{ $.Values.metrics.path }}
+      interval: {{ $sm.interval }}
+      scrapeTimeout: {{ $sm.scrapeTimeout }}
+      {{- with $sm.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $sm.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

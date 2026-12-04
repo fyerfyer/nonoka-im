@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 第一次运行项目 | [getting-started.md](getting-started.md) | [architecture.md](architecture.md) |
 | 参与开发 | [development.md](development.md) | [architecture.md](architecture.md)、[AGENTS.md](../AGENTS.md) |
-| 负责部署/运维 | [operations/README.md](operations/README.md) | [operations/deployment.md](operations/deployment.md)、[operations/observability.md](operations/observability.md) |
+| 负责部署/运维 | [operations/README.md](operations/README.md) | [operations/deployment.md](operations/deployment.md)、[operations/observability.md](operations/observability.md)、[operations/kubernetes.md](operations/kubernetes.md) |
 | 对接 API / SDK | [reference/README.md](reference/README.md) | [reference/http-api.md](reference/http-api.md)、[reference/websocket.md](reference/websocket.md) |
 | 理解内部设计 | [design/README.md](design/README.md) | [design/message-delivery.md](design/message-delivery.md)、[design/agent-runtime.md](design/agent-runtime.md) |
 | 做性能测试 | [benchmarks/README.md](benchmarks/README.md) | [benchmarks/perf-gates.md](benchmarks/perf-gates.md) |
@@ -45,6 +45,7 @@
 
 - [operations/README.md](operations/README.md) — 运维文档索引。
 - [operations/deployment.md](operations/deployment.md) — demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查。
+- [operations/kubernetes.md](operations/kubernetes.md) — Helm chart、kind app-HA lab、PDB/HPA/Ingress、fault drill 和 runbook。
 - [operations/observability.md](operations/observability.md) — health/ready、metrics、OTLP/Jaeger、告警、pprof、日志。
 - [operations/capacity.md](operations/capacity.md) — Kafka、MongoDB、PostgreSQL、Redis 的容量与扩缩容旋钮。
 - [operations/pgbouncer-sizing.md](operations/pgbouncer-sizing.md) — PostgreSQL 连接预算与 PgBouncer 公式。
@@ -81,6 +82,7 @@
 - [CHANGELOG.md](../CHANGELOG.md) — 版本变更记录。
 - [deploy/compose/README.md](../deploy/compose/README.md) — Compose 文件地图和拓扑选择。
 - [deploy/compose/KAFKA_HA.md](../deploy/compose/KAFKA_HA.md) — 3-broker Kafka HA lab。
+- [docs/operations/kubernetes.md](operations/kubernetes.md) — Kubernetes/Helm 与 kind app-HA lab。
 - [deploy/compose/postgres-ha.md](../deploy/compose/postgres-ha.md) — PostgreSQL HA / PgBouncer lab。
 - [deploy/compose/CLUSTER_BENCH.md](../deploy/compose/CLUSTER_BENCH.md) — Redis Cluster 压测栈。
 - [test/loadtest/README.md](../test/loadtest/README.md) — `bin/loadtest` 的完整使用说明。

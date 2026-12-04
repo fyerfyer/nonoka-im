@@ -1,0 +1,186 @@
+{{- $component := "agent-worker" -}}
+{{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
+{{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" $component) | fromYaml) -}}
+{{- $podLabels := mergeOverwrite (dict) .Values.commonLabels .Values.agentWorker.podLabels (deepCopy $selector) -}}
+{{- $annotations := mergeOverwrite (dict) .Values.commonAnnotations .Values.agentWorker.podAnnotations -}}
+{{- $_ := set $annotations "checksum/config" (include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum) -}}
+{{- if and .Values.metrics.enabled .Values.metrics.annotations -}}
+{{- $_ := set $annotations "prometheus.io/scrape" "true" -}}
+{{- $_ := set $annotations "prometheus.io/path" .Values.metrics.path -}}
+{{- $_ := set $annotations "prometheus.io/port" (toString .Values.agentWorker.ports.metrics) -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.agentWorker.replicas }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  minReadySeconds: 10
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $podLabels | nindent 8 }}
+      annotations:
+        {{- toYaml $annotations | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "nonoka.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.agentWorker.terminationGracePeriodSeconds }}
+      {{- with .Values.agentWorker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agentWorker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agentWorker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agentWorker.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent-worker
+          image: {{ include "nonoka.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/agent-worker"]
+          args: ["-conf", "/etc/nonoka/agent-worker/agent-worker.yaml"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.agentWorker.ports.health }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.agentWorker.ports.metrics }}
+              protocol: TCP
+          env:
+            {{- include "nonoka.commonEnv" . | nindent 12 }}
+            - name: AGENT_HEALTH_ADDR
+              value: ":{{ .Values.agentWorker.ports.health }}"
+            - name: AGENT_METRICS_ADDR
+              value: ":{{ .Values.agentWorker.ports.metrics }}"
+            - name: IM_HTTP_URL
+              {{- if .Values.agentWorker.imHttpUrl }}
+              value: {{ .Values.agentWorker.imHttpUrl | quote }}
+              {{- else }}
+              value: {{ printf "http://%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway")) .Values.gateway.ports.http | quote }}
+              {{- end }}
+            - name: GATEWAY_GRPC_ADDR
+              {{- if .Values.agentWorker.gatewayGrpcAddr }}
+              value: {{ .Values.agentWorker.gatewayGrpcAddr | quote }}
+              {{- else }}
+              value: {{ printf "%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway-grpc")) .Values.gateway.ports.grpc | quote }}
+              {{- end }}
+            - name: AGENT_EVENTS_TOPIC
+              value: {{ .Values.agentWorker.kafka.topic | quote }}
+            - name: AGENT_EVENTS_GROUP
+              value: {{ .Values.agentWorker.kafka.consumerGroup | quote }}
+            {{- with .Values.agentWorker.kafka.dlqTopic }}
+            - name: AGENT_EVENTS_DLQ_TOPIC
+              value: {{ . | quote }}
+            {{- end }}
+            - name: AGENT_EVENT_PARTITIONS
+              value: {{ .Values.agentWorker.kafka.partitions | quote }}
+            - name: AGENT_WORKERS
+              value: {{ .Values.agentWorker.kafka.workerCount | quote }}
+            - name: AGENT_KAFKA_ENSURE_TOPICS
+              value: {{ .Values.agentWorker.kafka.ensureTopics | quote }}
+            - name: AGENT_KAFKA_STRICT_PARTITIONS
+              value: {{ .Values.agentWorker.kafka.strictPartitions | quote }}
+            - name: AGENT_FAKE_RUNTIME
+              value: {{ .Values.agentWorker.fakeRuntime.enabled | quote }}
+            - name: AGENT_FAKE_RUNTIME_DELAY
+              value: {{ .Values.agentWorker.fakeRuntime.delay | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.agentWorker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.agentWorker.extraEnvFrom }}
+          envFrom:
+            {{- with .Values.existingSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.agentWorker.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.agentWorker.probes.startup.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.agentWorker.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agentWorker.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.agentWorker.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.agentWorker.probes.startup.failureThreshold }}
+            successThreshold: {{ .Values.agentWorker.probes.startup.successThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.agentWorker.probes.liveness.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.agentWorker.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agentWorker.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.agentWorker.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.agentWorker.probes.liveness.failureThreshold }}
+            successThreshold: {{ .Values.agentWorker.probes.liveness.successThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.agentWorker.probes.readiness.path }}
+              port: health
+            initialDelaySeconds: {{ .Values.agentWorker.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agentWorker.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.agentWorker.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.agentWorker.probes.readiness.failureThreshold }}
+            successThreshold: {{ .Values.agentWorker.probes.readiness.successThreshold }}
+          {{- if gt (int .Values.agentWorker.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ .Values.agentWorker.preStopSleepSeconds }}"]
+          {{- end }}
+          resources:
+            {{- toYaml .Values.agentWorker.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nonoka/agent-worker
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "nonoka.fullname" . }}-config
+        - name: tmp
+          emptyDir: {}

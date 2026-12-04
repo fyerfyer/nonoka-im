@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Shared `internal/envguard` production-secret validation used by `agent-worker`, `bot-worker` and `msgworker`; `NONOKA_ENV=production` now rejects published demo/weak values and missing required secrets for `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`, `BOT_SECRET_KEY` and `INTERNAL_PUSH_TOKEN`. Local/demo mode remains warning-only.
+- Kubernetes/Helm app-HA path: a dependency-free chart for gateway, msgworker, agent-worker and bot-worker with a pre-upgrade migration hook, drain-aware probes, PDB/HPA/NetworkPolicy/Ingress values, and single-node kind lab dependencies. `make k8s-lint`, `make k8s-kind-up` / `k8s-kind-down`, and gateway/msgworker pod-kill drills are documented in `docs/operations/kubernetes.md`; gateway readiness now fails while draining and the SDK loadtest reports automatic reconnects. The first kind run is recorded in `docs/benchmarks/reports/2026-12-k8s-fault-drills.md` (application-layer lab evidence only).
 - `make check-wire` plus a backend CI step that regenerates Wire and fails on `cmd/nonoka-im/wire_gen.go` drift, and a CI Docker build that exercises the repository `Dockerfile`.
 - OpenFGA readiness barriers (`openfga-ready` / `openfga-ready-test`) for the demo, scale and test Compose stacks; `make test-deps-up` now uses `docker compose up --wait` instead of a fixed sleep.
 - `CODE_OF_CONDUCT.md`, `docs/release.md` and `make vulncheck` for governance and manual release/security checks.

@@ -54,6 +54,7 @@ type Worker struct {
 	pools    []*runPool
 	cancel   context.CancelFunc
 	stopOnce sync.Once
+	stopping atomic.Bool
 	wg       sync.WaitGroup
 }
 
@@ -181,6 +182,7 @@ func newRunPool(class string, workers, queueSize int) *runPool {
 
 // Stop implements transport.Server.
 func (w *Worker) Stop(context.Context) error {
+	w.stopping.Store(true)
 	w.stopOnce.Do(func() {
 		if w.cancel != nil {
 			w.cancel()
@@ -210,11 +212,12 @@ func (w *Worker) Stop(context.Context) error {
 	return nil
 }
 
-// Ready reports whether the Kafka consumer has connected to the broker. It
-// deliberately uses Consumer.Ready (first successful fetch/metadata), not
-// Started: a process whose Kafka connection is down must not report ready.
+// Ready reports whether the Kafka consumer has connected to the broker and the
+// worker is not shutting down. It deliberately uses Consumer.Ready (first
+// successful fetch/metadata), not Started: a process whose Kafka connection is
+// down must not report ready.
 func (w *Worker) Ready() bool {
-	return w.Consumer != nil && w.Consumer.Ready()
+	return !w.stopping.Load() && w.Consumer != nil && w.Consumer.Ready()
 }
 
 func (w *Worker) withCancel(ctx context.Context) (context.Context, context.CancelFunc) {

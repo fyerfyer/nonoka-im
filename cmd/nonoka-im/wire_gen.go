@@ -187,7 +187,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	httpServer := server.NewHTTPServer(confServer, authService, dispatchService, serviceMessageService, userService, serviceConversationService, serviceGroupService, serviceFileService, agentHTTP, botHTTP, outboxAdminHTTP, systemHTTP, idempotency, webSocketServer, auth, gatewayConfig, authRateLimiter, logger, metrics)
 	gatewayURL := provideGatewayURL(dispatch, mainNodeID)
 	gatewayRegistry := provideGatewayRegistry(universalClient, mainNodeID, gatewayURL, gatewayGrpcAddr, gatewayRegistryConfig, manager, logger)
-	app := newApp(logger, grpcServer, httpServer, gatewayRegistry, peerBus, webSocketServer, heartbeatConfig, llmService, kafkaProducer)
+	app := newApp(logger, grpcServer, httpServer, gatewayRegistry, peerBus, webSocketServer, systemHTTP, heartbeatConfig, llmService, kafkaProducer)
 	return app, func() {
 		cleanup4()
 		cleanup3()
@@ -261,9 +261,12 @@ func provideNodeID() NodeID {
 type GatewayURL string
 
 // provideGatewayURL derives the WebSocket URL from environment or config.
+// GATEWAY_WS_ADDR always wins; the static dispatch list is only a fallback.
 func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID2 NodeID) GatewayURL {
+	if wsAddr := strings.TrimSpace(os.Getenv("GATEWAY_WS_ADDR")); wsAddr != "" {
+		return GatewayURL(wsAddr)
+	}
 	id2 := string(nodeID2)
-
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id2 && gw.GatewayUrl != "" {
@@ -272,23 +275,22 @@ func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID2 NodeID) GatewayURL {
 		}
 	}
 
-	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
-	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
 		return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
 	}
-	if wsAddr == "" {
-		wsAddr = "ws://localhost:8000/ws"
-	}
-	return GatewayURL(wsAddr)
+	return "ws://localhost:8000/ws"
 }
 
 // GatewayGrpcAddr is the gRPC endpoint advertised to other services (msgworker).
 type GatewayGrpcAddr string
 
 // provideGatewayGrpcAddr derives the gRPC address from environment or config.
+// GATEWAY_GRPC_ADDR always wins; the static list and server.grpc are fallbacks.
 func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server, nodeID2 NodeID) GatewayGrpcAddr {
+	if grpcAddr := strings.TrimSpace(os.Getenv("GATEWAY_GRPC_ADDR")); grpcAddr != "" {
+		return GatewayGrpcAddr(grpcAddr)
+	}
 	id2 := string(nodeID2)
-
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id2 && gw.GetGatewayGrpcAddr() != "" {
@@ -297,11 +299,11 @@ func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server
 		}
 	}
 
-	grpcAddr := os.Getenv("GATEWAY_GRPC_ADDR")
-	if grpcAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
-		return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
+	grpcAddr := ""
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 {
+		grpcAddr = dispatchConf.Gateways[0].GetGatewayGrpcAddr()
 	}
-	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil && serverConf.Grpc.Addr != "" {
+	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil {
 		grpcAddr = serverConf.Grpc.Addr
 	}
 	if grpcAddr == "" {

@@ -1,0 +1,14 @@
+# Single-node kind cluster for the Nonoka IM app-HA lab.
+#
+# The gateway Service is exposed as NodePort 30080; the extra port mapping makes
+# it reachable on the host as http://127.0.0.1:18000. This is a developer/lab
+# cluster only: there is no multi-node scheduling, no multi-AZ failure domain
+# and no durable storage.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 18000
+        protocol: TCP

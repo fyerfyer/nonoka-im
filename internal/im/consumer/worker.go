@@ -233,10 +233,10 @@ func (w *Worker) Stop(ctx context.Context) error {
 	return nil
 }
 
-// Ready reports whether the worker has started and its Kafka consumer has
-// connected (or already delivered a message).
+// Ready reports whether the worker has started, is not draining, and its Kafka
+// consumer has connected (or already delivered a message).
 func (w *Worker) Ready() bool {
-	return w.started.Load() && w.Consumer != nil && w.Consumer.Ready()
+	return !w.stopping.Load() && w.started.Load() && w.Consumer != nil && w.Consumer.Ready()
 }
 
 func (w *Worker) pushLoop(ctx context.Context, shard chan deliveryTask) {
