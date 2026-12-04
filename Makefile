@@ -225,6 +225,50 @@ compose-config:
 	echo "==> docker-compose.scale.yml (pgbouncer profile)"; \
 	docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
 
+K8S_CHART ?= deploy/helm/nonoka-im
+HELM ?= helm
+
+.PHONY: k8s-lint
+# lint/render the Helm chart with default, HA and kind values (requires helm)
+k8s-lint:
+	@command -v $(HELM) >/dev/null 2>&1 || { echo "$(HELM) not found in PATH; install Helm v3 first"; exit 1; }
+	@test -f $(K8S_CHART)/Chart.yaml || { echo "Helm chart not found at $(K8S_CHART); merge the k8s-helm change first"; exit 1; }
+	@test -f $(K8S_CHART)/values-ha.yaml || { echo "$(K8S_CHART)/values-ha.yaml is missing"; exit 1; }
+	@test -f $(K8S_CHART)/values-kind.yaml || { echo "$(K8S_CHART)/values-kind.yaml is missing"; exit 1; }
+	@echo "==> helm lint $(K8S_CHART) (defaults)"
+	@$(HELM) lint $(K8S_CHART)
+	@echo "==> helm lint $(K8S_CHART) (values-ha.yaml)"
+	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-ha.yaml
+	@echo "==> helm lint $(K8S_CHART) (values-kind.yaml)"
+	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-kind.yaml
+	@echo "==> helm template (defaults)"
+	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka >/dev/null
+	@echo "==> helm template (values-ha.yaml)"
+	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-ha.yaml >/dev/null
+	@echo "==> helm template (values-kind.yaml)"
+	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-kind.yaml >/dev/null
+
+.PHONY: k8s-kind-up
+# build/load the image and install the Helm chart on a single-node kind lab
+k8s-kind-up:
+	@./scripts/k8s-kind-up.sh
+
+.PHONY: k8s-kind-down
+# uninstall the kind lab (ARGS="--keep-cluster" or "--keep-namespace")
+k8s-kind-down:
+	@./scripts/k8s-kind-down.sh $(ARGS)
+
+.PHONY: k8s-fault-gateway
+# kill one gateway pod under SDK load and gate reconnects/ACK/Mongo persistence
+k8s-fault-gateway:
+	@./scripts/k8s-fault.sh gateway $(ARGS)
+
+.PHONY: k8s-fault-msgworker
+# kill one msgworker pod under load and gate Kafka lag, Mongo persistence and DLQ
+k8s-fault-msgworker:
+	@./scripts/k8s-fault.sh msgworker $(ARGS)
+
+
 .PHONY: demo
 # start the full demo stack (postgres / redis / mongo / kafka / openfga /
 # nonoka-im / msgworker / agent-worker / bot-worker / web); the agent worker stays idle

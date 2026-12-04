@@ -39,6 +39,7 @@ Nonoka IM 是一个用 Go 实现的即时通讯（IM）系统，采用**模块�
 - 官方 Web 客户端：Next.js 16 + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui，支持单聊、群聊、搜索、附件、Agent 流式回复、审批和管理台。
 - Go SDK：HTTP + WebSocket、资源模块、typed errors、幂等发送、批量发送、断线重连、gap 恢复和 RunStream。
 - Prometheus metrics、OTLP trace（demo 默认 Jaeger）、Kafka DLQ、Agent outbox/search backlog 告警规则。
+- Kubernetes/Helm app-HA 部署路径：gateway/msgworker 多副本、迁移 Job、探针排空、PDB/HPA/Ingress 和 kind fault-drill lab。
 
 ## 架构概览
 
@@ -91,7 +92,7 @@ Authorization: OpenFGA
 | 授权         | OpenFGA                                            |
 | Tracing      | OpenTelemetry / Jaeger                             |
 | 依赖注入     | Wire                                               |
-| 部署         | Docker / Docker Compose                            |
+| 部署         | Docker / Docker Compose / Kubernetes（Helm）       |
 | Web 客户端   | Next.js 16 + TypeScript + Tailwind CSS + shadcn/ui |
 
 ## 快速开始
@@ -116,6 +117,16 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
 在仓库根目录的 `.env` 设置 `DEEPSEEK_API_KEY` 后，Agent 才能调用模型。没有 key 时 IM 仍可正常使用，Agent 只会在运行时报告模型不可用。平台管理员通过 `AGENT_ADMIN_USER_IDS=<user-id>` 指定，注册用户后重启 `nonoka-im` 即可写入 OpenFGA `platform:global#admin`。
 
 更详细的本地开发、配置和故障排查见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/development.md](docs/development.md)。
+
+Kubernetes app-HA lab 使用单节点 kind + Helm chart：
+
+```bash
+make k8s-kind-up       # kind + 单节点依赖 + 2 个 gateway
+make k8s-fault-gateway # SDK 负载中删除一个 gateway Pod 并跑 gate
+make k8s-kind-down
+```
+
+完整说明见 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
 
 ## 项目结构
 
@@ -153,6 +164,8 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
 ├── examples/chatapp           # 完整聊天示例
 ├── web/app                    # 官方 Web 客户端（Next.js App Router）
 ├── deploy/compose             # Compose 拓扑（demo/scale/cluster/test）与部署参考
+├── deploy/helm/nonoka-im      # Kubernetes Helm chart（应用进程；不含数据库/Kafka）
+├── deploy/k8s                 # kind cluster 与 DEV/LAB ONLY 单节点依赖
 ├── configs                    # 运行配置
 ├── docs                       # 当前设计/运维文档；历史文档在 docs/archive/
 ├── test/integration           # 真实基础设施集成测试
@@ -174,6 +187,7 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
 | HTTP / WebSocket / Bot 协议 | [docs/reference/http-api.md](docs/reference/http-api.md)、[docs/reference/websocket.md](docs/reference/websocket.md)、[docs/reference/bot-protocol.md](docs/reference/bot-protocol.md) |
 | 配置 | [docs/reference/configuration.md](docs/reference/configuration.md) |
 | 部署 / 观测 / 容量 / 保留期 | [docs/operations/](docs/operations/) |
+| Kubernetes / HA lab | [docs/operations/kubernetes.md](docs/operations/kubernetes.md) |
 | 压测与报告 | [docs/benchmarks/README.md](docs/benchmarks/README.md) |
 | 历史方案 | [docs/archive/README.md](docs/archive/README.md) |
 
