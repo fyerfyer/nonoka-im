@@ -43,6 +43,12 @@ type RunBroadcaster struct {
 	// Redis INCR + gRPC round trip for every token chunk.
 	DeltaFlushInterval time.Duration
 
+	// lifecycle serializes terminal publishes against Close. Without it a
+	// publish that passed the closed check could observe the per-run closed
+	// flag set by Close and return nil, causing the caller to mark an undelivered
+	// terminal event as published.
+	lifecycle sync.RWMutex
+
 	mu    sync.Mutex
 	local map[uint64]uint64
 
@@ -91,6 +97,10 @@ func (b *RunBroadcaster) Publish(ctx context.Context, event RunEvent, recipients
 	if b == nil {
 		return nil
 	}
+	// Close takes the write lock, so a publish that passes the closed check is
+	// guaranteed to finish before the broadcaster can mark runs closed.
+	b.lifecycle.RLock()
+	defer b.lifecycle.RUnlock()
 	if b.isClosed() {
 		if event.Type.IsTerminal() {
 			// A terminal event must not be reported as published when the
@@ -120,6 +130,9 @@ func (b *RunBroadcaster) Publish(ctx context.Context, event RunEvent, recipients
 	rs.mu.Unlock()
 	if closed {
 		rs.publishMu.Unlock()
+		if event.Type.IsTerminal() && b.isClosed() {
+			return ErrBroadcasterClosed
+		}
 		return nil
 	}
 	b.flushPendingLocked(rs)
@@ -258,6 +271,10 @@ func (b *RunBroadcaster) Close() {
 	if b == nil {
 		return
 	}
+	// Wait for in-flight publishes so none can return nil after observing the
+	// per-run closed flag set below.
+	b.lifecycle.Lock()
+	defer b.lifecycle.Unlock()
 	b.streamMu.Lock()
 	if b.closed {
 		b.streamMu.Unlock()

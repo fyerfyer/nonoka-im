@@ -229,6 +229,54 @@ func TestRunBroadcasterRetriesTerminalAfterPublishFailure(t *testing.T) {
 	}
 }
 
+type blockingTransport struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (t *blockingTransport) PushRunEventsToUser(ctx context.Context, _ int64, _ []RunEvent) (int32, error) {
+	close(t.started)
+	select {
+	case <-t.release:
+		return 1, nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func TestRunBroadcasterCloseWaitsForTerminalPublish(t *testing.T) {
+	transport := &blockingTransport{started: make(chan struct{}), release: make(chan struct{})}
+	broadcaster := NewRunBroadcaster(NewMemoryRunEventStore(), transport, nil, nil)
+	publishDone := make(chan error, 1)
+	go func() {
+		publishDone <- broadcaster.Publish(context.Background(), RunEvent{RunID: 61, Type: RunCompleted}, []int64{1})
+	}()
+	select {
+	case <-transport.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("terminal publish never reached the transport")
+	}
+	closeDone := make(chan struct{})
+	go func() {
+		broadcaster.Close()
+		close(closeDone)
+	}()
+	select {
+	case <-closeDone:
+		t.Fatal("Close returned while a terminal publish was in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(transport.release)
+	if err := <-publishDone; err != nil {
+		t.Fatalf("terminal publish: %v", err)
+	}
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not finish after the terminal publish")
+	}
+}
+
 func TestRunBroadcasterTerminalAfterCloseReturnsError(t *testing.T) {
 	broadcaster := NewRunBroadcaster(NewMemoryRunEventStore(), &recordingTransport{}, nil, nil)
 	broadcaster.Close()
