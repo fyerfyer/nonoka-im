@@ -1,10 +1,8 @@
 # Agent 调度隔离与公平性
 
-Status: implemented (2026-12)
+> Status: implemented (2026-12)。Scope: `internal/agent/worker`、`internal/data/agent`、`cmd/agent-worker`。
 
-Scope: `internal/agent/worker`、`internal/data/agent`、`cmd/agent-worker`
-
-## 问题
+## 1. 问题
 
 旧的 `agent_runs` 只有一个全局 FIFO 候选窗口。一个 hot agent 可以把窗口全部占满：
 
@@ -14,7 +12,7 @@ Scope: `internal/agent/worker`、`internal/data/agent`、`cmd/agent-worker`
 
 本阶段只解决 Agent 子域的 noisy-neighbor 问题，不引入 tenant 实体、cell 路由或跨集群拓扑。
 
-## Run class
+## 2. Run class
 
 `agent_runs.run_class`：
 
@@ -26,12 +24,12 @@ Scope: `internal/agent/worker`、`internal/data/agent`、`cmd/agent-worker`
 ```yaml
 agent_worker:
   run_workers: 8
-  batch_run_workers: 2   # 0 关闭 batch pool
+  batch_run_workers: 2 # 0 关闭 batch pool
 ```
 
 batch pool 不占用 interactive worker。`AGENT_MAX_CONCURRENT_RUNS` 仍是 per-agent 总硬上限。
 
-## 公平队列
+## 3. 公平队列
 
 新增 `agent_queue_heads`：
 
@@ -58,7 +56,7 @@ agent_queue_heads(
 
 不使用 `PARTITION BY` 直接扫全部 queued 行：窗口函数会随 backlog 线性变慢，而且不能和 `FOR UPDATE` 同时使用。这里的窗口只覆盖 `heads × per_agent` 个候选。
 
-## 配置
+## 4. 配置
 
 ```yaml
 agent_worker:
@@ -70,7 +68,7 @@ agent_worker:
 
 `disable_fair_scheduler: true` 只用于回滚/诊断，会退回旧 FIFO。
 
-## 指标
+## 5. 指标
 
 - `nonoka_agent_queue_depth_by_class{class}` / `nonoka_agent_queue_oldest_age_seconds_by_class{class}`
 - `nonoka_agent_worker_active_runs{class}`
@@ -81,7 +79,7 @@ agent_worker:
 - `nonoka_agent_worker_agent_running{agent_id}`
 - `nonoka_agent_schedule_heads{class}`
 
-## 非目标
+## 6. 非目标
 
 - 不引入 `tenant_id`、tenant 级 quota 或加权 DRR；
 - 不新增公开的任意 prompt 异步提交 API；

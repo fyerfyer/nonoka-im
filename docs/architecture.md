@@ -1,25 +1,49 @@
-# nonoka-im Architecture
+# 架构
 
-> Status: current. This document describes the enforced package boundaries,
-> application types and lifecycle conventions. The code and architecture tests
-> are authoritative when this document drifts.
+> Status: current。本文描述当前 `main` 的进程拓扑、包边界和主流程；代码和 `test/architecture/architecture_test.go` 是最终事实来源。
 
-Module path: `github.com/fyerfyer/nonoka-im`.
+Module path: `github.com/fyerfyer/nonoka-im`。
 
-## 1. Bounded contexts
+## 1. 系统上下文
 
-| Context | Packages | Responsibility |
-| --- | --- | --- |
-| IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group,search}` | message persistence, sequencing, delivery, receipts, conversations, groups, search indexing, agent trigger outbox |
-| LLM | `internal/llm`, `internal/data/platform` | Direct OpenAI-compatible model catalog, provider key_ref resolution, runtime endpoint resolution |
-| Agent | `internal/agent/{domain,port,app,app/admin,adapters,bootstrap,context,credential,eino,executor,fakeruntime,maintenance,mcp,metrics,ratelimit,runtimecache,skills,skillspec,store,sweeper,tools,worker}` | agent configuration, run state machine, Eino runtime, capability presets/tool policies, approvals, MCP/Skill adapters |
-| Platform | `internal/data/{platform,bot}`, `internal/httpapi`, `internal/biz` | model/MCP/skill/bot registries, admin contracts; idempotency port in `biz` with HTTP middleware in `httpapi` |
-| Gateway | `internal/gateway`, `internal/gatewayregistry`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport adapters only |
-| Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics`, `internal/httpx`, `internal/alert`, `internal/logging`, `internal/topic` | Kafka, realtime push, IM integration ports, OpenFGA, metrics, HTTP clients, alerts, topic naming |
+```text
+Browser / Go SDK / External Bot
+        │ HTTP + WebSocket / signed webhook
+        ▼
+┌──────────────────────────────┐
+│ cmd/nonoka-im                │
+│  - HTTP / gRPC API           │
+│  - WebSocket Gateway         │
+│  - gRPC PushService          │
+└───────┬──────────────┬───────┘
+        │              │
+        │              └──────────────► Redis (sessions / routing / lease / replay)
+        ▼
+  Kafka im-messages
+        │
+        ▼
+┌──────────────────────────────┐       ┌──────────────────────┐
+│ cmd/msgworker                │       │ PostgreSQL           │
+│  - keyed ordered dispatch    │◄─────►│ users / conversations│
+│  - topic_seq / msg_id        │       │ agent runs / audit   │
+│  - MongoDB write + fan-out   │       └──────────────────────┘
+└───────┬──────────────┬───────┘
+        │              │
+        ▼              ▼
+   MongoDB        Gateway gRPC push
+ (messages/inbox)
 
-## 2. Application types
+Agent / bot path:
+IM mention/DM ──► Kafka agent-events ──► cmd/agent-worker (Eino + model_catalog)
+                                      └─► cmd/bot-worker (signed webhook delivery)
+Authorization: OpenFGA
+```
 
-| Binary | Kratos type | Transport | Registry |
+`cmd/nonoka-im` 与 `cmd/msgworker` 是 IM 主链路；`agent-worker`、`bot-worker` 使用独立 Kafka consumer group，可独立扩缩容。所有长运行进程提供 `/metrics`，job worker 还提供 `/healthz`、`/readyz`。
+
+## 2. 进程类型
+
+| Binary | Kratos 类型 | Transport | Registry |
 | --- | --- | --- | --- |
 | `cmd/nonoka-im` | `interface` / `service` | HTTP + gRPC + WebSocket | yes |
 | `cmd/msgworker` | `job` | Kafka consumer + probe server | no |
@@ -28,19 +52,27 @@ Module path: `github.com/fyerfyer/nonoka-im`.
 | `cmd/nonoka-migrate` / `authz-migrate` / `search-index` / `im-retention` | `task` | in-process one-shot | no |
 | `cmd/agent-bench` / `agent-load` / `mongo-bench` | developer tool | CLI benchmark/load generator | no |
 
-The job binaries are started with `kratos.New` and implement
-`transport.Server`:
+Job binary 用 `kratos.New` 启动，并实现 `transport.Server`：
 
-- `internal/im/consumer.Worker` — Kafka consumer, delivery pool, outbox relay.
-- `internal/agent/worker.Worker` — Kafka consumer, queued-run replay, executor
-  pool, sweeper.
-- `internal/bot/worker.Worker` — Kafka consumer and Webhook delivery loop.
-- `internal/server.ProbeServer` — `/healthz`, `/readyz`, `/metrics`.
+- `internal/im/consumer.Worker` — Kafka consumer、delivery pool、outbox relay。
+- `internal/agent/worker.Worker` — Kafka consumer、queued-run replay、executor pool、sweeper。
+- `internal/bot/worker.Worker` — Kafka consumer、Webhook delivery loop。
+- `internal/server.ProbeServer` — `/healthz`、`/readyz`、`/metrics`。
 
-Kafka consumer groups provide partition assignment and load balancing. Job
-applications do not register with a service registry.
+Kafka consumer group 本身提供分区分配和负载均衡；job 应用不注册 service registry。
 
-## 3. Dependency direction
+## 3. Bounded contexts
+
+| Context | Packages | Responsibility |
+| --- | --- | --- |
+| IM | `internal/im/{domain,app,storage/mongo,consumer,push,seq,group,search}` | 消息持久化、序列号、投递、回执、会话、群、搜索索引、Agent trigger outbox |
+| LLM | `internal/llm`, `internal/data/platform` | 扁平 model catalog、provider key_ref 解析、运行时 endpoint 解析 |
+| Agent | `internal/agent/{domain,port,app,app/admin,adapters,bootstrap,context,credential,eino,executor,fakeruntime,maintenance,mcp,metrics,ratelimit,runtimecache,skills,skillspec,store,sweeper,tools,worker}` | Agent 配置、run 状态机、Eino runtime、能力预设/工具策略、审批、MCP/Skill 适配器 |
+| Platform | `internal/data/{platform,bot}`, `internal/httpapi`, `internal/biz` | model/MCP/skill/bot registry、admin contract、幂等端口 |
+| Gateway | `internal/gateway`, `internal/gatewayregistry`, `internal/server`, `internal/service` | HTTP/gRPC/WebSocket transport 适配 |
+| Shared adapters | `internal/kafka`, `internal/realtime`, `internal/messaging`, `internal/authz`, `internal/metrics`, `internal/httpx`, `internal/alert`, `internal/logging`, `internal/topic` | Kafka、realtime push、IM 集成端口、OpenFGA、metrics、HTTP client、告警、topic 命名 |
+
+## 4. 依赖方向
 
 ```text
 cmd/*                  composition only
@@ -61,49 +93,32 @@ adapters:
   internal/messaging/*      -> contracts + adapters
 ```
 
-Forbidden dependencies are enforced by the declarative matrix in
-`test/architecture/architecture_test.go`. Rules are transitive unless marked
-direct; violations name the rule and the offending import path.
+禁止依赖由 `test/architecture/architecture_test.go` 的声明式矩阵强制检查；规则默认是传递依赖（transitive），违反时会打印规则和 import path。
 
-- `service` -> `data/*`, `im/{storage,consumer,push}`, `gateway`, agent runtime
-  adapters (`agent/eino`, `agent/mcp`, `agent/tools/builtin`), bot
-  delivery/stream adapters. Generated `api/*` protos are the service DTO layer
-  and are allowed.
-- `agent/app` (including `app/admin`) -> `agent/eino`, `data/*`, `im/storage`,
-  agent adapters (`agent/adapters`, `bootstrap`, `executor`, `worker`, `store`,
-  `runtimecache`), `agent/tools/builtin`, `agent/mcp`, `service`, `gateway`,
-  `httpapi`; generated API is forbidden as a direct import. The shared
-  `internal/realtime` RunEvent contract is allowed.
-- `im/app` -> `im/{storage,consumer,push}`, `data/*`, `authz`, `service`,
-  `gateway`, `httpapi`
-- `gateway` -> `data/*`, `im/storage`, `service`
-- `data/*` -> `httpapi`, `service`, `gateway`, generated `api/*`
-- `agent/domain`, `im/domain`, `bot/domain` -> gorm, MongoDB driver, Eino,
-  `net/http`, generated API, `data`, `service`, `gateway`, agent app/eino,
-  `im/storage`, `realtime`
-- `agent/port` -> gorm, MongoDB driver, Eino, `net/http`, generated API,
-  `data`, `agent/eino`, `service`
-- `realtime` shared contract -> `data/*`, `im/storage`, `service`, `gateway`
-- `internal/messaging` root -> storage/data adapters
-- `bot/app` -> data, bot adapters/delivery/stream, service, gorm, MongoDB driver
-- `internal/llm` -> `agent/eino`, `data`, `service`
-- `agent/skillspec` -> `agent/eino`, `data`, gorm, MongoDB driver, `net/http`
-- `agent/bootstrap` -> `data`; `data/agent` -> `data/im`
+- `service` -> `data/*`、`im/{storage,consumer,push}`、`gateway`、Agent runtime 适配器（`agent/eino`、`agent/mcp`、`agent/tools/builtin`）、bot delivery/stream 适配器。生成的 `api/*` proto 是 service DTO 层，允许 import。
+- `agent/app`（含 `app/admin`）-> `agent/eino`、`data/*`、`im/storage`、agent 适配器（`agent/adapters`、`bootstrap`、`executor`、`worker`、`store`、`runtimecache`）、`agent/tools/builtin`、`agent/mcp`、`service`、`gateway`、`httpapi`；生成的 API 不能直接 import。共享的 `internal/realtime` RunEvent contract 允许使用。
+- `im/app` -> `im/{storage,consumer,push}`、`data/*`、`authz`、`service`、`gateway`、`httpapi`。
+- `gateway` -> `data/*`、`im/storage`、`service`。
+- `data/*` -> `httpapi`、`service`、`gateway`、生成的 `api/*`。
+- `agent/domain`、`im/domain`、`bot/domain` -> gorm、MongoDB driver、Eino、`net/http`、生成的 API、`data`、`service`、`gateway`、agent app/eino、`im/storage`、`realtime`。
+- `agent/port` -> gorm、MongoDB driver、Eino、`net/http`、生成的 API、`data`、`agent/eino`、`service`。
+- `realtime` shared contract -> `data/*`、`im/storage`、`service`、`gateway`。
+- `internal/messaging` root -> storage/data adapters。
+- `bot/app` -> data、bot adapters/delivery/stream、service、gorm、MongoDB driver。
+- `internal/llm` -> `agent/eino`、`data`、`service`。
+- `agent/skillspec` -> `agent/eino`、`data`、gorm、MongoDB driver、`net/http`。
+- `agent/bootstrap` -> `data`；`data/agent` -> `data/im`。
 
-## 3.1 Topic authorization
+## 5. Topic 授权
 
-P2P and system topics have deterministic ACLs encoded in the topic name:
+P2P 和 system topic 的 ACL 直接编码在 topic 名里：
 
-- `p2p_<uid1>_<uid2>`: either participant may read/write.
-- `sys_<uid>`: only that user may read/write.
+- `p2p_<uid1>_<uid2>`：任一参与者可读写。
+- `sys_<uid>`：只有该用户可读写。
 
-`internal/topic.AuthorizeDirect` is the shared rule; `internal/authz` applies it
-before consulting OpenFGA. Group topics still use OpenFGA as the single source
-of truth for membership. Positive OpenFGA checks are cached briefly; writes
-through the application clear the cache. This keeps OpenFGA out of the P2P hot
-path without creating a second group ACL.
+`internal/topic.AuthorizeDirect` 是共享规则；`internal/authz` 在查询 OpenFGA 之前先应用它。群 topic 仍以 OpenFGA 为唯一事实来源。正向 OpenFGA 检查会短暂缓存；应用写操作会清缓存。这样 P2P 热路径不依赖 OpenFGA，同时不会产生第二套群 ACL。
 
-## 4. IM message flow
+## 6. IM 消息流
 
 ```text
 WS/HTTP -> im/app.MessageService.Send -> Kafka im-messages
@@ -114,125 +129,93 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
                               -> im/app.OutboxService -> Kafka agent-events
 ```
 
-- Mongo collection names and document shapes are unchanged from the previous
-  `internal/im/storage/mongo` implementation.
-- `domain.Message` is the boundary type; protobuf mapping happens in
-  `internal/im/consumer`, BSON mapping in `internal/im/storage/mongo`.
-- `messaging.MessageEvent` is the cross-service agent trigger contract.
-- `im/app` owns sequencing decisions, bot-trigger policy and conversation
-  fan-out; storage adapters only persist.
-- Kafka producer keys use `Murmur2Balancer`. FNV hashing of `p2p_*` keys
-  clustered most traffic onto a few partitions; Murmur2 distributes evenly
-  across the configured 12 partitions in demo/scale.
-- `im-messages` is keyed by topic for per-conversation persistence order.
-  `agent-events` is also keyed by topic (not event id): session ordering must
-  hold at dispatch time, even before all earlier runs exist in PostgreSQL.
-  A hot conversation therefore hashes to one dispatch lane; runs still execute
-  on independent worker pools.
-- The Kafka consumer uses `FetchMessage` plus an explicit commit only after
-  the handler succeeds or the message is safely in the DLQ. A failed commit
-  keeps the offsets pending; later batches must never implicitly skip them.
-- Topic sequence allocation uses a durable MongoDB per-topic allocator. A
-  single atomic pipeline update reserves the next sequence or batch; production
-  does not reuse a process-local range across Kafka rebalances, so a low cached
-  range cannot invert `topic_seq`. Redis `INCR` remains a fallback for tests and
-  small embedders only. On startup msgworker raises every `topic_seqs.max_seq`
-  to the highest persisted seq in `messages`, `inboxes` and `mention_inboxes`
-  before consuming, because the old backup only advanced at seq 1 and every
-  100 messages.
-- A terminal Agent run event is claimed in PostgreSQL
-  (`agent_runs.terminal_event_at`) before it is published and marked successful
-  in `agent_runs.terminal_event_published_at` after the broadcaster accepts
-  it. Gateway admin cancel/skip and the agent-worker finalizer/sweeper are
-  separate processes with separate broadcasters, so an in-memory stream flag
-  cannot deduplicate the shared Redis replay sequence. agent-worker
-  reconciles recent terminal rows without the success marker after the
-  one-minute claim lease expires.
-- Gateway receipt/read/recall packets use the Redis peer bus (`im:gateway:fanout`)
-  so a user connected to another gateway still receives them. Push worker
-  queues are sharded by topic to preserve per-conversation order.
-- Same-topic group messages can be drained into one internal
-  `PushService/BatchPushMessages` RPC. The gateway applies the message slice to
-  each recipient in order, so per-user `topic_seq` order is preserved without a
-  client protocol change. Pushers/gateways without the RPC fall back to
-  per-message `BatchPushToUsers`.
-- Group fan-out splits one batch recipient set into up to `group_fanout_lanes`
-  ordered lanes (default 4 for 1000 members); chunks remain sequential and a
-  user always maps to one lane, so per-user `topic_seq` order is preserved.
-  Batching is opportunistic (drain what is queued); there is no fill-wait knob.
-- Group ACKs are aggregated: they do not write one `delivery_status` row per
-  recipient/message, and at most one delivery receipt is emitted per
-  `(topic, topic_seq)` per gateway. P2P/system ACKs still update inbox rows.
-  Without this collapse, Web/SDK auto-ack turns a 1000-member group into O(N²)
-  receipt traffic and a log storm when the receipt worker pool saturates.
-- The agent trigger outbox is transactional with the message. The search
-  index outbox is derived data and is enqueued best-effort after commit; a
-  lost task can be rebuilt with `cmd/search-index`.
+关键不变量：
 
-## 4.1 Hardening invariants (2026-12)
+- `domain.Message` 是边界类型；protobuf 映射在 `internal/im/consumer`，BSON 映射在 `internal/im/storage/mongo`。
+- `im/app` 负责序列号决策、bot trigger 策略和 conversation fan-out；storage adapter 只持久化。
+- Kafka producer key 使用 `Murmur2Balancer`。`im-messages` 按 topic key，保证同一会话的持久化顺序。
+- `agent-events` 也按 topic key（不是 event id）：session ordering 必须在 dispatch 前成立；hot conversation 会落到一个 dispatch lane，但 run 仍在独立 worker pool 上执行。
+- Kafka consumer 使用 `FetchMessage`，只有 handler 成功或消息安全进入 DLQ 后才显式 commit。commit 失败会保留 offset，后续 batch 不能隐式跳过。
+- `topic_seq` 使用 MongoDB per-topic durable allocator。单条原子 pipeline update 预留下一个 seq 或 batch；生产不在 Kafka rebalance 后复用进程内 range。Redis `INCR` 只是测试/小规模嵌入的 fallback。msgworker 启动时会先把 `topic_seqs.max_seq` 抬到 `messages`、`inboxes`、`mention_inboxes` 的最高持久化 seq，再开始消费。
+- 同 topic 的群消息可以 drain 成一个内部 `PushService/BatchPushMessages` RPC。Gateway 按顺序把 message slice 应用到每个 recipient，因此 per-user `topic_seq` 顺序不变。
+- 群 fan-out 把一批 recipient 拆成最多 `group_fanout_lanes` 条有序 lane（1000 人默认 4 条）；chunk 内顺序执行，用户固定映射到一条 lane。
+- 群 ACK 会聚合：不会为每个 recipient/message 写一行 `delivery_status`，每个 gateway 每个 `(topic, topic_seq)` 最多发一个 delivery receipt。P2P/system ACK 仍更新 inbox。
+- Agent trigger outbox 与消息写入同事务。Search index outbox 是派生数据，commit 后 best-effort 入队；丢失的任务可以用 `cmd/search-index` 重建。
 
-- Duplicate `client_msg_id` writes are read-repaired to one canonical
-  `msg_id/topic_seq`; a changed payload is a conflict, not an idempotent retry.
-  Duplicates emit a receipt-only repair, never a second recipient fan-out.
-- Conversation unread is a count of stored messages, not a sequence
-  subtraction. Read receipts use a CAS read cursor shared by HTTP and WS.
-- Kafka transient dependency errors retry until recovery; only poison messages
-  are dead-lettered. A DLQ replayer handles transient entries and parks entries
-  that exceed its replay budget.
-- Agent-outbox publishing is per-topic FIFO via a head row/state document; claim
-  is a single indexed update, not a per-row `$lookup`.
-- Snowflake ID generation fails closed before the Redis node lease can expire.
-- Gateway WebSocket connections, msgworker background loops and job processes
-  have bounded shutdown paths.
+更细的消息语义见 [design/message-delivery.md](design/message-delivery.md) 和 [design/hot-group-fanout.md](design/hot-group-fanout.md)。
 
-## 5. Messaging seam
+## 7. Agent 消息流
 
 ```text
-internal/messaging/            DTOs + ports only
-internal/messaging/im/         adapters over IM application services
-internal/messaging/mongo/      attachment adapter over the IM file store
-internal/messaging/httpclient/ internal HTTP reply sender
-internal/messaging/kafka/      agent-event publisher
+IM mention/DM
+  -> im outbox -> Kafka agent-events (key=topic)
+  -> agent-worker consumer
+       -> 批量落 queued run (agent_runs)
+       -> interactive / batch worker pool
+       -> ClaimRunsWithQuota (FOR UPDATE SKIP LOCKED + attempt fence)
+       -> Eino runtime + model_catalog + tools/MCP/Skills
+       -> approval / checkpoint resume (if needed)
+       -> final answer via internal HTTP -> IM message
+       -> run events -> Gateway stream lane -> client
 ```
 
-Agent tools depend on `messaging.Reader`, `messaging.FileReader` and
-`messaging.OutboxAdmin`, never on the IM storage implementation.
+关键点：
 
-## 6. Configuration and lifecycle
+- `agent_runs.run_class` 决定 interactive 或 batch pool；batch pool 不占 interactive worker。
+- replay 使用 `agent_queue_heads` 做 per-agent 公平轮转；`disable_fair_scheduler: true` 只用于回滚/诊断。
+- stale running run 由单 leader sweeper 回收；所有终态写入带 attempt fence。
+- 写类 MCP 工具会中断为审批卡片（`MSG_TYPE_AGENT_CARD`），审批后从 PostgreSQL checkpoint 恢复。
+- run 事件通过 `port.StreamEvent` → `realtime.RunEvent` → Gateway `CMD_AGENT_RUN_EVENT_BATCH`；Redis 保存每个 run 最近 500 条事件（15m TTL）供 `GET /v1/agent-runs/{id}/events?afterSeq=` 重连回放。
+- 非 delta 事件落 `agent_run_steps`；回答来源落 `agent_run_citations`。
+- `model_catalog` 是扁平表；provider key 只存在于进程环境，API 只返回 `key_ref` / `key_configured`。
 
-- Job processes (msgworker, agent-worker, bot-worker) use Kratos `config` with a
-  `-conf` flag and `internal/conf`.
-- `configs/agent-worker.yaml` uses the same `Bootstrap` schema as the gateway.
-- Environment variables only override YAML values and inject secrets.
-  `LOG_LEVEL` defaults to `info`; debug logging at gateway/msgworker fan-out
-  rates is intentionally opt-in.
-- `NONOKA_ENV=production` enables fail-closed secret validation in the gateway
-  and in `agent-worker` / `bot-worker` / `msgworker` (`internal/envguard`).
-- Compose topologies run a one-shot `migrate` service before any app process
-  and set `DB_MIGRATE=off` on application replicas. This prevents concurrent
-  goose/`CREATE INDEX CONCURRENTLY` races during cold starts and rollouts.
-- `/healthz` is liveness; `/readyz` checks the Kafka consumer's first read and
-  PostgreSQL/MongoDB ping; `/metrics` exposes Prometheus.
-- All Gateway `PushService` gRPC methods require `INTERNAL_PUSH_TOKEN` (sent by
-  MsgWorker/AgentWorker). The gRPC port is an internal control-plane surface
-  and must not be exposed publicly; an empty token is allowed only for local
-  development and logs a warning at startup.
+更细的 run 生命周期、审批和工具策略见 [design/agent-runtime.md](design/agent-runtime.md)；调度公平性见 [design/agent-scheduling.md](design/agent-scheduling.md)。
 
-## 7. Current state
+## 8. External Bot 消息流
 
-- IM code lives under `internal/im/...`; the old `internal/msgworker` package is gone.
-- Agent code is split into `domain`, `port`, `app`, `app/admin`, `adapters`,
-  `bootstrap`, `context`, `credential`, `eino`, `executor`, `fakeruntime`,
-  `maintenance`, `mcp`, `metrics`, `ratelimit`, `runtimecache`, `skills`,
-  `skillspec`, `store`, `sweeper`, `tools` and `worker`.
-- The platform uses a flat, curated `model_catalog` with direct OpenAI-compatible
-  endpoints; there is no separate LLM gateway in the repository.
-- Self-service MCP (Streamable HTTP discovery, per-user credentials, SSRF guard,
-  health checks, shared review) and versioned Skills are implemented. OAuth is
-  intentionally deferred.
-- Agent run events use the stream lane and a bounded Redis replay buffer;
-  non-delta events are persisted in `agent_run_steps`.
-- External bots use the signed webhook protocol in `docs/bot-protocol.md` and the
-  reference SDK in `pkg/botsdk`.
-- New API/storage code must follow the dependency rules above; do not reintroduce
-  transport -> storage shortcuts.
+```text
+IM mention/DM
+  -> Kafka agent-events
+  -> bot-worker
+       -> 解析外部 bot / mention / DM
+       -> bot_deliveries (PostgreSQL, idempotent)
+       -> signed webhook POST (Standard Webhooks)
+       -> retry / cleanup
+```
+
+外部 bot 的运行时 API、Webhook 签名、重试和 stream 协议见 [reference/bot-protocol.md](reference/bot-protocol.md)。Webhook 和 MCP 私网访问默认拒绝，需要显式开启。
+
+## 9. 存储职责
+
+| 存储 | 权威数据 |
+| --- | --- |
+| PostgreSQL | users、auth、conversations、agent runs/approvals/usage/audit、外部 bot 投递、幂等键 |
+| Redis | refresh token、session/routing、gateway heartbeat、Snowflake node lease、push retry queue、Agent run replay、可选 seq fallback |
+| MongoDB | messages、inboxes、mentions、topic sequence floors、IM files、search index outbox、agent trigger outbox |
+| Kafka | `im-messages`、`agent-events` 及其 DLQ / parked topic |
+| OpenFGA | 群成员、Agent 分享、平台管理员等授权关系 |
+
+Redis 不是消息的 durable store；MongoDB 才是消息正文、inbox 和 topic sequence floor 的权威来源。Redis 丢失后客户端需要重新认证，但不会丢已持久化消息。
+
+## 10. 配置、生命周期与可观测性
+
+- job 进程（msgworker、agent-worker、bot-worker）使用 Kratos config + `-conf` + `internal/conf`。
+- `configs/agent-worker.yaml` 和 gateway 共用 `Bootstrap` schema；环境变量只覆盖 YAML 和注入 secret。
+- `NONOKA_ENV=production` 启用 fail-closed secret 校验（`internal/envguard`）；demo/弱 secret 会拒绝启动。
+- Compose 拓扑先跑一次性 `migrate` service，应用副本设置 `DB_MIGRATE=off`，避免并发 goose / `CREATE INDEX CONCURRENTLY` 竞争。
+- `/healthz` 是 liveness；`/readyz` 检查 Kafka consumer 首次读取和 PostgreSQL/MongoDB ping；`/metrics` 暴露 Prometheus。
+- Gateway `PushService` gRPC 方法要求 `INTERNAL_PUSH_TOKEN`；gRPC 端口是内部控制面，不能公开暴露。
+- Gateway WebSocket 连接、msgworker background loop 和 job 进程都有 bounded shutdown 路径。
+
+## 11. 新代码放哪里
+
+| 要加的东西    | 放哪里                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------- |
+| 新 HTTP API   | `api/...proto` → `make api` → `internal/service` → `internal/biz`/`app` → `internal/data` |
+| 新 Agent 工具 | `internal/agent/tools/catalog` + `internal/agent/tools/builtin`（或 `mcp`）               |
+| 新 Agent 策略 | `internal/agent/domain`（纯规则）或 `internal/agent/app`（编排）                          |
+| 新 Kafka job  | `internal/<domain>/{app,consumer,worker}`；`cmd/<job>` 只装配                             |
+| 新存储        | `internal/data/<domain>` 的 row model + mapper；domain 保持无 tag                         |
+| 新搜索后端    | 实现 `internal/im/app.SearchIndex`，在 composition root 替换 provider                     |
+
+完整边界规则和测试要求见 [AGENTS.md](../AGENTS.md)。

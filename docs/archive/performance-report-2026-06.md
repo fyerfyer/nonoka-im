@@ -1,6 +1,6 @@
 # Nonoka IM 压力测试报告（2026-06，历史存档）
 
-> 本报告已从 `test/loadtest/` 移入 `docs/history/`；数据仅代表 2026-06 的单节点实验，当前基线见 `test/loadtest/PERFORMANCE_REPORT_2026-11.md`。
+> Status: archived。数据仅代表 2026-06 的单节点实验，不代表当前代码。当前报告索引见 [../benchmarks/README.md](../benchmarks/README.md)，2026-11 baseline 见 [../benchmarks/reports/2026-11-im-baseline.md](../benchmarks/reports/2026-11-im-baseline.md)。
 
 > 测试时间：2026-06-15  
 > 测试环境：Docker Compose（`docker-compose.test.yml`）单节点  
@@ -15,14 +15,14 @@
 
 ## 2. 测试环境
 
-| 组件 | 版本/配置 | 端口 |
-|------|----------|------|
-| Gateway (nonoka-im) | Kratos HTTP/gRPC + WebSocket | 18000/19000 |
-| MsgWorker | segmentio/kafka-go + MongoDB + Redis 路由 | 18001 (metrics) |
-| PostgreSQL | 15（bitnami） | 5433 |
-| Redis | 7（bitnami） | 6380 |
-| MongoDB | 7（bitnami） | 27018 |
-| Kafka + ZooKeeper | bitnami | 9092 |
+| 组件                | 版本/配置                                 | 端口            |
+| ------------------- | ----------------------------------------- | --------------- |
+| Gateway (nonoka-im) | Kratos HTTP/gRPC + WebSocket              | 18000/19000     |
+| MsgWorker           | segmentio/kafka-go + MongoDB + Redis 路由 | 18001 (metrics) |
+| PostgreSQL          | 15（bitnami）                             | 5433            |
+| Redis               | 7（bitnami）                              | 6380            |
+| MongoDB             | 7（bitnami）                              | 27018           |
+| Kafka + ZooKeeper   | bitnami                                   | 9092            |
 
 - 宿主机：12 核 / 16 GB
 - Kafka Topic：`im-messages`，单分区
@@ -54,7 +54,7 @@
 ### 5.1 梯度压测（1 msg/s / 用户）
 
 | 并发用户 | 发送速率 (msg/s) | 成功连接 | ACK 率 | 推送到达 | ACK 延迟 P99 (ms) | 回执延迟 P99 (ms) |
-|---------|-----------------|---------|-------|---------|------------------|------------------|
+| --- | --- | --- | --- | --- | --- | --- |
 | 50 | ~55 | 50/50 | 90.9% | 100% | 113.8 | 602.3 |
 | 100 | ~108 | 100/100 | 93.7% | 100% | 108.9 | 918.9 |
 | 150 | ~161 | 150/150 | 91.6% | 100% | 112.1 | 1009.9 |
@@ -69,19 +69,19 @@
 
 ### 5.2 高吞吐压测（100 用户 × 5 msg/s）
 
-| 指标 | 数值 |
-|------|------|
-| 发送速率 | ~545 msg/s |
-| ACK 率 | ~91% |
-| 推送到达（客户端侧） | 显著下降 |
-| ACK 延迟 P99 | ~54 ms |
+| 指标                 | 数值       |
+| -------------------- | ---------- |
+| 发送速率             | ~545 msg/s |
+| ACK 率               | ~91%       |
+| 推送到达（客户端侧） | 显著下降   |
+| ACK 延迟 P99         | ~54 ms     |
 
 结论：当每个用户的发送速率提高后，客户端读循环难以同时处理 ACK + NOTIFY + SEND_RECEIPT，导致客户端侧统计失真。服务端仍能将消息全部处理。
 
 ## 6. 服务端延迟分解（来自 Prometheus）
 
 | 阶段 | 观测指标 | 典型延迟 | 备注 |
-|------|---------|---------|------|
+| --- | --- | --- | --- |
 | Gateway Publish（客户端 → Kafka ACK） | `nonoka_gateway_publish_latency_seconds` | P99 < 128 ms | 含 Kafka 生产同步等待 |
 | MsgWorker 处理（消费 → MongoDB → 推送） | `nonoka_msgworker_processing_latency_seconds` | P99 < 64 ms | 含 gRPC push |
 | MsgWorker → Gateway gRPC | `nonoka_msgworker_grpc_push_latency_seconds` | P99 < 12.8 ms |  |
@@ -97,12 +97,12 @@
 
 测试期间容器资源未出现饱和：
 
-| 容器 | CPU | 内存 |
-|------|-----|------|
-| Kafka | ~1% | 865 MB |
-| MongoDB | ~0.7% | 348 MB |
-| Redis | ~8.7% | 69 MB |
-| PostgreSQL | ~0% | 51 MB |
+| 容器       | CPU   | 内存   |
+| ---------- | ----- | ------ |
+| Kafka      | ~1%   | 865 MB |
+| MongoDB    | ~0.7% | 348 MB |
+| Redis      | ~8.7% | 69 MB  |
+| PostgreSQL | ~0%   | 51 MB  |
 
 Redis 8.7% 的 CPU 占比最高，与 MsgWorker 路由（`HGetAll`、`SMembers`、`ZAdd`）的 CPU profile 结果一致。
 
@@ -171,4 +171,4 @@ Redis 8.7% 的 CPU 占比最高，与 MsgWorker 路由（`HGetAll`、`SMembers`�
 - 压测工具：`test/loadtest/main.go`
 - 测试配置：`configs/loadtest/config.yaml`
 - 指标与 profile：`test/loadtest/reports/`
-- 测试报告：`docs/history/performance-report-2026-06.md`
+- 测试报告：`docs/archive/performance-report-2026-06.md`

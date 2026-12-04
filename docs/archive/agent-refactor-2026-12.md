@@ -1,9 +1,7 @@
 # AGENT_REFACTOR — Agent 高并发与横向扩展
 
-> Historical document. It records a past refactor plan and may not match the
-> current code. See [`docs/history/README.md`](README.md).
+> Status: archived (2026-12)。这是一份历史重构计划，不代表当前代码。当前架构见 [../architecture.md](../architecture.md)，Agent 运行时见 [../design/agent-runtime.md](../design/agent-runtime.md)。索引见 [README.md](README.md)。
 
-Status: living document  
 Last updated: 2026-12-02  
 Scope: `cmd/agent-worker`、`internal/agent`、`internal/realtime`、`internal/gateway`、`internal/llm`、`pkg/sdk`、`pkg/botsdk`、Kafka / PostgreSQL / Redis / OpenFGA / MCP 相关部署
 
@@ -283,7 +281,7 @@ Kafka consumer group 的并行度上限是 partition 数：
 
 ### P0-4 PostgreSQL 历史数据治理
 
-状态：已完成基础能力。`DeleteExpiredTerminalRuns` / `DeleteUsageEventsBefore` / `ReconcileUsageDaily` + maintenance leader + 可选 NDJSON.gz 归档；分区仍按 `docs/agent-retention.md` 的阈值后置。
+状态：已完成基础能力。`DeleteExpiredTerminalRuns` / `DeleteUsageEventsBefore` / `ReconcileUsageDaily` + maintenance leader + 可选 NDJSON.gz 归档；分区仍按 `docs/operations/retention.md` 的阈值后置。
 
 现状：
 
@@ -382,6 +380,7 @@ sum(service replicas × max_open_conns) + admin reserve < PG max_connections
 ```
 
 或全部走 PgBouncer，按 PgBouncer 的 pool 配置核算；
+
 - 压测 claim / enqueue / usage 写入下的连接等待。
 
 验收：
@@ -538,7 +537,7 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 - claim 后递减 head 计数并推进 LRU；即使因 per-agent cap 未 claim 到也推进，避免饱和 agent 挡路；
 - 维护任务周期修复 head 计数；
 - 旧 FIFO 保留为 `disable_fair_scheduler: true` 的回滚路径；
-- 设计细节见 `docs/agent-scheduling.md`。
+- 设计细节见 `docs/design/agent-scheduling.md`。
 
 ### 6.3 Cell-based 多集群：暂缓
 
@@ -631,7 +630,7 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 - OpenFGA：cache 配置化、容量上限、Redis 跨副本失效、Prometheus collector。
 - MCP：全局/每 server 并发 semaphore + per-server circuit breaker + metrics。
 - Provider：每 provider+baseURL+model 并发上限、最终 429/5xx circuit breaker、`Retry-After` 冷却；Eino 重试仍关闭。
-- Retention：终态 run 默认 180 天、usage ledger 365 天；支持 dry-run、NDJSON.gz 归档、usage 对账；分区阈值和 DDL 见 `docs/agent-retention.md`。
+- Retention：终态 run 默认 180 天、usage ledger 365 天；支持 dry-run、NDJSON.gz 归档、usage 对账；分区阈值和 DDL 见 `docs/operations/retention.md`。
 - PgBouncer：`make db-budget` 核算连接预算；gateway/agent-worker 暴露 `sql.DBStats` pool 指标。
 - Bot SDK：`pkg/botsdk` 默认 tuned transport、可配置 retry/backoff、Stream stats、Webhook `MaxInFlight`；`pkg/sdk` 修复 heartbeat（seq 0）被 RunStream 去重丢弃的问题。
 - Bench：hot-agent c32 usage 从约 360/s、p99 502ms 提升到约 737/s、p99 264ms（本机 PostgreSQL，包含一次 flush，非生产 SLA）。
@@ -658,11 +657,11 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 
 本地压测记录（2026-12-02，32 users @ 1 msg/s/user，64 partitions，fake runtime 150ms）：
 
-| replicas | completed/s | send p50 | e2e p50 | 说明 |
-| ---: | ---: | ---: | ---: | --- |
-| 2 | 24.7 | 679ms | 24.4s | 全部 run 最终完成 |
-| 4 | 27.2 | 611ms | 29.2s | 全部 run 最终完成 |
-| 8 | 26.5 | 646ms | 29.3s | 19 个 terminal event 未在 cooldown 内收到 |
+| replicas | completed/s | send p50 | e2e p50 | 说明                                      |
+| -------: | ----------: | -------: | ------: | ----------------------------------------- |
+|        2 |        24.7 |    679ms |   24.4s | 全部 run 最终完成                         |
+|        4 |        27.2 |    611ms |   29.2s | 全部 run 最终完成                         |
+|        8 |        26.5 |    646ms |   29.3s | 19 个 terminal event 未在 cooldown 内收到 |
 
 原始报告目录 `test/loadtest/reports/agent-matrix-20261202-190945/` 因 2/4/8 组合未 drain、指标口径不对，已在发布清理中删除；干净矩阵见 `test/loadtest/reports/agent-matrix-20261203-060930/`。
 
@@ -693,16 +692,16 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 
 ## 9. 压测矩阵
 
-| 场景 | 目的 |
-| --- | --- |
+| 场景                                          | 目的                                |
+| --------------------------------------------- | ----------------------------------- |
 | 1 / 2 / 4 / 8 agent-worker 副本，fake runtime | claim 分布、queue drain、无重复 run |
-| 64 / 128 Kafka partitions | 副本扩展上限 |
-| 1000 sessions，单 hot agent | per-agent 锁与配额上限 |
-| 10k sessions，多 agents | 接近线性扩展 |
-| 4 / 8 gateway | GatewayRouter 后 push 放大是否消失 |
-| Redis Cluster | Lua / hash tag / replay |
-| provider fake 429 / 5xx | 退避与重试 |
-| 真实 DeepSeek 10–20 runs | provider smoke，不烧大量 token |
+| 64 / 128 Kafka partitions                     | 副本扩展上限                        |
+| 1000 sessions，单 hot agent                   | per-agent 锁与配额上限              |
+| 10k sessions，多 agents                       | 接近线性扩展                        |
+| 4 / 8 gateway                                 | GatewayRouter 后 push 放大是否消失  |
+| Redis Cluster                                 | Lua / hash tag / replay             |
+| provider fake 429 / 5xx                       | 退避与重试                          |
+| 真实 DeepSeek 10–20 runs                      | provider smoke，不烧大量 token      |
 
 ---
 
@@ -900,10 +899,10 @@ Phase 3 不追求完整多租户/多集群。当前项目没有 tenant 实体，
 - `scripts/agent-replica-bench.sh`
 - `scripts/db-budget.sh`
 - `docs/agent-concurrency-2026-12.md`
-- `docs/agent-retention.md`
-- `docs/agent-scheduling.md`
-- `docs/agent-loadtest.md`
-- `docs/pgbouncer-sizing.md`
+- `docs/operations/retention.md`
+- `docs/design/agent-scheduling.md`
+- `docs/benchmarks/agent-loadtest.md`
+- `docs/operations/pgbouncer-sizing.md`
 - `AGENT_REFACTOR.md`
 
 ---

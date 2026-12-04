@@ -25,9 +25,10 @@ data:
     topic: "agent-events"
     consumer_group: "nonoka-agent-worker"
     dlq_topic: "agent-events-dlq"
-    # agent-events is partitioned for the target worker replica count. The
-    # event ID key spreads a hot conversation across partitions; keep the keyed
-    # worker pool at least as wide as the partition count.
+    # agent-events is partitioned for the target worker replica count. Events
+    # are keyed by topic (not event ID) so one conversation stays ordered at
+    # dispatch time; keep the keyed worker pool at least as wide as the
+    # partition count.
     partitions: 64
     worker_count: 64
     max_retries: 2

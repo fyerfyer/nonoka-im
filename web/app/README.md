@@ -4,15 +4,15 @@
 
 ## 技术栈
 
-| 维度 | 选择 |
-|------|------|
-| 框架 | Next.js 16 (App Router) |
-| 语言 | TypeScript |
-| 样式 | Tailwind CSS 4 |
-| 组件库 | shadcn/ui + @base-ui/react |
-| 状态管理 | Zustand |
-| 实时通信 | 原生 WebSocket + protobufjs |
-| 字体 | Inter (next/font/google) + 中文系统字体回退 |
+| 维度     | 选择                                        |
+| -------- | ------------------------------------------- |
+| 框架     | Next.js 16 (App Router)                     |
+| 语言     | TypeScript                                  |
+| 样式     | Tailwind CSS 4                              |
+| 组件库   | shadcn/ui + @base-ui/react                  |
+| 状态管理 | Zustand                                     |
+| 实时通信 | 原生 WebSocket + protobufjs                 |
+| 字体     | Inter (next/font/google) + 中文系统字体回退 |
 
 ## 目录结构
 

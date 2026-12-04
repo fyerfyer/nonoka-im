@@ -10,7 +10,7 @@
 - [ ] Relevant integration tests pass against `docker-compose.test.yml`
 - [ ] Frontend: `pnpm lint`, `pnpm exec tsc --noEmit`, `pnpm build` (if touched)
 - [ ] API/proto or config changes regenerated with `make api` / `make config` / `make generate`
-- [ ] Docs updated for behavior, configuration or deployment changes
+- [ ] Docs updated for behavior, configuration or deployment changes (`make docs-check` passes)
 
 ## Notes
 

@@ -2,7 +2,7 @@
 //
 // It provides a typed HTTP client, a Standard Webhooks-compatible handler and
 // a streaming reply helper. It intentionally depends only on the public HTTP
-// contract in docs/bot-protocol.md.
+// contract in docs/reference/bot-protocol.md.
 package botsdk
 
 import (

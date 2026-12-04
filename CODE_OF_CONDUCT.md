@@ -2,15 +2,9 @@
 
 ## Our pledge
 
-We as members, contributors, and leaders pledge to make participation in the
-Nonoka IM community a harassment-free experience for everyone, regardless of
-age, body size, visible or invisible disability, ethnicity, sex
-characteristics, gender identity and expression, level of experience,
-education, socio-economic status, nationality, personal appearance, race,
-religion, or sexual identity and orientation.
+We as members, contributors, and leaders pledge to make participation in the Nonoka IM community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, religion, or sexual identity and orientation.
 
-We pledge to act and interact in ways that contribute to an open, welcoming,
-diverse, inclusive, and healthy community.
+We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and healthy community.
 
 ## Our standards
 
@@ -19,53 +13,33 @@ Examples of behavior that contributes to a positive environment:
 - demonstrating empathy and kindness toward other people;
 - being respectful of differing opinions, viewpoints, and experiences;
 - giving and gracefully accepting constructive feedback;
-- accepting responsibility and apologizing to those affected by our mistakes,
-  and learning from the experience;
-- focusing on what is best not just for us as individuals, but for the overall
-  community.
+- accepting responsibility and apologizing to those affected by our mistakes, and learning from the experience;
+- focusing on what is best not just for us as individuals, but for the overall community.
 
 Examples of unacceptable behavior:
 
-- the use of sexualized language or imagery, and sexual attention or advances
-  of any kind;
-- trolling, insulting or derogatory comments, and personal or political
-  attacks;
+- the use of sexualized language or imagery, and sexual attention or advances of any kind;
+- trolling, insulting or derogatory comments, and personal or political attacks;
 - public or private harassment;
-- publishing others' private information, such as a physical or email address,
-  without their explicit permission;
-- other conduct which could reasonably be considered inappropriate in a
-  professional setting.
+- publishing others' private information, such as a physical or email address, without their explicit permission;
+- other conduct which could reasonably be considered inappropriate in a professional setting.
 
 ## Enforcement responsibilities
 
-Project maintainers are responsible for clarifying and enforcing acceptable
-behavior and will take appropriate and fair corrective action in response to
-any behavior they deem inappropriate, threatening, offensive, or harmful.
-Maintainers may remove, edit, or reject comments, commits, code, issues, and
-other contributions that are not aligned with this Code of Conduct.
+Project maintainers are responsible for clarifying and enforcing acceptable behavior and will take appropriate and fair corrective action in response to any behavior they deem inappropriate, threatening, offensive, or harmful. Maintainers may remove, edit, or reject comments, commits, code, issues, and other contributions that are not aligned with this Code of Conduct.
 
 ## Scope
 
-This Code of Conduct applies within all project spaces (repository, issues,
-pull requests, discussions, chat, and events), and also applies when an
-individual is officially representing the project in public spaces.
+This Code of Conduct applies within all project spaces (repository, issues, pull requests, discussions, chat, and events), and also applies when an individual is officially representing the project in public spaces.
 
 ## Reporting and enforcement
 
-Report abusive, harassing, or otherwise unacceptable behavior privately to the
-maintainers through the repository profile or a GitHub Security Advisory if you
-need a confidential channel. Do not open a public issue containing personal or
-sensitive details.
+Report abusive, harassing, or otherwise unacceptable behavior privately to the maintainers through the repository profile or a GitHub Security Advisory if you need a confidential channel. Do not open a public issue containing personal or sensitive details.
 
-All reports will be reviewed and investigated promptly and fairly. Maintainers
-will respect the privacy and security of the reporter. Enforcement may range
-from a private warning to a temporary or permanent ban from project spaces,
-depending on the severity and repetition of the behavior.
+All reports will be reviewed and investigated promptly and fairly. Maintainers will respect the privacy and security of the reporter. Enforcement may range from a private warning to a temporary or permanent ban from project spaces, depending on the severity and repetition of the behavior.
 
 ## Attribution
 
-This Code of Conduct is adapted from the [Contributor Covenant][homepage],
-version 2.1, available at
-<https://www.contributor-covenant.org/version/2/1/code_of_conduct/>.
+This Code of Conduct is adapted from the [Contributor Covenant][homepage], version 2.1, available at <https://www.contributor-covenant.org/version/2/1/code_of_conduct/>.
 
 [homepage]: https://www.contributor-covenant.org

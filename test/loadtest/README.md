@@ -1,18 +1,12 @@
 # Load test harness (`bin/loadtest`)
 
-WebSocket load generator for Nonoka IM. It registers/logs in users over HTTP,
-connects them to one or more gateways, sends messages in a ring at a fixed
-per-user rate, and reports ACK / push / send-receipt counts and latencies.
+> 文档索引见 [`docs/benchmarks/im-loadtest.md`](../../docs/benchmarks/im-loadtest.md) 和 [`docs/benchmarks/README.md`](../../docs/benchmarks/README.md)。本文是 harness 的完整使用说明。
 
-By default sends use a **smooth absolute-deadline scheduler**: each user's first
-send is spread across one interval using a global phase
-(`phase = interval * originalTokenIndex / totalUsers`) and missed ticks are
-skipped instead of bursted. Use `-smooth=false` only to reproduce the legacy
-per-user ticker for comparison.
+WebSocket load generator for Nonoka IM. It registers/logs in users over HTTP, connects them to one or more gateways, sends messages in a ring at a fixed per-user rate, and reports ACK / push / send-receipt counts and latencies.
 
-Group runs can be split across multiple processes with `-shard-index` /
-`-shard-count` and a shared `-group-topic`; see
-[Multi-process group runs](#multi-process-group-runs).
+By default sends use a **smooth absolute-deadline scheduler**: each user's first send is spread across one interval using a global phase (`phase = interval * originalTokenIndex / totalUsers`) and missed ticks are skipped instead of bursted. Use `-smooth=false` only to reproduce the legacy per-user ticker for comparison.
+
+Group runs can be split across multiple processes with `-shard-index` / `-shard-count` and a shared `-group-topic`; see [Multi-process group runs](#multi-process-group-runs).
 
 Two client implementations are available:
 
@@ -31,8 +25,7 @@ make loadtest
 
 ## Local binary prerequisites
 
-When running the binaries directly (not via `make demo`), both the Gateway and
-MsgWorker must use the same internal token; the Gateway fails closed otherwise:
+When running the binaries directly (not via `make demo`), both the Gateway and MsgWorker must use the same internal token; the Gateway fails closed otherwise:
 
 ```bash
 export INTERNAL_PUSH_TOKEN=loadtest-internal
@@ -43,16 +36,11 @@ export OPENFGA_API_TOKEN=nonoka-openfga-test-key
 export OPENFGA_AUTO_BOOTSTRAP=true
 ```
 
-Start `make test-deps-up`, create `im-messages` (or set
-`KAFKA_ENSURE_TOPICS=true` on the msgworker), and start the Gateway before the
-MsgWorker. The loadtest config already ignores Mongo replica-set discovery with
-`directConnection=true`.
+Start `make test-deps-up`, create `im-messages` (or set `KAFKA_ENSURE_TOPICS=true` on the msgworker), and start the Gateway before the MsgWorker. The loadtest config already ignores Mongo replica-set discovery with `directConnection=true`.
 
 ## Quick start (tokens separate from measurement)
 
-bcrypt and login are CPU-heavy. Register once with `-setup-only`, then run the
-load test with `-tokens-file` so setup work does not contend with the gateway /
-msgworker during the measured window.
+bcrypt and login are CPU-heavy. Register once with `-setup-only`, then run the load test with `-tokens-file` so setup work does not contend with the gateway / msgworker during the measured window.
 
 ```bash
 # 1. Register/login 100 users and save userID,token pairs (no WebSocket/load).
@@ -74,22 +62,13 @@ msgworker during the measured window.
 
 ## Multi-process group runs
 
-A single process becomes CPU/connection bound before a large group saturates the
-server. Split the token pool into shards that all send into **one** group:
+A single process becomes CPU/connection bound before a large group saturates the server. Split the token pool into shards that all send into **one** group:
 
-1. `-group-setup` creates a group from every user in `-tokens-file`, writes the
-   topic to `-group-topic-out`, and exits without opening a WebSocket. Use a
-   token file with exactly the intended `-users` pairs; the wrapper script trims
-   a larger cached pool to a scenario-local file automatically.
-2. Each shard runs with the full `-users` count plus `-shard-index i
-   -shard-count N`. It selects tokens by original index
-   (`poolIndex % N == i`), so scheduler phases interleave globally.
-3. Every shard passes the same `-group-topic`; only the coordinator creates the
-   group. `-chat-mode p2p` with `-shard-count > 1` is rejected.
+1. `-group-setup` creates a group from every user in `-tokens-file`, writes the topic to `-group-topic-out`, and exits without opening a WebSocket. Use a token file with exactly the intended `-users` pairs; the wrapper script trims a larger cached pool to a scenario-local file automatically.
+2. Each shard runs with the full `-users` count plus `-shard-index i -shard-count N`. It selects tokens by original index (`poolIndex % N == i`), so scheduler phases interleave globally.
+3. Every shard passes the same `-group-topic`; only the coordinator creates the group. `-chat-mode p2p` with `-shard-count > 1` is rejected.
 
-The reproducible wrapper builds `bin/loadtest` if needed, sets up tokens once,
-creates the group, waits for Kafka lag 0 (when Kafka is discoverable), launches
-all shards concurrently, and prints a per-shard plus `jq` aggregate summary:
+The reproducible wrapper builds `bin/loadtest` if needed, sets up tokens once, creates the group, waits for Kafka lag 0 (when Kafka is discoverable), launches all shards concurrently, and prints a per-shard plus `jq` aggregate summary:
 
 ```bash
 ./scripts/loadtest-group.sh
@@ -102,11 +81,7 @@ USERS=1000 RATE=0.05 DURATION=60s SHARDS=4 REQUIRE_LAG_ZERO=1 \
   ./scripts/loadtest-group.sh
 ```
 
-Environment overrides include `USERS`, `RATE`, `DURATION`, `SHARDS`, `OUT_DIR`,
-`BASE_URL`, `WS_URL`/`GATEWAYS`, `SHARD_CONCURRENCY` (concurrent connects per
-shard), `SKIP_SETUP`, `SMOOTH=0`, `GROUP_TOPIC`, and the Kafka lag-gate
-variables documented at the top of the script. The script never starts or stops
-containers.
+Environment overrides include `USERS`, `RATE`, `DURATION`, `SHARDS`, `OUT_DIR`, `BASE_URL`, `WS_URL`/`GATEWAYS`, `SHARD_CONCURRENCY` (concurrent connects per shard), `SKIP_SETUP`, `SMOOTH=0`, `GROUP_TOPIC`, and the Kafka lag-gate variables documented at the top of the script. The script never starts or stops containers.
 
 Manual equivalent:
 
@@ -128,32 +103,20 @@ done
 wait
 ```
 
-Run the shards concurrently, not one after another: each report covers only its
-own measured window and its own users.
+Run the shards concurrently, not one after another: each report covers only its own measured window and its own users.
 
-`scripts/loadtest-group.sh` writes one JSON report per shard plus
-`aggregate.json`. The aggregate sums counters, computes latency means weighted
-by sample count, and reports p95/p99 as the **maximum shard p95/p99** (a
-conservative upper bound, not a merged percentile). Push counters are summed
-per-process and still only cover each process's own `client_msg_id`s.
+`scripts/loadtest-group.sh` writes one JSON report per shard plus `aggregate.json`. The aggregate sums counters, computes latency means weighted by sample count, and reports p95/p99 as the **maximum shard p95/p99** (a conservative upper bound, not a merged percentile). Push counters are summed per-process and still only cover each process's own `client_msg_id`s.
 
-`-tokens-out` also works on a normal run: after the registration/login phase
-the generated pairs are written before any WebSocket connects, so a failed
-connect does not lose the users. `-tokens-file` entries are copied to
-`-tokens-out` when both are set (useful for normalizing/trimming a pool).
+`-tokens-out` also works on a normal run: after the registration/login phase the generated pairs are written before any WebSocket connects, so a failed connect does not lose the users. `-tokens-file` entries are copied to `-tokens-out` when both are set (useful for normalizing/trimming a pool).
 
-Tokens are written atomically with mode `0600`. Blank lines and lines starting
-with `#` are ignored. Each run registers fresh usernames (timestamped), so
-`-setup-only` can be re-run at any time. **JWT TTL is 3600s in the demo/test
-configs** — regenerate the token file if it is older than an hour, otherwise
-connections fail auth.
+Tokens are written atomically with mode `0600`. Blank lines and lines starting with `#` are ignored. Each run registers fresh usernames (timestamped), so `-setup-only` can be re-run at any time. **JWT TTL is 3600s in the demo/test configs** — regenerate the token file if it is older than an hour, otherwise connections fail auth.
 
 ## Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-mode` | `raw` | `raw` or `sdk`. |
-| `-chat-mode` | `p2p` | `p2p` (ring: user *i* → user *i+1*) or `group` (one group with all active users). |
+| `-chat-mode` | `p2p` | `p2p` (ring: user _i_ → user _i+1_) or `group` (one group with all active users). |
 | `-base-url` | `http://127.0.0.1:8000` | HTTP API used for auth and group creation. |
 | `-ws-url` | `ws://127.0.0.1:8000/ws` | Single WebSocket gateway. |
 | `-gateways` | empty | Comma-separated gateway URLs, round-robined per user; overrides `-ws-url`. |
@@ -190,31 +153,15 @@ phase_i = interval * originalTokenIndex_i / totalUsers
 send at phase_i, phase_i + interval, phase_i + 2*interval, ...
 ```
 
-This spreads first sends across one full interval instead of synchronizing every
-client on the same ticker boundary. Each shard keeps the original token index,
-so phases interleave across processes even when the local shard arrays are
-re-indexed. If a client falls behind by one interval or more, the missed ticks
-are skipped (`skipped_ticks` in the report) rather than sent in a catch-up
-burst.
+This spreads first sends across one full interval instead of synchronizing every client on the same ticker boundary. Each shard keeps the original token index, so phases interleave across processes even when the local shard arrays are re-indexed. If a client falls behind by one interval or more, the missed ticks are skipped (`skipped_ticks` in the report) rather than sent in a catch-up burst.
 
-`-smooth=false` uses one `time.Ticker` per user, exactly like the old harness:
-first send after a full interval, all clients phase-aligned, no skipping. Use it
-only for comparison. At long intervals (for example 1000 users at
-0.05 msg/s = 20s interval), the old ticker could produce zero or one send per
-user in a short window, so those runs measured ticker alignment rather than
-sustained throughput. **Prior reports from that pattern (e.g. 1000 users @
-0.05 msg/s over 20s) are not valid group-throughput results; rerun them with
-smooth scheduling or `scripts/loadtest-group.sh`.**
+`-smooth=false` uses one `time.Ticker` per user, exactly like the old harness: first send after a full interval, all clients phase-aligned, no skipping. Use it only for comparison. At long intervals (for example 1000 users at 0.05 msg/s = 20s interval), the old ticker could produce zero or one send per user in a short window, so those runs measured ticker alignment rather than sustained throughput. **Prior reports from that pattern (e.g. 1000 users @ 0.05 msg/s over 20s) are not valid group-throughput results; rerun them with smooth scheduling or `scripts/loadtest-group.sh`.**
 
-`expected_sends`, `sent_deficit`, `skipped_ticks`, and `scheduler_lag_ms` in the
-JSON report make pacing health explicit. A small deficit is normal at window
-boundaries; a large deficit with high scheduler lag means the generator itself
-could not keep up.
+`expected_sends`, `sent_deficit`, `skipped_ticks`, and `scheduler_lag_ms` in the JSON report make pacing health explicit. A small deficit is normal at window boundaries; a large deficit with high scheduler lag means the generator itself could not keep up.
 
 ## Clean-run procedure
 
-Docker services are **not** started by the harness or the baseline script.
-Start the stack first and verify it is reachable:
+Docker services are **not** started by the harness or the baseline script. Start the stack first and verify it is reachable:
 
 ```bash
 make demo
@@ -224,8 +171,7 @@ curl -sS -o /dev/null http://127.0.0.1:8000/metrics   # gateway is up
 
 For each baseline (restart between configurations if you are comparing them):
 
-1. **Restart msgworker** so per-process caches and in-flight batches are
-   cleared:
+1. **Restart msgworker** so per-process caches and in-flight batches are cleared:
 
    ```bash
    docker compose -f docker-compose.yml restart msgworker
@@ -247,28 +193,17 @@ For each baseline (restart between configurations if you are comparing them):
      --describe --group msgworker-group
    ```
 
-   Every partition must show `LAG 0`. Do not start a measured run while lag is
-   rising. (A never-used cluster may report "group not found"; that is
-   effectively zero — start a short warmup first if you want a definite
-   reading.)
+   Every partition must show `LAG 0`. Do not start a measured run while lag is rising. (A never-used cluster may report "group not found"; that is effectively zero — start a short warmup first if you want a definite reading.)
 
 3. **Set up tokens once** (per user count) with `-setup-only` as shown above.
 
-4. **Run the load test** with `-cooldown 10s` for 300+ users so late receipts
-   and pushes are drained before the report. Compare runs only when the
-   `Post-Cooldown Drain` deltas are small.
+4. **Run the load test** with `-cooldown 10s` for 300+ users so late receipts and pushes are drained before the report. Compare runs only when the `Post-Cooldown Drain` deltas are small.
 
-5. **Repeat the same configuration 3 times.** Each repetition: restart
-   msgworker, confirm lag 0, let the cluster drain/cooldown, then run. Report the
-   median (and spread) of the three runs, not a single sample.
+5. **Repeat the same configuration 3 times.** Each repetition: restart msgworker, confirm lag 0, let the cluster drain/cooldown, then run. Report the median (and spread) of the three runs, not a single sample.
 
-For multi-process group runs, `scripts/loadtest-group.sh` performs the Kafka
-lag wait itself when a Kafka container is discoverable and supports
-`REQUIRE_LAG_ZERO=1` (fail instead of warning after `LAG_WAIT_TIMEOUT`). It does
-not restart msgworker or start containers; do that part explicitly.
+For multi-process group runs, `scripts/loadtest-group.sh` performs the Kafka lag wait itself when a Kafka container is discoverable and supports `REQUIRE_LAG_ZERO=1` (fail instead of warning after `LAG_WAIT_TIMEOUT`). It does not restart msgworker or start containers; do that part explicitly.
 
-For two gateways (for example `configs/loadtest/config.yaml`, ports 18000 /
-18002):
+For two gateways (for example `configs/loadtest/config.yaml`, ports 18000 / 18002):
 
 ```bash
 ./bin/loadtest -users 300 \
@@ -286,27 +221,18 @@ BASE_URL=http://127.0.0.1:18000 WS_URL=ws://127.0.0.1:18000/ws \
 
 ## Auto-ACK load
 
-Real Web and Go SDK clients auto-ACK every delivered message. Raw mode does not
-by default, so throughput runs without `-auto-ack` understate receipt-path
-cost. Use `-auto-ack` when measuring delivery receipts, Mongo delivery-status
-writes, or gateway receipt-worker saturation.
+Real Web and Go SDK clients auto-ACK every delivered message. Raw mode does not by default, so throughput runs without `-auto-ack` understate receipt-path cost. Use `-auto-ack` when measuring delivery receipts, Mongo delivery-status writes, or gateway receipt-worker saturation.
 
 ```bash
 ./bin/loadtest -mode raw -chat-mode group -users 100 -msg-rate 2 \
   -auto-ack -tokens-file /tmp/nonoka-tokens-100.csv
 ```
 
-Group ACKs are coalesced by the gateway to one delivery receipt per
-`(topic, topic_seq)` and do not write a per-recipient `delivery_status` row.
-`nonoka_gateway_receipt_dropped_total` reports any receipt tasks dropped by the
-bounded worker pool.
+Group ACKs are coalesced by the gateway to one delivery receipt per `(topic, topic_seq)` and do not write a per-recipient `delivery_status` row. `nonoka_gateway_receipt_dropped_total` reports any receipt tasks dropped by the bounded worker pool.
 
 ## Reading the report
 
-Counters are cumulative over the measured window (warmup excluded). When
-`-cooldown` is set, the main report uses counters read after the cooldown +
-fixed drain, and a final **Post-Cooldown Drain** section compares test-end and
-drained values.
+Counters are cumulative over the measured window (warmup excluded). When `-cooldown` is set, the main report uses counters read after the cooldown + fixed drain, and a final **Post-Cooldown Drain** section compares test-end and drained values.
 
 | Metric | Produced by | Meaning / what to look for |
 | --- | --- | --- |
@@ -326,37 +252,23 @@ drained values.
 | `connect_failures` / `auth_failures` | client | Failed WS connect/auth or failed register/login during setup. |
 | `reconnects` | SDK mode | Forced reconnects completed. |
 
-Each process only counts pushes for `client_msg_id`s it originated
-(`push_counting_scope = originated_client_msg_ids`). With multiple shards,
-sum the shard reports for the client-side view, but **cross-check total push
-throughput with gateway `/metrics`**: a saturated client process under-counts
-pushes, and no single report can see another process's messages.
+Each process only counts pushes for `client_msg_id`s it originated (`push_counting_scope = originated_client_msg_ids`). With multiple shards, sum the shard reports for the client-side view, but **cross-check total push throughput with gateway `/metrics`**: a saturated client process under-counts pushes, and no single report can see another process's messages.
 
 `Post-Cooldown Drain` deltas are late arrivals, not extra load:
 
-- Large ACK delta → the measured window ended while ACKs were still queued;
-  extend `-cooldown` or reduce rate/users for a cleaner comparison.
-- Large receipt delta → msgworker was still working through its backlog (also
-  check Kafka lag and restart msgworker).
-- Large push delta in group mode is normal: fan-out is much larger than the
-  send count.
+- Large ACK delta → the measured window ended while ACKs were still queued; extend `-cooldown` or reduce rate/users for a cleaner comparison.
+- Large receipt delta → msgworker was still working through its backlog (also check Kafka lag and restart msgworker).
+- Large push delta in group mode is normal: fan-out is much larger than the send count.
 
 Reference expectations:
 
 - ACK ≈ sent, receipts ≈ sent after drain, no send/connect/auth failures.
-- Pushes ≈ 2× sent for P2P (sender and receiver copies); pushes ≈ sent × group
-  members for group mode.
-- If the client process itself saturates at high fan-out (one process parsing
-  ~10k+ pushes/s), client-side push/receipt counts under-report while server
-  metrics (`/metrics` on the gateway, msgworker probe port 18001 inside the
-  container) still show full processing. Lower users/rate or split clients
-  before concluding the server regressed.
+- Pushes ≈ 2× sent for P2P (sender and receiver copies); pushes ≈ sent × group members for group mode.
+- If the client process itself saturates at high fan-out (one process parsing ~10k+ pushes/s), client-side push/receipt counts under-report while server metrics (`/metrics` on the gateway, msgworker probe port 18001 inside the container) still show full processing. Lower users/rate or split clients before concluding the server regressed.
 
 ## Baseline matrix script
 
-`scripts/loadtest-baseline.sh` builds `bin/loadtest`, prepares token pools,
-runs P2P 100/300/1000 users at 1 and 2 msg/s/user, then group 100 users at
-1 msg/s/user, and writes one JSON report per case.
+`scripts/loadtest-baseline.sh` builds `bin/loadtest`, prepares token pools, runs P2P 100/300/1000 users at 1 and 2 msg/s/user, then group 100 users at 1 msg/s/user, and writes one JSON report per case.
 
 ```bash
 ./scripts/loadtest-baseline.sh
@@ -369,27 +281,13 @@ P2P_USERS="100 300" P2P_RATES=1 DURATION=30s COOLDOWN=10s \
 SKIP_SETUP=1 ./scripts/loadtest-baseline.sh
 ```
 
-Environment overrides: `BASE_URL`, `WS_URL`, `GATEWAYS`, `MODE`, `DURATION`,
-`WARMUP`, `COOLDOWN`, `MSG_SIZE`, `SETUP_CONCURRENCY`, `SKIP_SETUP`, `OUT_DIR`,
-`TOKENS_DIR`, `P2P_USERS`, `P2P_RATES`, `GROUP_USERS`, `GROUP_RATE`, `BIN`.
+Environment overrides: `BASE_URL`, `WS_URL`, `GATEWAYS`, `MODE`, `DURATION`, `WARMUP`, `COOLDOWN`, `MSG_SIZE`, `SETUP_CONCURRENCY`, `SKIP_SETUP`, `OUT_DIR`, `TOKENS_DIR`, `P2P_USERS`, `P2P_RATES`, `GROUP_USERS`, `GROUP_RATE`, `BIN`.
 
-Defaults: reports go to `test/loadtest/reports/baseline-<timestamp>/`, tokens
-to `${TMPDIR:-/tmp}/nonoka-loadtest-tokens/` (outside the repo, mode 0600).
-The script checks `curl "$BASE_URL"` first and
-exits with a clear error if no gateway is reachable. Delete the token directory
-to force fresh users (needed after the 1h JWT TTL).
+Defaults: reports go to `test/loadtest/reports/baseline-<timestamp>/`, tokens to `${TMPDIR:-/tmp}/nonoka-loadtest-tokens/` (outside the repo, mode 0600). The script checks `curl "$BASE_URL"` first and exits with a clear error if no gateway is reachable. Delete the token directory to force fresh users (needed after the 1h JWT TTL).
 
 ## Notes
 
-- `-users` is the total run size; each shard activates `1/shard-count` of it.
-  A load run requires at least 2 active users in the logical pool (P2P needs at
-  least 2 active in the process; group shards may have fewer local users).
-- `-setup-only` accepts 1+, `-group-setup` needs at least 2 users in the token
-  file.
-- Counters use per-client timestamp maps keyed by `client_msg_id`; high
-  user/rate combinations increase client memory and CPU. This is a load
-  generator, not a production client.
-- The harness never starts Docker services, changes configs, or restarts
-  msgworker; all of that is explicit in the procedure above.
-  `scripts/loadtest-group.sh` only queries Docker to discover Kafka for the lag
-  gate.
+- `-users` is the total run size; each shard activates `1/shard-count` of it. A load run requires at least 2 active users in the logical pool (P2P needs at least 2 active in the process; group shards may have fewer local users).
+- `-setup-only` accepts 1+, `-group-setup` needs at least 2 users in the token file.
+- Counters use per-client timestamp maps keyed by `client_msg_id`; high user/rate combinations increase client memory and CPU. This is a load generator, not a production client.
+- The harness never starts Docker services, changes configs, or restarts msgworker; all of that is explicit in the procedure above. `scripts/loadtest-group.sh` only queries Docker to discover Kafka for the lag gate.

@@ -304,6 +304,19 @@ check-mod:
 vulncheck:
 	@go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+.PHONY: docs-format
+# format all tracked Markdown with the repo Prettier config (requires web/app deps)
+docs-format:
+	@test -x web/app/node_modules/.bin/prettier || { echo "run pnpm install in web/app first"; exit 1; }
+	@web/app/node_modules/.bin/prettier --config .prettierrc --write $$(git ls-files '*.md')
+
+.PHONY: docs-check
+# check Markdown formatting and relative links
+docs-check:
+	@test -x web/app/node_modules/.bin/prettier || { echo "run pnpm install in web/app first"; exit 1; }
+	@web/app/node_modules/.bin/prettier --config .prettierrc --check $$(git ls-files '*.md')
+	@python3 scripts/check-doc-links.py
+
 .PHONY: all
 # generate all
 all:

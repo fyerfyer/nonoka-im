@@ -1,4 +1,9 @@
+# Gemini
+
+开始任何任务前先读 [AGENTS.md](AGENTS.md)。当前文档入口是 [docs/README.md](docs/README.md)，历史文档在 [docs/archive/](docs/archive/)。
+
 <!-- CODEGRAPH_START -->
+
 ## CodeGraph
 
 In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
@@ -7,4 +12,5 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 - **Shell** (always works): `codegraph explore "<symbol names or question>"` and `codegraph node <symbol-or-file>` print the same output.
 
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
+
 <!-- CODEGRAPH_END -->
