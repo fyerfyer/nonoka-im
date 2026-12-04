@@ -74,9 +74,8 @@ func (s *Store) AllocateRange(ctx context.Context, topic string, size int, floor
 // upgrade the allocator would then hand out 2 and collide with the unique
 // (topic, topic_seq) indexes. This must run before the Kafka consumer starts.
 func (s *Store) BackfillTopicSeqFloors(ctx context.Context) error {
-	now := time.Now()
 	for _, collName := range []string{CollectionMessages, CollectionInboxes, CollectionMentionInboxes} {
-		cursor, err := s.collection(collName).Aggregate(ctx, mongo.Pipeline{
+		pipeline := mongo.Pipeline{
 			bson.D{{Key: "$match", Value: bson.D{
 				{Key: "topic", Value: bson.D{{Key: "$ne", Value: ""}}},
 				{Key: "topic_seq", Value: bson.D{{Key: "$gt", Value: uint64(0)}}},
@@ -85,53 +84,42 @@ func (s *Store) BackfillTopicSeqFloors(ctx context.Context) error {
 				{Key: "_id", Value: "$topic"},
 				{Key: "max_seq", Value: bson.D{{Key: "$max", Value: "$topic_seq"}}},
 			}}},
-		}, options.Aggregate().SetAllowDiskUse(true))
+			bson.D{{Key: "$project", Value: bson.D{
+				{Key: "_id", Value: 0}, {Key: "topic", Value: "$_id"}, {Key: "max_seq", Value: 1},
+			}}},
+			// $merge performs the upsert on the unique topic index server-side,
+			// so a live allocator creating the same new topic cannot hit a
+			// client-side duplicate-key batch failure.
+			bson.D{{Key: "$merge", Value: bson.D{
+				{Key: "into", Value: CollectionTopicSeqs},
+				{Key: "on", Value: "topic"},
+				{Key: "whenMatched", Value: bson.A{
+					bson.D{{Key: "$set", Value: bson.D{
+						{Key: "max_seq", Value: bson.D{{Key: "$cond", Value: bson.A{
+							bson.D{{Key: "$gt", Value: bson.A{"$$new.max_seq", "$max_seq"}}},
+							"$$new.max_seq",
+							"$max_seq",
+						}}}},
+						{Key: "updated_at", Value: "$$NOW"},
+					}}},
+				}},
+				{Key: "whenNotMatched", Value: "insert"},
+			}}},
+		}
+		var err error
+		for attempt := 0; attempt < 5; attempt++ {
+			_, err = s.collection(collName).Aggregate(ctx, pipeline, options.Aggregate().SetAllowDiskUse(true))
+			if err == nil || !IsDuplicateError(err) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt+1) * 25 * time.Millisecond):
+			}
+		}
 		if err != nil {
-			return fmt.Errorf("scan %s topic seq floors: %w", collName, err)
-		}
-		// Bound the write buffer for large historic collections.
-		const batchSize = 1000
-		var models []mongo.WriteModel
-		flush := func() error {
-			if len(models) == 0 {
-				return nil
-			}
-			if _, err := s.collection(CollectionTopicSeqs).BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false)); err != nil {
-				return fmt.Errorf("backfill %s topic seq floors: %w", collName, err)
-			}
-			models = models[:0]
-			return nil
-		}
-		for cursor.Next(ctx) {
-			var row struct {
-				Topic  string `bson:"_id"`
-				MaxSeq uint64 `bson:"max_seq"`
-			}
-			if err := cursor.Decode(&row); err != nil {
-				_ = cursor.Close(ctx)
-				return fmt.Errorf("decode %s topic seq floor: %w", collName, err)
-			}
-			models = append(models, mongo.NewUpdateOneModel().
-				SetFilter(bson.M{"topic": row.Topic}).
-				SetUpdate(bson.D{
-					{Key: "$max", Value: bson.M{"max_seq": row.MaxSeq}},
-					{Key: "$set", Value: bson.M{"updated_at": now}},
-				}).
-				SetUpsert(true))
-			if len(models) >= batchSize {
-				if err := flush(); err != nil {
-					_ = cursor.Close(ctx)
-					return err
-				}
-			}
-		}
-		cursorErr := cursor.Err()
-		_ = cursor.Close(ctx)
-		if cursorErr != nil {
-			return fmt.Errorf("iterate %s topic seq floors: %w", collName, cursorErr)
-		}
-		if err := flush(); err != nil {
-			return err
+			return fmt.Errorf("backfill %s topic seq floors: %w", collName, err)
 		}
 	}
 	return nil

@@ -177,6 +177,12 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	if err := normalizeMCPInput(&input); err != nil {
 		return nil, err
 	}
+	if input.AuthType == domain.MCPAuthHeader && input.HeaderName != "" && input.Credential == "" {
+		// The stored header credential embeds both name and value. A name-only
+		// PATCH cannot be applied without re-sealing, so reject it instead of
+		// silently ignoring the requested header change.
+		return nil, fmt.Errorf("%w: changing the header name requires a new credential", ErrInvalidInput)
+	}
 	changedConnection := input.URL != server.URL || input.Transport != server.Transport ||
 		input.AuthType != server.AuthType || input.Credential != ""
 	plain := input.Credential

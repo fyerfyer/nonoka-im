@@ -99,7 +99,11 @@ func main() {
 		panic(err)
 	}
 	storage := mongostore.NewStore(mongoDB, logger)
-	query := &imapp.QueryService{Reader: storage, Authorizer: az, Log: log.NewHelper(logger)}
+	query := &imapp.QueryService{
+		Reader: storage, Authorizer: az,
+		MemberChecker: imdata.NewGroupRepo(dataLayer.DB(), logger), Bots: dataLayer,
+		Log: log.NewHelper(logger),
+	}
 	sealer, err := botadapters.NewSealer()
 	if err != nil {
 		panic(err)

@@ -261,7 +261,10 @@ func main() {
 			logger.Log(log.LevelWarn, "msg", fmt.Sprintf("search index setup deferred: %v", err))
 		}
 	}
-	query := &imapp.QueryService{Reader: messageStorage, Search: searchIndex, Authorizer: az, Log: log.NewHelper(logger)}
+	query := &imapp.QueryService{
+		Reader: messageStorage, Search: searchIndex, Authorizer: az,
+		MemberChecker: directory.Groups, Bots: dataLayer, Log: log.NewHelper(logger),
+	}
 	imReader := messagingim.NewReader(query)
 	fileStore := mongostore.NewFileStore(mongoDB)
 	toolsBackend := &app.MessageTools{
@@ -464,6 +467,21 @@ func main() {
 	maintenanceRunner := &maintenance.Runner{
 		Locker: store, Metrics: agentMetrics, Log: log.NewHelper(logger),
 		Tasks: []maintenance.Task{
+			{
+				Name: "terminal-event-reconcile", Interval: envDuration("AGENT_TERMINAL_EVENT_RECONCILE_INTERVAL", 30*time.Second), Timeout: 30 * time.Second,
+				Run: func(ctx context.Context) error {
+					ids, err := store.UnemittedTerminalRuns(ctx, time.Now().Add(-24*time.Hour), 100)
+					if err != nil {
+						return err
+					}
+					for _, runID := range ids {
+						if err := exec.ReconcileTerminal(ctx, runID); err != nil {
+							log.NewHelper(logger).Warnf("reconcile terminal event for run %d: %v", runID, err)
+						}
+					}
+					return nil
+				},
+			},
 			{
 				Name: "mcp-health", Interval: envDuration("AGENT_MCP_HEALTH_INTERVAL", 5*time.Minute), Timeout: 2 * time.Minute,
 				Run: func(ctx context.Context) error { mcpAdmin.HealthCheckAll(ctx); return nil },

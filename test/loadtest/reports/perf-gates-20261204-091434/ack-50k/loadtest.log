@@ -1,0 +1,60 @@
+==> Reports: /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest
+==> This script never starts/stops containers; start the stack yourself.
+==> For a clean baseline: restart msgworker, wait for Kafka lag 0, cool down/drain, repeat 3x.
+==> Reusing 1000 cached tokens from /tmp/nonoka-perf-gates/tokens-1000.csv (JWT TTL is typically 1h)
+==> Reusing existing GROUP_TOPIC: grp_01M8Z9W2H55ZR593B4Z6NXJJP1
+==> Group topic: grp_01M8Z9W2H55ZR593B4Z6NXJJP1
+WARN: unable to query consumer group 'msgworker-group' in nonoka-im-scale-kafka-1; skipping Kafka lag wait
+==> Launching 8 shard(s): users=1000 rate=0.05/s/user duration=30s smooth=true auto_ack=true
+==>   shard 0 -> pid 892050, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-0.log
+==>   shard 1 -> pid 892051, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-1.log
+==>   shard 2 -> pid 892052, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-2.log
+==>   shard 3 -> pid 892053, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-3.log
+==>   shard 4 -> pid 892054, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-4.log
+==>   shard 5 -> pid 892058, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-5.log
+==>   shard 6 -> pid 892065, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-6.log
+==>   shard 7 -> pid 892071, log /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-7.log
+==> All shards finished
+==> Per-shard summary:
+shard       active      sent     acked  receipts     pushed   expected    deficit  sched_max
+shard-0        125       188       188       188      23500        188          0      20.56
+shard-1        125       188       188       188      23500        188          0       9.05
+shard-2        125       188       188       188      23500        188          0       7.47
+shard-3        125       188       188       188      23500        188          0       7.79
+shard-4        125       187       187       187      23375        187          0       6.03
+shard-5        125       187       187       187      23375        187          0      10.26
+shard-6        125       187       187       187      23375        187          0       9.34
+shard-7        125       187       187       187      23375        187          0       4.33
+==> Aggregate:
+Scenario:            group-1000u-rate0.05-shards8-091445
+Users:               1000 active / 1000 assigned / 1000 total
+Shards:              8 (smooth=true)
+Duration:            30s at 0.05 msg/s/user
+Expected sends:      1500
+Sent:                1500 (deficit 0, 0%)
+ACKed:               1500 (100%)
+Send receipts:       1500 (100%)
+Pushed (own ids):    187500
+Failures:            send=0 connect=0 auth=0
+Skipped ticks:       0
+Effective send rate: 50 msg/s
+
+Latency (ms)                 count      mean       max   p95-max   p99-max
+  ACK                   1500	202.804	701.649	409.157	534.627
+  Push                  187500	372.013	1042.492	583.164	711.397
+  Receipt               1500	449.297	991.876	688.719	863.058
+  Scheduler lag         1500	0.721	20.559	2.308	5.572
+
+Note: p95/p99 are max-across-shards (conservative). Push counters are per-process
+      for originated client_msg_ids; cross-check gateway /metrics for fan-out.
+==> JSON reports:
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-0.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-1.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-2.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-3.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-4.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-5.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-6.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/shard-7.json
+  /home/fyerfyer/fyerfyer/Projects/nonoka-im/test/loadtest/reports/perf-gates-20261204-091434/ack-50k/loadtest/aggregate.json
+==> Group benchmark complete.

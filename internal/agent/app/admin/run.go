@@ -146,12 +146,10 @@ func (s *RunService) Act(ctx context.Context, userID int64, runID uint64, action
 	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	claimed, claimErr := s.Store.ClaimTerminalEvent(claimCtx, runID)
 	cancel()
-	if claimErr != nil {
-		// The run is already cancelled; a missing live event is recoverable
-		// through the persisted run/message, so do not fail the API call.
-		claimed = true
-	}
-	if !claimed {
+	if claimErr != nil || !claimed {
+		// The periodic terminal-event reconciler retries unclaimed terminal
+		// rows, so a transient claim failure must not publish opportunistically:
+		// another process could claim later and write a duplicate sequence.
 		return nil
 	}
 	code := "cancelled"

@@ -130,7 +130,10 @@ func main() {
 	// Upgrade guard: the old Redis fallback only backed up seq 1 and every 100th
 	// message. Raise topic_seqs to the real highest seq before the durable
 	// allocator hands out a range that collides with existing rows.
-	if err := storage.BackfillTopicSeqFloors(ctx); err != nil {
+	backfillCtx, backfillCancel := context.WithTimeout(ctx, 5*time.Minute)
+	err = storage.BackfillTopicSeqFloors(backfillCtx)
+	backfillCancel()
+	if err != nil {
 		logger.Log(log.LevelFatal, "msg", fmt.Sprintf("backfill topic seq floors: %v", err))
 		os.Exit(1)
 	}

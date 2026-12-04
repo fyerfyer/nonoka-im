@@ -232,7 +232,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 		Authorizer: fgaAuthorizer, Producer: gateway.NewDomainProducer(msgProducer),
 		Attachments: fileApp, Metrics: testMetrics, Log: log.NewHelper(testLogger),
 	}
-	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, MemberChecker: groupRepo, Log: log.NewHelper(testLogger)}
+	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, MemberChecker: groupRepo, Bots: d, Log: log.NewHelper(testLogger)}
 
 	gwHandler := gateway.NewHandler(gwManager, gwSessionMgr, messageApp, query, []byte(authConf.JwtSecret), gateway.HeartbeatConfig{
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,

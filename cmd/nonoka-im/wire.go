@@ -281,8 +281,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (imapp.Sear
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, logger log.Logger) *imapp.QueryService {
-	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, dataData *data.Data, logger log.Logger) *imapp.QueryService {
+	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Bots: dataData, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.QueryService) *imapp.ConversationService {

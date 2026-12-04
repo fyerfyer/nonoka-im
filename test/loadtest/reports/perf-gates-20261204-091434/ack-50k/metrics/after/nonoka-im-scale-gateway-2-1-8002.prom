@@ -1,0 +1,357 @@
+# HELP nonoka_agent_approval_wait_seconds Time from approval creation to decision.
+# TYPE nonoka_agent_approval_wait_seconds histogram
+nonoka_agent_approval_wait_seconds_bucket{le="1"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="2"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="4"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="8"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="16"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="32"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="64"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="128"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="256"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="512"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="1024"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="2048"} 0
+nonoka_agent_approval_wait_seconds_bucket{le="+Inf"} 0
+nonoka_agent_approval_wait_seconds_sum 0
+nonoka_agent_approval_wait_seconds_count 0
+# HELP nonoka_agent_outbox_claim_latency_seconds Time spent claiming one due agent outbox row.
+# TYPE nonoka_agent_outbox_claim_latency_seconds histogram
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0001"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0002"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0004"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0008"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0016"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0032"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0064"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0128"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0256"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.0512"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.1024"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.2048"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.4096"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="0.8192"} 0
+nonoka_agent_outbox_claim_latency_seconds_bucket{le="+Inf"} 0
+nonoka_agent_outbox_claim_latency_seconds_sum 0
+nonoka_agent_outbox_claim_latency_seconds_count 0
+# HELP nonoka_agent_outbox_duplicate_events_total Agent trigger events rejected as duplicates by event_id.
+# TYPE nonoka_agent_outbox_duplicate_events_total counter
+nonoka_agent_outbox_duplicate_events_total 0
+# HELP nonoka_agent_outbox_failed Agent trigger outbox rows parked as failed.
+# TYPE nonoka_agent_outbox_failed gauge
+nonoka_agent_outbox_failed 0
+# HELP nonoka_agent_outbox_oldest_pending_age_seconds Age of the oldest unpublished agent trigger event.
+# TYPE nonoka_agent_outbox_oldest_pending_age_seconds gauge
+nonoka_agent_outbox_oldest_pending_age_seconds 0
+# HELP nonoka_agent_outbox_pending Agent trigger outbox rows waiting to be published.
+# TYPE nonoka_agent_outbox_pending gauge
+nonoka_agent_outbox_pending 0
+# HELP nonoka_agent_outbox_publish_age_seconds Age from agent trigger outbox row creation to successful Kafka publish.
+# TYPE nonoka_agent_outbox_publish_age_seconds histogram
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.001"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.002"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.004"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.008"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.016"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.032"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.064"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.128"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.256"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="0.512"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="1.024"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="2.048"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="4.096"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="8.192"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="16.384"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="32.768"} 0
+nonoka_agent_outbox_publish_age_seconds_bucket{le="+Inf"} 0
+nonoka_agent_outbox_publish_age_seconds_sum 0
+nonoka_agent_outbox_publish_age_seconds_count 0
+# HELP nonoka_agent_outbox_publish_failures_total Total failed agent outbox publish attempts.
+# TYPE nonoka_agent_outbox_publish_failures_total counter
+nonoka_agent_outbox_publish_failures_total 0
+# HELP nonoka_db_pool_idle_connections Number of idle connections.
+# TYPE nonoka_db_pool_idle_connections gauge
+nonoka_db_pool_idle_connections{service="nonoka-im"} 5
+# HELP nonoka_db_pool_in_use_connections Number of connections currently in use.
+# TYPE nonoka_db_pool_in_use_connections gauge
+nonoka_db_pool_in_use_connections{service="nonoka-im"} 0
+# HELP nonoka_db_pool_max_open_connections Maximum number of open connections allowed by the database/sql pool.
+# TYPE nonoka_db_pool_max_open_connections gauge
+nonoka_db_pool_max_open_connections{service="nonoka-im"} 50
+# HELP nonoka_db_pool_open_connections Number of established connections, both in use and idle.
+# TYPE nonoka_db_pool_open_connections gauge
+nonoka_db_pool_open_connections{service="nonoka-im"} 5
+# HELP nonoka_db_pool_wait_count_total Total number of times a caller waited for a connection.
+# TYPE nonoka_db_pool_wait_count_total counter
+nonoka_db_pool_wait_count_total{service="nonoka-im"} 0
+# HELP nonoka_db_pool_wait_duration_seconds_total Total time callers spent waiting for a connection.
+# TYPE nonoka_db_pool_wait_duration_seconds_total counter
+nonoka_db_pool_wait_duration_seconds_total{service="nonoka-im"} 0
+# HELP nonoka_gateway_active_connections Number of active WebSocket connections.
+# TYPE nonoka_gateway_active_connections gauge
+nonoka_gateway_active_connections 0
+# HELP nonoka_gateway_connections_total Total number of WebSocket connections accepted.
+# TYPE nonoka_gateway_connections_total counter
+nonoka_gateway_connections_total 500
+# HELP nonoka_gateway_control_dropped_total Control frames (ACK/auth/heartbeat/receipts) dropped because a slow connection's control queue was full.
+# TYPE nonoka_gateway_control_dropped_total counter
+nonoka_gateway_control_dropped_total 0
+# HELP nonoka_gateway_messages_published_total Total number of messages published by clients.
+# TYPE nonoka_gateway_messages_published_total counter
+nonoka_gateway_messages_published_total 877
+# HELP nonoka_gateway_messages_pushed_total Total number of messages pushed to online users.
+# TYPE nonoka_gateway_messages_pushed_total counter
+nonoka_gateway_messages_pushed_total 876754
+# HELP nonoka_gateway_publish_latency_seconds Latency of client publish to Kafka ACK.
+# TYPE nonoka_gateway_publish_latency_seconds histogram
+nonoka_gateway_publish_latency_seconds_bucket{le="0.001"} 0
+nonoka_gateway_publish_latency_seconds_bucket{le="0.002"} 0
+nonoka_gateway_publish_latency_seconds_bucket{le="0.004"} 0
+nonoka_gateway_publish_latency_seconds_bucket{le="0.008"} 2
+nonoka_gateway_publish_latency_seconds_bucket{le="0.016"} 21
+nonoka_gateway_publish_latency_seconds_bucket{le="0.032"} 154
+nonoka_gateway_publish_latency_seconds_bucket{le="0.064"} 470
+nonoka_gateway_publish_latency_seconds_bucket{le="0.128"} 786
+nonoka_gateway_publish_latency_seconds_bucket{le="0.256"} 863
+nonoka_gateway_publish_latency_seconds_bucket{le="0.512"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="1.024"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="2.048"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="4.096"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="8.192"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="16.384"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="32.768"} 877
+nonoka_gateway_publish_latency_seconds_bucket{le="+Inf"} 877
+nonoka_gateway_publish_latency_seconds_sum 63.639075306000024
+nonoka_gateway_publish_latency_seconds_count 877
+# HELP nonoka_gateway_push_dropped_total Push frames dropped because a slow connection's send queue was full.
+# TYPE nonoka_gateway_push_dropped_total counter
+nonoka_gateway_push_dropped_total 0
+# HELP nonoka_gateway_push_latency_seconds Latency of pushing a message to online users.
+# TYPE nonoka_gateway_push_latency_seconds histogram
+nonoka_gateway_push_latency_seconds_bucket{le="0.0001"} 175006
+nonoka_gateway_push_latency_seconds_bucket{le="0.0002"} 176429
+nonoka_gateway_push_latency_seconds_bucket{le="0.0004"} 177251
+nonoka_gateway_push_latency_seconds_bucket{le="0.0008"} 177858
+nonoka_gateway_push_latency_seconds_bucket{le="0.0016"} 178408
+nonoka_gateway_push_latency_seconds_bucket{le="0.0032"} 178832
+nonoka_gateway_push_latency_seconds_bucket{le="0.0064"} 179109
+nonoka_gateway_push_latency_seconds_bucket{le="0.0128"} 179209
+nonoka_gateway_push_latency_seconds_bucket{le="0.0256"} 179241
+nonoka_gateway_push_latency_seconds_bucket{le="0.0512"} 179252
+nonoka_gateway_push_latency_seconds_bucket{le="0.1024"} 179253
+nonoka_gateway_push_latency_seconds_bucket{le="0.2048"} 179254
+nonoka_gateway_push_latency_seconds_bucket{le="0.4096"} 179254
+nonoka_gateway_push_latency_seconds_bucket{le="0.8192"} 179254
+nonoka_gateway_push_latency_seconds_bucket{le="1.6384"} 179254
+nonoka_gateway_push_latency_seconds_bucket{le="3.2768"} 179254
+nonoka_gateway_push_latency_seconds_bucket{le="+Inf"} 179254
+nonoka_gateway_push_latency_seconds_sum 8.812950356999874
+nonoka_gateway_push_latency_seconds_count 179254
+# HELP nonoka_gateway_receipt_dropped_total Inbound ACK/read-receipt tasks dropped because the receipt worker pool was full.
+# TYPE nonoka_gateway_receipt_dropped_total counter
+nonoka_gateway_receipt_dropped_total 0
+# HELP nonoka_gateway_receipt_rate_limited_total Inbound ACK/read-receipt/pull packets dropped by the per-connection control rate limit.
+# TYPE nonoka_gateway_receipt_rate_limited_total counter
+nonoka_gateway_receipt_rate_limited_total 0
+# HELP nonoka_gateway_shutdown_timeout_total WebSocket drain grace periods that expired before every handler exited.
+# TYPE nonoka_gateway_shutdown_timeout_total counter
+nonoka_gateway_shutdown_timeout_total 0
+# HELP nonoka_gateway_stream_dropped_total Transient stream frames (agent run batches/bot stream events) dropped because a slow connection's stream queue was full.
+# TYPE nonoka_gateway_stream_dropped_total counter
+nonoka_gateway_stream_dropped_total 0
+# HELP nonoka_msgworker_conversation_flush_seconds Latency of a coalesced conversation summary flush.
+# TYPE nonoka_msgworker_conversation_flush_seconds histogram
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.001"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.002"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.004"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.008"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.016"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.032"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.064"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.128"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.256"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="0.512"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="1.024"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="2.048"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="4.096"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="8.192"} 0
+nonoka_msgworker_conversation_flush_seconds_bucket{le="+Inf"} 0
+nonoka_msgworker_conversation_flush_seconds_sum 0
+nonoka_msgworker_conversation_flush_seconds_count 0
+# HELP nonoka_msgworker_conversation_pending_topics Topics waiting in the conversation-summary coalescer.
+# TYPE nonoka_msgworker_conversation_pending_topics gauge
+nonoka_msgworker_conversation_pending_topics 0
+# HELP nonoka_msgworker_conversation_updates_dropped_total Conversation summary updates dropped because the coalescer was full.
+# TYPE nonoka_msgworker_conversation_updates_dropped_total counter
+nonoka_msgworker_conversation_updates_dropped_total 0
+# HELP nonoka_msgworker_conversation_updates_flushed_total Conversation summary rows flushed to PostgreSQL.
+# TYPE nonoka_msgworker_conversation_updates_flushed_total counter
+nonoka_msgworker_conversation_updates_flushed_total 0
+# HELP nonoka_msgworker_duplicate_receipt_repair_total Canonical send receipts re-emitted for duplicate client message IDs.
+# TYPE nonoka_msgworker_duplicate_receipt_repair_total counter
+nonoka_msgworker_duplicate_receipt_repair_total 0
+# HELP nonoka_msgworker_grpc_push_latency_seconds Latency of gRPC push from msgworker to gateway.
+# TYPE nonoka_msgworker_grpc_push_latency_seconds histogram
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0001"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0002"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0004"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0008"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0016"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0032"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0064"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0128"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0256"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.0512"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.1024"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.2048"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.4096"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="0.8192"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="1.6384"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="3.2768"} 0
+nonoka_msgworker_grpc_push_latency_seconds_bucket{le="+Inf"} 0
+nonoka_msgworker_grpc_push_latency_seconds_sum 0
+nonoka_msgworker_grpc_push_latency_seconds_count 0
+# HELP nonoka_msgworker_idempotency_conflict_total Client message IDs reused with a different payload.
+# TYPE nonoka_msgworker_idempotency_conflict_total counter
+nonoka_msgworker_idempotency_conflict_total 0
+# HELP nonoka_msgworker_kafka_dlq_parked_total DLQ messages parked after exceeding the replay limit.
+# TYPE nonoka_msgworker_kafka_dlq_parked_total counter
+nonoka_msgworker_kafka_dlq_parked_total 0
+# HELP nonoka_msgworker_kafka_dlq_replay_total DLQ messages republished to their source topic.
+# TYPE nonoka_msgworker_kafka_dlq_replay_total counter
+nonoka_msgworker_kafka_dlq_replay_total 0
+# HELP nonoka_msgworker_kafka_lag Current Kafka consumer lag estimate.
+# TYPE nonoka_msgworker_kafka_lag gauge
+nonoka_msgworker_kafka_lag 0
+# HELP nonoka_msgworker_kafka_transient_retry_total Handler retries caused by transient dependency errors.
+# TYPE nonoka_msgworker_kafka_transient_retry_total counter
+nonoka_msgworker_kafka_transient_retry_total 0
+# HELP nonoka_msgworker_messages_consumed_total Total number of messages consumed from Kafka.
+# TYPE nonoka_msgworker_messages_consumed_total counter
+nonoka_msgworker_messages_consumed_total 0
+# HELP nonoka_msgworker_messages_duplicate_total Total number of duplicate messages ignored.
+# TYPE nonoka_msgworker_messages_duplicate_total counter
+nonoka_msgworker_messages_duplicate_total 0
+# HELP nonoka_msgworker_messages_processed_total Total number of messages successfully processed.
+# TYPE nonoka_msgworker_messages_processed_total counter
+nonoka_msgworker_messages_processed_total 0
+# HELP nonoka_msgworker_processing_latency_seconds Latency of processing a Kafka message end-to-end.
+# TYPE nonoka_msgworker_processing_latency_seconds histogram
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.001"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.002"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.004"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.008"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.016"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.032"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.064"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.128"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.256"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="0.512"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="1.024"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="2.048"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="4.096"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="8.192"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="16.384"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="32.768"} 0
+nonoka_msgworker_processing_latency_seconds_bucket{le="+Inf"} 0
+nonoka_msgworker_processing_latency_seconds_sum 0
+nonoka_msgworker_processing_latency_seconds_count 0
+# HELP nonoka_msgworker_push_attempts_total Total number of push attempts to online users.
+# TYPE nonoka_msgworker_push_attempts_total counter
+nonoka_msgworker_push_attempts_total 0
+# HELP nonoka_msgworker_push_batch_fallbacks_total Batch-push attempts that fell back to per-message delivery.
+# TYPE nonoka_msgworker_push_batch_fallbacks_total counter
+nonoka_msgworker_push_batch_fallbacks_total 0
+# HELP nonoka_msgworker_push_batch_size Number of messages carried by one internal batch-push RPC.
+# TYPE nonoka_msgworker_push_batch_size histogram
+nonoka_msgworker_push_batch_size_bucket{le="1"} 0
+nonoka_msgworker_push_batch_size_bucket{le="2"} 0
+nonoka_msgworker_push_batch_size_bucket{le="4"} 0
+nonoka_msgworker_push_batch_size_bucket{le="8"} 0
+nonoka_msgworker_push_batch_size_bucket{le="16"} 0
+nonoka_msgworker_push_batch_size_bucket{le="32"} 0
+nonoka_msgworker_push_batch_size_bucket{le="64"} 0
+nonoka_msgworker_push_batch_size_bucket{le="+Inf"} 0
+nonoka_msgworker_push_batch_size_sum 0
+nonoka_msgworker_push_batch_size_count 0
+# HELP nonoka_msgworker_push_batch_total Internal batch-push RPCs attempted by msgworker.
+# TYPE nonoka_msgworker_push_batch_total counter
+nonoka_msgworker_push_batch_total 0
+# HELP nonoka_msgworker_push_dropped_total Push frames dropped because a slow connection or fan-out bucket was full.
+# TYPE nonoka_msgworker_push_dropped_total counter
+nonoka_msgworker_push_dropped_total 0
+# HELP nonoka_msgworker_push_failed_total Total number of failed push attempts.
+# TYPE nonoka_msgworker_push_failed_total counter
+nonoka_msgworker_push_failed_total 0
+# HELP nonoka_msgworker_push_lane_failures_total Ordered group delivery lanes that failed.
+# TYPE nonoka_msgworker_push_lane_failures_total counter
+nonoka_msgworker_push_lane_failures_total 0
+# HELP nonoka_msgworker_push_lane_seconds Latency of one ordered group delivery lane RPC.
+# TYPE nonoka_msgworker_push_lane_seconds histogram
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0001"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0002"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0004"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0008"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0016"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0032"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0064"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0128"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0256"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.0512"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.1024"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.2048"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.4096"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="0.8192"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="1.6384"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="3.2768"} 0
+nonoka_msgworker_push_lane_seconds_bucket{le="+Inf"} 0
+nonoka_msgworker_push_lane_seconds_sum 0
+nonoka_msgworker_push_lane_seconds_count 0
+# HELP nonoka_msgworker_push_lane_total Ordered group delivery lanes executed.
+# TYPE nonoka_msgworker_push_lane_total counter
+nonoka_msgworker_push_lane_total 0
+# HELP nonoka_msgworker_push_lane_users Recipients carried by one ordered group delivery lane.
+# TYPE nonoka_msgworker_push_lane_users histogram
+nonoka_msgworker_push_lane_users_bucket{le="1"} 0
+nonoka_msgworker_push_lane_users_bucket{le="8"} 0
+nonoka_msgworker_push_lane_users_bucket{le="32"} 0
+nonoka_msgworker_push_lane_users_bucket{le="64"} 0
+nonoka_msgworker_push_lane_users_bucket{le="128"} 0
+nonoka_msgworker_push_lane_users_bucket{le="256"} 0
+nonoka_msgworker_push_lane_users_bucket{le="512"} 0
+nonoka_msgworker_push_lane_users_bucket{le="1024"} 0
+nonoka_msgworker_push_lane_users_bucket{le="4096"} 0
+nonoka_msgworker_push_lane_users_bucket{le="+Inf"} 0
+nonoka_msgworker_push_lane_users_sum 0
+nonoka_msgworker_push_lane_users_count 0
+# HELP nonoka_msgworker_push_retry_total Total number of push retries scheduled.
+# TYPE nonoka_msgworker_push_retry_total counter
+nonoka_msgworker_push_retry_total 0
+# HELP nonoka_openfga_cache_deny_hits_total OpenFGA cached denials served.
+# TYPE nonoka_openfga_cache_deny_hits_total counter
+nonoka_openfga_cache_deny_hits_total 0
+# HELP nonoka_openfga_cache_entries OpenFGA cache entries.
+# TYPE nonoka_openfga_cache_entries gauge
+nonoka_openfga_cache_entries 213
+# HELP nonoka_openfga_cache_evictions_total OpenFGA cache size evictions.
+# TYPE nonoka_openfga_cache_evictions_total counter
+nonoka_openfga_cache_evictions_total 0
+# HELP nonoka_openfga_cache_hits_total OpenFGA cache hits.
+# TYPE nonoka_openfga_cache_hits_total counter
+nonoka_openfga_cache_hits_total 377
+# HELP nonoka_openfga_cache_misses_total OpenFGA cache misses.
+# TYPE nonoka_openfga_cache_misses_total counter
+nonoka_openfga_cache_misses_total 500
+# HELP nonoka_search_index_apply_failures_total Failed search index apply attempts.
+# TYPE nonoka_search_index_apply_failures_total counter
+nonoka_search_index_apply_failures_total 0
+# HELP nonoka_search_index_failed Search index tasks parked as failed.
+# TYPE nonoka_search_index_failed gauge
+nonoka_search_index_failed 0
+# HELP nonoka_search_index_oldest_pending_age_seconds Age of the oldest unpublished search index task.
+# TYPE nonoka_search_index_oldest_pending_age_seconds gauge
+nonoka_search_index_oldest_pending_age_seconds 0
+# HELP nonoka_search_index_pending Search index tasks waiting to be applied.
+# TYPE nonoka_search_index_pending gauge
+nonoka_search_index_pending 0

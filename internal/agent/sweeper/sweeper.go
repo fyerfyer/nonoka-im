@@ -68,19 +68,20 @@ func (s *Sweeper) Sweep(parent context.Context) {
 	}
 	if err != nil {
 		s.log().Errorf("sweep stale runs: %v", err)
-	} else {
-		if s.Metrics != nil {
-			s.Metrics.StaleRunsRequeuedTotal.Add(float64(requeued))
-			s.Metrics.StaleRunsFailedTotal.Add(float64(failed))
-		}
-		if requeued > 0 || failed > 0 {
-			s.log().Infof("swept stale runs: requeued=%d failed=%d", requeued, failed)
-		}
-		if s.Reconcile != nil {
-			for _, runID := range failedIDs {
-				if rerr := s.Reconcile(ctx, runID); rerr != nil {
-					s.log().Warnf("publish terminal event for swept run %d: %v", runID, rerr)
-				}
+	}
+	if s.Metrics != nil {
+		s.Metrics.StaleRunsRequeuedTotal.Add(float64(requeued))
+		s.Metrics.StaleRunsFailedTotal.Add(float64(failed))
+	}
+	if requeued > 0 || failed > 0 {
+		s.log().Infof("swept stale runs: requeued=%d failed=%d", requeued, failed)
+	}
+	// A partial sweep error can still leave already-failed rows in failedIDs.
+	// Publish their terminal events regardless of the error branch.
+	if s.Reconcile != nil {
+		for _, runID := range failedIDs {
+			if rerr := s.Reconcile(ctx, runID); rerr != nil {
+				s.log().Warnf("publish terminal event for swept run %d: %v", runID, rerr)
 			}
 		}
 	}

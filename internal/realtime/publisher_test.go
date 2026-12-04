@@ -182,6 +182,35 @@ func TestRunBroadcasterDropsDeltaAfterTerminal(t *testing.T) {
 	}
 }
 
+func TestRunBroadcasterReopensForManualRetry(t *testing.T) {
+	store := NewMemoryRunEventStore()
+	transport := &recordingTransport{}
+	broadcaster := NewRunBroadcaster(store, transport, nil, nil)
+	defer broadcaster.Close()
+	ctx := context.Background()
+
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 31, Type: RunStarted, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 31, Type: RunFailed, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	// A manual retry starts the same run ID again.
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 31, Type: RunStarted, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 31, Type: RunCompleted, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.Since(ctx, 31, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 || events[3].Type != RunCompleted {
+		t.Fatalf("retry events = %+v, want started/failed/started/completed", events)
+	}
+}
+
 func TestRunBroadcasterCoalescesDeltasAndFlushesBeforeTerminal(t *testing.T) {
 	store := NewMemoryRunEventStore()
 	transport := &recordingTransport{}

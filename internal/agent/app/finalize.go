@@ -135,7 +135,9 @@ func (f *RunFinalizer) emit(ctx context.Context, run *domain.AgentRun, event rea
 	if claimer, ok := f.Store.(interface {
 		ClaimTerminalEvent(context.Context, uint64) (bool, error)
 	}); ok {
-		claimed, err := claimer.ClaimTerminalEvent(ctx, run.ID)
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		claimed, err := claimer.ClaimTerminalEvent(claimCtx, run.ID)
+		cancel()
 		if err != nil {
 			if f.Log != nil {
 				f.Log.Warnf("claim terminal run event: run_id=%d err=%v", run.ID, err)

@@ -42,7 +42,13 @@ type QueryService struct {
 	// the primary ACL, but a failed revoke must not leave a removed member
 	// able to pull the group's history.
 	MemberChecker GroupMembershipChecker
-	Log           *log.Helper
+	// Bots optionally recognizes bot identities. A mentioned bot is not a
+	// durable group member, so membership is allowed only after OpenFGA granted
+	// topic access and the reader identity is confirmed to be a bot.
+	Bots interface {
+		IsBotUser(ctx context.Context, userID int64) (bool, error)
+	}
+	Log *log.Helper
 }
 
 func (s *QueryService) log() *log.Helper {
@@ -91,7 +97,16 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 			return "", fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
 		}
 		if !member {
-			return "", ErrTopicDenied
+			if s.Bots == nil {
+				return "", ErrTopicDenied
+			}
+			isBot, berr := s.Bots.IsBotUser(ctx, userID)
+			if berr != nil {
+				return "", fmt.Errorf("%w: %v", ErrAuthzUnavailable, berr)
+			}
+			if !isBot {
+				return "", ErrTopicDenied
+			}
 		}
 	}
 	return normalized, nil

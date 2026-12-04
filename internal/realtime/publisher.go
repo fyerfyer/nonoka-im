@@ -95,9 +95,16 @@ func (b *RunBroadcaster) Publish(ctx context.Context, event RunEvent, recipients
 
 	rs := b.stream(event.RunID)
 	rs.publishMu.Lock()
-	// A duplicate event after the terminal must not reopen the stream.
+	// A duplicate event after the terminal must not reopen the stream. The one
+	// exception is a new RunStarted: an operator retry reuses the run ID, and
+	// the new attempt's lifecycle must be visible to live subscribers.
 	rs.mu.Lock()
 	closed := rs.closed.Load()
+	if closed && event.Type == RunStarted {
+		rs.closed.Store(false)
+		rs.pending.Reset()
+		closed = false
+	}
 	rs.mu.Unlock()
 	if closed {
 		rs.publishMu.Unlock()

@@ -240,6 +240,24 @@ func (s *Store) ClaimTerminalEvent(ctx context.Context, id uint64) (bool, error)
 	return result.RowsAffected == 1, nil
 }
 
+// UnemittedTerminalRuns returns recent terminal runs whose event claim was
+// never published (worker crash between status write and claim, or a publish
+// failure). The maintenance reconciler uses it to repair lost live events.
+func (s *Store) UnemittedTerminalRuns(ctx context.Context, finishedAfter time.Time, limit int) ([]uint64, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var ids []uint64
+	err := s.db.WithContext(ctx).Model(&AgentRunRow{}).
+		Where("terminal_event_at IS NULL AND status IN ? AND finished_at >= ?",
+			[]string{domain.RunCompleted, domain.RunFailed, domain.RunCancelled}, finishedAfter).
+		Order("finished_at ASC").Limit(limit).Pluck("id", &ids).Error
+	if err != nil {
+		return nil, transientOrDomain(err)
+	}
+	return ids, nil
+}
+
 // retryBackoff is exponential with a 5 minute cap: 5s, 10s, 20s, ...
 func retryBackoff(attempts int) time.Duration {
 	if attempts < 1 {
@@ -386,7 +404,7 @@ func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued i
 		"agent run exhausted retry attempts after worker lease expiry",
 		now, domain.RunRunning, maxAttempts,
 	).Scan(&exhaustedIDs).Error; err != nil {
-		return 0, nil, transientOrDomain(err)
+		return 0, failedIDs, transientOrDomain(err)
 	}
 	failedIDs = append(failedIDs, exhaustedIDs...)
 
@@ -397,7 +415,7 @@ func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued i
 			"next_attempt_at": now,
 		})
 	if res.Error != nil {
-		return 0, nil, transientOrDomain(res.Error)
+		return 0, failedIDs, transientOrDomain(res.Error)
 	}
 	requeued = res.RowsAffected
 	if requeued > 0 {

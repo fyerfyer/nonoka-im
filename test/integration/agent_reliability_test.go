@@ -65,6 +65,20 @@ func TestAgentRun_TerminalEventClaimIsSingleWinner(t *testing.T) {
 	if err := store.SetRunAction(ctx, run.ID, "cancel", false); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
+	pending, err := store.UnemittedTerminalRuns(ctx, time.Now().Add(-time.Hour), 10)
+	if err != nil {
+		t.Fatalf("list pending terminal events: %v", err)
+	}
+	found := false
+	for _, id := range pending {
+		if id == run.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("cancelled run %d missing from terminal-event repair scan", run.ID)
+	}
 	first, err := store.ClaimTerminalEvent(ctx, run.ID)
 	if err != nil || !first {
 		t.Fatalf("first terminal claim = %v, %v", first, err)
@@ -72,6 +86,15 @@ func TestAgentRun_TerminalEventClaimIsSingleWinner(t *testing.T) {
 	second, err := store.ClaimTerminalEvent(ctx, run.ID)
 	if err != nil || second {
 		t.Fatalf("second terminal claim = %v, %v; want false", second, err)
+	}
+	pending, err = store.UnemittedTerminalRuns(ctx, time.Now().Add(-time.Hour), 10)
+	if err != nil {
+		t.Fatalf("list pending terminal events after claim: %v", err)
+	}
+	for _, id := range pending {
+		if id == run.ID {
+			t.Fatal("claimed terminal run still returned by repair scan")
+		}
 	}
 }
 

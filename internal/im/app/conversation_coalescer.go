@@ -113,9 +113,10 @@ func (c *ConversationCoalescer) loop(ctx context.Context) {
 	}
 }
 
-// Enqueue records one message for eventual summary update. It never blocks the
-// Kafka handler. If the topic map is at capacity, the update is dropped; the
-// next message for that topic repairs the summary.
+// Enqueue records one message for eventual summary update. The normal path
+// never blocks the Kafka handler. At topic capacity it evicts one entry and
+// writes that entry synchronously before admitting the new topic, trading a
+// rare bounded stall for not losing its unread delta.
 func (c *ConversationCoalescer) Enqueue(update ConversationUpdate) {
 	if c == nil || c.repo == nil || update.Message.Topic == "" {
 		return

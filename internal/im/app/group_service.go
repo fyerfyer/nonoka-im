@@ -296,14 +296,15 @@ func (s *GroupService) requireMember(ctx context.Context, userID int64, group *d
 		// A failed ACL revoke must not leave a removed member with group read
 		// access. PostgreSQL is the durable membership source; fail closed if
 		// the fallback cannot be evaluated.
-		if s.MemberChecker != nil {
-			member, err := s.MemberChecker.IsGroupMember(ctx, group.GroupID, userID)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
-			}
-			if !member {
-				return ErrGroupForbidden
-			}
+		if s.MemberChecker == nil {
+			return fmt.Errorf("%w: durable group membership checker not configured", ErrAuthzUnavailable)
+		}
+		member, err := s.MemberChecker.IsGroupMember(ctx, group.GroupID, userID)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+		}
+		if !member {
+			return ErrGroupForbidden
 		}
 		return nil
 	}

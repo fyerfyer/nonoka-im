@@ -106,7 +106,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	conversationRepo := imdata.NewConversationRepo(db, logger)
-	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupRepo, logger)
+	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupRepo, dataData, logger)
 	serviceMessageService := service.NewMessageService(messageService, queryService, logger)
 	string2 := provideNodeIDString()
 	sessionManager := gateway.NewSessionManager(universalClient, string2)
@@ -418,8 +418,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (app.Search
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, logger log.Logger) *app.QueryService {
-	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, dataData *data.Data, logger log.Logger) *app.QueryService {
+	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Bots: dataData, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *app.QueryService) *app.ConversationService {

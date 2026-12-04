@@ -230,6 +230,31 @@ func (s membershipCheckerStub) IsGroupMember(context.Context, string, int64) (bo
 	return s.member, s.err
 }
 
+type botIdentityStub struct {
+	bot bool
+	err error
+}
+
+func (s botIdentityStub) IsBotUser(context.Context, int64) (bool, error) {
+	return s.bot, s.err
+}
+
+func TestQueryServiceAllowsMentionedBotAfterTopicACL(t *testing.T) {
+	svc := &QueryService{
+		Reader: newUnreadFixtureReader(), Authorizer: testAuthorizer{},
+		MemberChecker: membershipCheckerStub{member: false},
+		Bots:          botIdentityStub{bot: true},
+	}
+	if _, err := svc.authorize(context.Background(), 9, "grp_g1"); err != nil {
+		t.Fatalf("bot group read failed: %v", err)
+	}
+
+	svc.Bots = botIdentityStub{bot: false}
+	if _, err := svc.authorize(context.Background(), 9, "grp_g1"); !errors.Is(err, ErrTopicDenied) {
+		t.Fatalf("non-member human error = %v, want ErrTopicDenied", err)
+	}
+}
+
 func TestQueryServiceGroupReadRequiresDurableMembership(t *testing.T) {
 	svc := &QueryService{
 		Reader: newUnreadFixtureReader(), Authorizer: testAuthorizer{},

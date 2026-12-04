@@ -40,7 +40,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   policy revalidates visibility/review/targets and MCP CRUD cleans child rows.
 - msgworker backfills `topic_seqs` from the highest persisted message seq
   before consuming, so an upgraded topic whose old coarse backup lagged behind
-  cannot collide with existing `(topic, topic_seq)` rows.
+  cannot collide with existing `(topic, topic_seq)` rows. The merge is
+  duplicate-safe and bounded to 5 minutes; upgrades from the Redis-fallback
+  allocator require stopping all old msgworkers first.
+- Coverage/read paths allow confirmed bot identities after OpenFGA topic
+  access, and `agent-worker`/`bot-worker` now wire the durable group checker.
+  A periodic agent-worker task reclaims terminal runs whose live event was
+  never published, and a manual retry reopens the same run's live stream.
 - The conversation coalescer flushes an evicted topic instead of dropping its
   unread delta when the in-memory topic map is full, and stale-unread repair
   uses a cursor compare-and-clear so a concurrently arriving message is not
