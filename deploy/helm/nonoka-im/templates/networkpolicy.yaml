@@ -1,0 +1,233 @@
+{{- define "nonoka.networkPolicyEgress" -}}
+{{- $root := . -}}
+{{- $egress := $root.Values.networkPolicy.egress -}}
+{{- if $egress.allowAllEgress }}
+egress:
+  - {}
+{{- else }}
+egress:
+  # DNS. The kubernetes.io/metadata.name label is set automatically for every
+  # namespace on supported Kubernetes versions.
+  - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: {{ $egress.dnsNamespace | quote }}
+    ports:
+      - protocol: UDP
+        port: 53
+      - protocol: TCP
+        port: 53
+  # Application namespace: gateway HTTP/gRPC, worker probes and in-cluster data
+  # services deployed alongside the release.
+  - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: {{ default $root.Release.Namespace $egress.appNamespace | quote }}
+  {{- if $egress.dataCIDRs }}
+  # Operator-provided CIDRs for external PostgreSQL/Redis/MongoDB/Kafka/OpenFGA.
+  - to:
+      {{- range $egress.dataCIDRs }}
+      - ipBlock:
+          cidr: {{ . | quote }}
+      {{- end }}
+    ports:
+      {{- range $egress.dataPorts }}
+      - protocol: TCP
+        port: {{ . }}
+      {{- end }}
+  {{- end }}
+  {{- if $egress.httpsCIDRs }}
+  # Provider APIs, MCP servers and HTTPS bot webhooks.
+  - to:
+      {{- range $egress.httpsCIDRs }}
+      - ipBlock:
+          cidr: {{ . | quote }}
+      {{- end }}
+    ports:
+      - protocol: TCP
+        port: {{ $egress.httpsPort }}
+  {{- end }}
+{{- end }}
+{{- end -}}
+
+{{- if .Values.networkPolicy.enabled }}
+{{- $appNamespace := default .Release.Namespace .Values.networkPolicy.egress.appNamespace -}}
+{{- $ingressSelector := .Values.networkPolicy.ingressController.podSelector -}}
+{{- $monitoringSelector := .Values.networkPolicy.monitoring.podSelector -}}
+{{- $gatewaySelector := include "nonoka.selectorLabels" (dict "root" $ "component" "gateway") | fromYaml -}}
+{{- $gatewayLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "gateway") | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "gateway") }}
+  labels:
+    {{- toYaml $gatewayLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $gatewaySelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if .Values.gateway.ingress.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressController.namespace | quote }}
+          podSelector:
+            {{- toYaml $ingressSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.gateway.ports.http }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.gateway.ports.http }}
+        - protocol: TCP
+          port: {{ .Values.gateway.ports.grpc }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
+          podSelector:
+            {{- toYaml $monitoringSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.gateway.ports.metrics }}
+  {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+
+{{- $msgworkerSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "msgworker") | fromYaml -}}
+{{- $msgworkerLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "msgworker") | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "msgworker") }}
+  labels:
+    {{- toYaml $msgworkerLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $msgworkerSelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.msgworker.ports.metrics }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
+          podSelector:
+            {{- toYaml $monitoringSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.msgworker.ports.metrics }}
+  {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+
+{{- $agentSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "agent-worker") | fromYaml -}}
+{{- $agentLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "agent-worker") | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "agent-worker") }}
+  labels:
+    {{- toYaml $agentLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $agentSelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentWorker.ports.health }}
+        - protocol: TCP
+          port: {{ .Values.agentWorker.ports.metrics }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
+          podSelector:
+            {{- toYaml $monitoringSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.agentWorker.ports.health }}
+        - protocol: TCP
+          port: {{ .Values.agentWorker.ports.metrics }}
+  {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+
+{{- $botSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "bot-worker") | fromYaml -}}
+{{- $botLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "bot-worker") | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "bot-worker") }}
+  labels:
+    {{- toYaml $botLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $botSelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.botWorker.ports.health }}
+        - protocol: TCP
+          port: {{ .Values.botWorker.ports.metrics }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
+          podSelector:
+            {{- toYaml $monitoringSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.botWorker.ports.health }}
+        - protocol: TCP
+          port: {{ .Values.botWorker.ports.metrics }}
+  {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+{{- end }}

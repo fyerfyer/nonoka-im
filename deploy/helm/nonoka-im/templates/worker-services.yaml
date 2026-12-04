@@ -1,0 +1,73 @@
+{{- $msgworkerSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "msgworker") | fromYaml -}}
+{{- $msgworkerLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "msgworker") | fromYaml) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "msgworker") }}
+  labels:
+    {{- toYaml $msgworkerLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ .Values.msgworker.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- toYaml $msgworkerSelector | nindent 4 }}
+---
+{{ $agentSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "agent-worker") | fromYaml -}}
+{{- $agentLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "agent-worker") | fromYaml) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "agent-worker") }}
+  labels:
+    {{- toYaml $agentLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: health
+      port: {{ .Values.agentWorker.ports.health }}
+      targetPort: health
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.agentWorker.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- toYaml $agentSelector | nindent 4 }}
+---
+{{ $botSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "bot-worker") | fromYaml -}}
+{{- $botLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "bot-worker") | fromYaml) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "bot-worker") }}
+  labels:
+    {{- toYaml $botLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: health
+      port: {{ .Values.botWorker.ports.health }}
+      targetPort: health
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.botWorker.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- toYaml $botSelector | nindent 4 }}

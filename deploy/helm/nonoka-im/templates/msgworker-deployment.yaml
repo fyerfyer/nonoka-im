@@ -1,0 +1,161 @@
+{{- $component := "msgworker" -}}
+{{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
+{{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" $component) | fromYaml) -}}
+{{- $podLabels := mergeOverwrite (dict) .Values.commonLabels .Values.msgworker.podLabels (deepCopy $selector) -}}
+{{- $annotations := mergeOverwrite (dict) .Values.commonAnnotations .Values.msgworker.podAnnotations -}}
+{{- $_ := set $annotations "checksum/config" (include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum) -}}
+{{- if and .Values.metrics.enabled .Values.metrics.annotations -}}
+{{- $_ := set $annotations "prometheus.io/scrape" "true" -}}
+{{- $_ := set $annotations "prometheus.io/path" .Values.metrics.path -}}
+{{- $_ := set $annotations "prometheus.io/port" (toString .Values.msgworker.ports.metrics) -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.msgworker.replicas }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  minReadySeconds: 10
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $podLabels | nindent 8 }}
+      annotations:
+        {{- toYaml $annotations | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "nonoka.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.msgworker.terminationGracePeriodSeconds }}
+      {{- with .Values.msgworker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.msgworker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.msgworker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.msgworker.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: msgworker
+          image: {{ include "nonoka.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/msgworker"]
+          args: ["-conf", "/etc/nonoka/msgworker/msgworker.yaml"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.msgworker.ports.metrics }}
+              protocol: TCP
+          env:
+            {{- include "nonoka.commonEnv" . | nindent 12 }}
+            - name: METRICS_ADDR
+              value: ":{{ .Values.msgworker.ports.metrics }}"
+            - name: GATEWAY_GRPC_ADDR
+              {{- if .Values.msgworker.gatewayGrpcAddr }}
+              value: {{ .Values.msgworker.gatewayGrpcAddr | quote }}
+              {{- else }}
+              value: {{ printf "%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway-grpc")) .Values.gateway.ports.grpc | quote }}
+              {{- end }}
+            - name: KAFKA_ENSURE_TOPICS
+              value: {{ .Values.data.kafka.ensureTopics | quote }}
+            - name: KAFKA_STRICT_PARTITIONS
+              value: {{ .Values.data.kafka.strictPartitions | quote }}
+            - name: AGENT_EVENTS_TOPIC
+              value: {{ .Values.data.kafka.agentEventsTopic | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.msgworker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.msgworker.extraEnvFrom }}
+          envFrom:
+            {{- with .Values.existingSecret }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.msgworker.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.msgworker.probes.startup.path }}
+              port: metrics
+            initialDelaySeconds: {{ .Values.msgworker.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.msgworker.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.msgworker.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.msgworker.probes.startup.failureThreshold }}
+            successThreshold: {{ .Values.msgworker.probes.startup.successThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.msgworker.probes.liveness.path }}
+              port: metrics
+            initialDelaySeconds: {{ .Values.msgworker.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.msgworker.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.msgworker.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.msgworker.probes.liveness.failureThreshold }}
+            successThreshold: {{ .Values.msgworker.probes.liveness.successThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.msgworker.probes.readiness.path }}
+              port: metrics
+            initialDelaySeconds: {{ .Values.msgworker.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.msgworker.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.msgworker.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.msgworker.probes.readiness.failureThreshold }}
+            successThreshold: {{ .Values.msgworker.probes.readiness.successThreshold }}
+          {{- if gt (int .Values.msgworker.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ .Values.msgworker.preStopSleepSeconds }}"]
+          {{- end }}
+          resources:
+            {{- toYaml .Values.msgworker.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nonoka/msgworker
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "nonoka.fullname" . }}-config
+        - name: tmp
+          emptyDir: {}

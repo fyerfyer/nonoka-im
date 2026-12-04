@@ -1,0 +1,48 @@
+nonoka-im {{ .Chart.AppVersion }} installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+Gateway:
+  WebSocket URL: {{ include "nonoka.gateway.wsAddr" . }}
+  In-cluster HTTP: http://{{ include "nonoka.componentName" (dict "root" $ "component" "gateway") }}:{{ .Values.gateway.ports.http }}
+  In-cluster gRPC: {{ include "nonoka.componentName" (dict "root" $ "component" "gateway-grpc") }}:{{ .Values.gateway.ports.grpc }}
+  Service type: {{ .Values.gateway.service.type }}{{ if and .Values.gateway.service.nodePort (or (eq .Values.gateway.service.type "NodePort") (eq .Values.gateway.service.type "LoadBalancer")) }} (nodePort {{ .Values.gateway.service.nodePort }}){{ end }}
+
+Workloads:
+  gateway:      {{ .Values.gateway.replicas }} replica(s)
+  msgworker:    {{ .Values.msgworker.replicas }} replica(s)
+  agent-worker: {{ .Values.agentWorker.replicas }} replica(s)
+  bot-worker:   {{ .Values.botWorker.replicas }} replica(s)
+
+{{- if not .Values.existingSecret }}
+WARNING: existingSecret is empty. The workloads will start without secret
+environment variables; AUTH_JWT_SECRET, INTERNAL_PUSH_TOKEN and the worker
+signing keys are required in production.
+{{- else }}
+The Secret "{{ .Values.existingSecret }}" must already exist and contain the
+keys documented in the chart README (AUTH_JWT_SECRET, INTERNAL_PUSH_TOKEN,
+AGENT_WORKER_JWT_SECRET, AGENT_SECRET_KEY, BOT_SECRET_KEY, OPENFGA_API_TOKEN,
+provider keys, and optional passwords).
+{{- end }}
+
+{{- if and (not .Values.openfga.autoBootstrap) (or (not .Values.openfga.storeId) (not .Values.openfga.modelId)) }}
+WARNING: OpenFGA auto bootstrap is disabled but openfga.storeId / modelId are
+not both set. Provide both values or the matching keys through the Secret.
+{{- end }}
+
+{{- if .Values.migration.enabled }}
+A pre-install/pre-upgrade Helm hook runs /app/nonoka-migrate with DB_MIGRATE=on.
+Application pods run with DB_MIGRATE=off. Do not roll back across destructive
+schema migrations; see the chart README for expand/contract guidance.
+{{- end }}
+
+{{- if .Values.gateway.ingress.enabled }}
+Ingress is enabled. Verify the host/TLS secret and the WebSocket annotations.
+{{- if not .Values.gateway.publicUrl }}
+GATEWAY_WS_ADDR is derived from the first Ingress host:
+{{ include "nonoka.gateway.wsAddr" . }}
+{{- end }}
+{{- end }}
+
+{{- if eq .Values.nonokaEnv "production" }}
+NONOKA_ENV=production: the applications fail closed on weak demo secrets,
+empty JWT origins and unprotected pprof.
+{{- end }}
