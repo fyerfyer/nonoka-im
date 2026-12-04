@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -179,6 +180,60 @@ func TestRunBroadcasterDropsDeltaAfterTerminal(t *testing.T) {
 	}
 	if events[len(events)-1].Type != RunCompleted {
 		t.Fatalf("last event = %+v, want completed", events[len(events)-1])
+	}
+}
+
+type flakyTransport struct {
+	mu        sync.Mutex
+	failNext  bool
+	delivered []RunEvent
+}
+
+func (t *flakyTransport) PushRunEventsToUser(_ context.Context, _ int64, events []RunEvent) (int32, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.failNext {
+		t.failNext = false
+		return 0, errors.New("transport unavailable")
+	}
+	t.delivered = append(t.delivered, events...)
+	return int32(len(events)), nil
+}
+
+func TestRunBroadcasterRetriesTerminalAfterPublishFailure(t *testing.T) {
+	store := NewMemoryRunEventStore()
+	transport := &flakyTransport{}
+	broadcaster := NewRunBroadcaster(store, transport, nil, nil)
+	defer broadcaster.Close()
+	ctx := context.Background()
+
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 41, Type: RunStarted, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	transport.mu.Lock()
+	transport.failNext = true
+	transport.mu.Unlock()
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 41, Type: RunFailed, Topic: "p2p_1_2"}, []int64{1}); err == nil {
+		t.Fatal("failed transport must return an error for a terminal event")
+	}
+	// The failed terminal must not close the stream; the claim-lease retry has
+	// to be able to publish it.
+	if err := broadcaster.Publish(ctx, RunEvent{RunID: 41, Type: RunFailed, Topic: "p2p_1_2"}, []int64{1}); err != nil {
+		t.Fatalf("retry terminal: %v", err)
+	}
+	transport.mu.Lock()
+	delivered := append([]RunEvent(nil), transport.delivered...)
+	transport.mu.Unlock()
+	if len(delivered) == 0 || delivered[len(delivered)-1].Type != RunFailed {
+		t.Fatalf("terminal retry was not delivered: %+v", delivered)
+	}
+}
+
+func TestRunBroadcasterTerminalAfterCloseReturnsError(t *testing.T) {
+	broadcaster := NewRunBroadcaster(NewMemoryRunEventStore(), &recordingTransport{}, nil, nil)
+	broadcaster.Close()
+	if err := broadcaster.Publish(context.Background(), RunEvent{RunID: 51, Type: RunCompleted}, []int64{1}); !errors.Is(err, ErrBroadcasterClosed) {
+		t.Fatalf("terminal after close err=%v, want ErrBroadcasterClosed", err)
 	}
 }
 

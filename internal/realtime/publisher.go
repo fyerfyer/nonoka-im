@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,6 +14,11 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// ErrBroadcasterClosed is returned for terminal events after the broadcaster
+// has shut down, so callers do not mark an undelivered terminal event as
+// published.
+var ErrBroadcasterClosed = errors.New("run event broadcaster closed")
 
 // RunEventTransport pushes an ordered batch of run events to all live
 // connections of one user. Implementations may coalesce or buffer transient
@@ -86,6 +92,12 @@ func (b *RunBroadcaster) Publish(ctx context.Context, event RunEvent, recipients
 		return nil
 	}
 	if b.isClosed() {
+		if event.Type.IsTerminal() {
+			// A terminal event must not be reported as published when the
+			// broadcaster is shutting down; the durable claim then stays open
+			// for the maintenance reconciler.
+			return ErrBroadcasterClosed
+		}
 		return nil
 	}
 	if event.Type == RunDelta && b.DeltaFlushInterval > 0 {
@@ -112,9 +124,11 @@ func (b *RunBroadcaster) Publish(ctx context.Context, event RunEvent, recipients
 	}
 	b.flushPendingLocked(rs)
 	err := b.publishLocked(ctx, event, recipients)
-	if event.Type.IsTerminal() {
+	if event.Type.IsTerminal() && err == nil {
 		// Mark under publishMu so a concurrent delta either precedes this
-		// terminal (and is flushed above) or is rejected below.
+		// terminal (and is flushed above) or is rejected below. A failed
+		// terminal publish leaves the stream open so the claim-lease retry can
+		// publish instead of being dropped as post-terminal noise.
 		rs.mu.Lock()
 		rs.closed.Store(true)
 		rs.pending.Reset()
