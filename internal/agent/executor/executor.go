@@ -239,6 +239,13 @@ func (e *Executor) HandleClaimDenial(ctx context.Context, denial domain.ClaimDen
 	e.log().Warnf("run %d blocked by budget: %v", denial.Run.ID, denial.Err)
 }
 
+// ReconcileTerminal publishes the event for a run whose durable state is
+// already terminal. The sweeper uses it after failing abandoned runs.
+func (e *Executor) ReconcileTerminal(ctx context.Context, runID uint64) error {
+	_, err := e.finalizer().ReconcileTerminal(ctx, runID)
+	return err
+}
+
 func (e *Executor) heartbeatInterval() time.Duration {
 	if e.Heartbeat > 0 {
 		return e.Heartbeat
@@ -556,7 +563,11 @@ func (e *Executor) resolve(ctx context.Context, agent *domain.Agent, version *do
 			continue
 		}
 		exposed := binding.Exposed
-		if exposed == "" {
+		if exposed == "" || !domain.ValidMCPExposedName(exposed) {
+			// Old versions stored the raw remote tool name. The provider
+			// sanitizes it at runtime, so side-effect and approval policy names
+			// must use the same canonical value or a write tool could bypass its
+			// ask policy.
 			exposed = domain.MCPExposedName(binding.ServerID, binding.Tool)
 		}
 		mcpTools = append(mcpTools, port.MCPTool{

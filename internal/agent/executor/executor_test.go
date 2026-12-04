@@ -57,7 +57,7 @@ func (s *executorStoreStub) ReleaseRun(context.Context, uint64, string) (bool, e
 	return true, nil
 }
 func (s *executorStoreStub) DeleteCheckpoint(context.Context, string) error { return nil }
-func (s *executorStoreStub) FailRun(_ context.Context, run *domain.AgentRun, failure domain.Failure, _ int, update map[string]interface{}) error {
+func (s *executorStoreStub) FailRun(_ context.Context, run *domain.AgentRun, failure domain.Failure, _ int, update map[string]interface{}) (string, error) {
 	s.failures = append(s.failures, failure)
 	if s.current != nil {
 		s.current.Status = domain.RunFailed
@@ -67,7 +67,7 @@ func (s *executorStoreStub) FailRun(_ context.Context, run *domain.AgentRun, fai
 		s.current.AttemptID = ""
 		_ = update
 	}
-	return nil
+	return domain.RunFailed, nil
 }
 
 type executorReader struct {

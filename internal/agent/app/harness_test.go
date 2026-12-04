@@ -461,6 +461,7 @@ type fakeRunStore struct {
 	turns         []domain.AgentTurn
 	values        map[string]interface{}
 	failures      []domain.Failure
+	failStatus    string
 	current       *domain.AgentRun
 	afterComplete *domain.AgentRun
 }
@@ -488,9 +489,12 @@ func (f *fakeRunStore) UpdateRunFenced(context.Context, uint64, string, map[stri
 func (f *fakeRunStore) ListRunCitations(context.Context, uint64) ([]domain.AgentRunCitation, error) {
 	return nil, nil
 }
-func (f *fakeRunStore) FailRun(_ context.Context, _ *domain.AgentRun, failure domain.Failure, _ int, _ map[string]interface{}) error {
+func (f *fakeRunStore) FailRun(_ context.Context, _ *domain.AgentRun, failure domain.Failure, _ int, _ map[string]interface{}) (string, error) {
 	f.failures = append(f.failures, failure)
-	return nil
+	if f.failStatus != "" {
+		return f.failStatus, nil
+	}
+	return domain.RunFailed, nil
 }
 func (f *fakeRunStore) CreateApproval(_ context.Context, row *domain.AgentApproval) error {
 	row.ID = 1

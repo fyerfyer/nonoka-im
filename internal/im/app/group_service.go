@@ -154,8 +154,13 @@ func (s *GroupService) ListMine(ctx context.Context, userID int64) ([]*domain.Gr
 	}
 	visible := make([]*domain.Group, 0, len(groups))
 	for _, group := range groups {
-		if s.Authorizer.CanAccessTopic(ctx, userID, group.Topic) == nil {
+		err := s.Authorizer.CanAccessTopic(ctx, userID, group.Topic)
+		if err == nil {
 			visible = append(visible, group)
+			continue
+		}
+		if mapped := mapAuthzError(s.Authorizer, err); errors.Is(mapped, ErrAuthzUnavailable) {
+			return nil, mapped
 		}
 	}
 	return visible, nil
@@ -281,7 +286,11 @@ func (s *GroupService) ListMembers(ctx context.Context, userID int64, groupID st
 
 func (s *GroupService) requireMember(ctx context.Context, userID int64, group *domain.Group) error {
 	if s.Authorizer != nil {
-		if s.Authorizer.CanAccessTopic(ctx, userID, group.Topic) != nil {
+		if err := s.Authorizer.CanAccessTopic(ctx, userID, group.Topic); err != nil {
+			mapped := mapAuthzError(s.Authorizer, err)
+			if errors.Is(mapped, ErrAuthzUnavailable) {
+				return mapped
+			}
 			return ErrGroupForbidden
 		}
 		// A failed ACL revoke must not leave a removed member with group read
@@ -289,14 +298,20 @@ func (s *GroupService) requireMember(ctx context.Context, userID int64, group *d
 		// the fallback cannot be evaluated.
 		if s.MemberChecker != nil {
 			member, err := s.MemberChecker.IsGroupMember(ctx, group.GroupID, userID)
-			if err != nil || !member {
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+			}
+			if !member {
 				return ErrGroupForbidden
 			}
 		}
 		return nil
 	}
 	member, err := s.Repo.IsGroupMember(ctx, group.GroupID, userID)
-	if err != nil || !member {
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrAuthzUnavailable, err)
+	}
+	if !member {
 		return ErrGroupForbidden
 	}
 	return nil

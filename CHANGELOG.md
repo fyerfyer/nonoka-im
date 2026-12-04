@@ -33,8 +33,25 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Agent runs re-check status/attempt before execution and reply, route terminal
   state/events through one finalizer, reconcile ambiguous `CompleteRun`
   commits, drain unstarted claims on shutdown, key `agent-events` by topic,
-  and use a semantic tool-invocation ledger identity. Skill/MCP runtime policy
-  revalidates visibility/review/targets and MCP CRUD cleans child rows.
+  and use a semantic tool-invocation ledger identity. Terminal events are
+  claimed once in PostgreSQL so admin cancel/skip, the executor finalizer and
+  the sweeper cannot write duplicate terminal events; retryable failures no
+  longer emit a terminal `RunFailed` that closes the stream. Skill/MCP runtime
+  policy revalidates visibility/review/targets and MCP CRUD cleans child rows.
+- msgworker backfills `topic_seqs` from the highest persisted message seq
+  before consuming, so an upgraded topic whose old coarse backup lagged behind
+  cannot collide with existing `(topic, topic_seq)` rows.
+- The conversation coalescer flushes an evicted topic instead of dropping its
+  unread delta when the in-memory topic map is full, and stale-unread repair
+  uses a cursor compare-and-clear so a concurrently arriving message is not
+  wiped.
+- Gateway data/stream queue accounting now reserves the global byte budget on
+  the timeout path as well, and close drains wait for in-flight senders.
+  Same-device eviction publishes a bare old connection id (normalizing legacy
+  `node|conn` values) so a cross-gateway login actually closes the old socket.
+  MCP PATCH updates preserve omitted visibility/auth/transport fields, and
+  legacy unsanitized MCP tool names are mapped at runtime with an authorization
+  fallback to their old OpenFGA binding.
 - `make test` now runs the full integration suite once; quickstart uses
   `configs/config.local-infra.yaml`; architecture tests are a declarative
   dependency matrix; CI checks `go mod tidy`, generated frontend proto, exact

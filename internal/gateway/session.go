@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/gatewayregistry"
@@ -22,6 +23,7 @@ type SessionChangeEvent struct {
 	DeviceID  string `json:"device_id"`
 	Action    string `json:"action"` // "set", "del", "expire"
 	NodeID    string `json:"node_id"`
+	OldNodeID string `json:"old_node_id,omitempty"`
 	OldConnID string `json:"old_conn_id,omitempty"`
 	NewConnID string `json:"new_conn_id,omitempty"`
 	At        int64  `json:"at"`
@@ -30,7 +32,7 @@ type SessionChangeEvent struct {
 // publishSessionChange publishes a session change event to Redis Pub/Sub.
 // Errors are logged but not returned: this is a best-effort cache invalidation
 // mechanism and should not block the hot path.
-func (s *SessionManager) publishSessionChange(ctx context.Context, userID int64, deviceID, action, oldConnID, newConnID string) {
+func (s *SessionManager) publishSessionChange(ctx context.Context, userID int64, deviceID, action, oldNodeID, oldConnID, newConnID string) {
 	if s.redis == nil {
 		return
 	}
@@ -39,6 +41,7 @@ func (s *SessionManager) publishSessionChange(ctx context.Context, userID int64,
 		DeviceID:  deviceID,
 		Action:    action,
 		NodeID:    s.nodeID,
+		OldNodeID: oldNodeID,
 		OldConnID: oldConnID,
 		NewConnID: newConnID,
 		At:        time.Now().Unix(),
@@ -71,9 +74,27 @@ func (s *SessionManager) StartReplacementSubscriber(ctx context.Context, closeLo
 			if err := json.Unmarshal([]byte(msg.Payload), &event); err != nil {
 				continue
 			}
-			if event.Action == "set" && event.OldConnID != "" && event.OldConnID != event.NewConnID {
-				closeLocal(event.OldConnID)
+			if event.Action != "set" || event.OldConnID == "" || event.OldConnID == event.NewConnID {
+				continue
 			}
+			// Older publishers put the whole "node|conn" session value in
+			// old_conn_id. Normalize both formats to a bare connection id.
+			legacyNodeID, oldConnID := splitSessionValue(event.OldConnID)
+			oldNodeID := event.OldNodeID
+			if oldNodeID == "" {
+				oldNodeID = legacyNodeID
+			}
+			if oldConnID == "" {
+				oldConnID = event.OldConnID
+			}
+			if oldConnID == "" || oldConnID == event.NewConnID {
+				continue
+			}
+			// Only the gateway that owned the old socket needs to close it.
+			if oldNodeID != "" && oldNodeID != s.nodeID {
+				continue
+			}
+			closeLocal(oldConnID)
 		}
 	}
 }
@@ -168,8 +189,16 @@ func (s *SessionManager) SetSession(ctx context.Context, userID int64, deviceID,
 	if err != nil {
 		return "", err
 	}
-	s.publishSessionChange(ctx, userID, deviceID, "set", old, connID)
-	return old, nil
+	oldNodeID, oldConnID := splitSessionValue(old)
+	s.publishSessionChange(ctx, userID, deviceID, "set", oldNodeID, oldConnID, connID)
+	return oldConnID, nil
+}
+
+// splitSessionValue accepts both the current node|connection format and legacy
+// node-only values. Legacy values yield an empty connection id.
+func splitSessionValue(value string) (nodeID, connID string) {
+	nodeID, connID, _ = strings.Cut(value, "|")
+	return nodeID, connID
 }
 
 // GetSession returns the node ID where the user is connected.
@@ -227,7 +256,7 @@ func (s *SessionManager) DelSession(ctx context.Context, userID int64, deviceID,
 		return nil
 	}
 	if err == nil && deleted == 1 {
-		s.publishSessionChange(ctx, userID, deviceID, "del", sessionValue(s.nodeID, connID), "")
+		s.publishSessionChange(ctx, userID, deviceID, "del", s.nodeID, connID, "")
 	}
 	return err
 }

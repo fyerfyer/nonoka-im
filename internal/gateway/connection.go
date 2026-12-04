@@ -119,6 +119,16 @@ type Connection struct {
 	metrics *metrics.Metrics
 
 	closeCh chan struct{}
+	// sendMu serializes data/stream enqueue against finalizeClose's drain.
+	// Without it a producer that reserved budget just before close can enqueue
+	// after the drain, leaking the reservation forever.
+	sendMu        sync.Mutex
+	sendCond      *sync.Cond
+	enqueueClosed bool
+	// inflightSends counts timeout-bounded producers that reserved budget but
+	// have not yet enqueued or rolled back. finalizeClose waits for them before
+	// draining so a reserved frame cannot be enqueued after the drain.
+	inflightSends int
 	// closeFrameOnce ensures a shutdown path and a racing Close never emit
 	// duplicate close control frames.
 	closeFrameOnce sync.Once
@@ -173,6 +183,7 @@ func NewConnection(wsConn *websocket.Conn, connID string, readTimeout time.Durat
 	if len(m) > 0 {
 		c.metrics = m[0]
 	}
+	c.sendCond = sync.NewCond(&c.sendMu)
 	c.lastActive.Store(time.Now().UnixNano())
 	c.state.Store(int32(ConnStateConnected))
 	return c
@@ -415,6 +426,11 @@ func (c *Connection) SendRawBytesStreamUnsafe(data []byte) error {
 }
 
 func (c *Connection) sendRawBytesStreamInternal(data []byte) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.enqueueClosed || c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
 	size := int64(len(data))
 	if c.queuedStreamBytes.Add(size) > maxQueuedStreamBytes {
 		c.queuedStreamBytes.Add(-size)
@@ -442,6 +458,11 @@ func (c *Connection) sendRawBytesStreamInternal(data []byte) error {
 }
 
 func (c *Connection) sendRawBytesInternal(data []byte) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.enqueueClosed || c.State() == ConnStateClosed {
+		return ErrConnectionClosed
+	}
 	size := int64(len(data))
 	if c.queuedDataBytes.Add(size) > maxQueuedDataBytes {
 		c.queuedDataBytes.Add(-size)
@@ -563,24 +584,57 @@ func (c *Connection) SendRawBytesWithTimeoutUnsafe(data []byte, timeout time.Dur
 }
 
 func (c *Connection) sendRawBytesWithTimeoutInternal(data []byte, timeout time.Duration) error {
+	c.sendMu.Lock()
+	if c.enqueueClosed || c.State() == ConnStateClosed {
+		c.sendMu.Unlock()
+		return ErrConnectionClosed
+	}
 	size := int64(len(data))
 	if c.queuedDataBytes.Add(size) > maxQueuedDataBytes {
 		c.queuedDataBytes.Add(-size)
+		c.sendMu.Unlock()
 		return ErrSendChannelFull
 	}
+	if !c.budget.Reserve(size) {
+		c.queuedDataBytes.Add(-size)
+		c.sendMu.Unlock()
+		if c.metrics != nil {
+			c.metrics.IncGatewayPushDropped()
+		}
+		return ErrSendChannelFull
+	}
+	// The blocking select below must not hold sendMu. Register the reservation
+	// as in flight instead; finalizeClose closes closeCh and then waits for
+	// in-flight producers before draining, so no reserved frame can land in a
+	// channel after the drain.
+	c.inflightSends++
+	c.sendMu.Unlock()
+
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	select {
 	case c.sendCh <- data:
+		c.finishInflightSend()
 		return nil
 	case <-c.closeCh:
 		c.queuedDataBytes.Add(-size)
+		c.budget.Release(size)
+		c.finishInflightSend()
 		return ErrConnectionClosed
 	case <-timer.C:
 		c.queuedDataBytes.Add(-size)
+		c.budget.Release(size)
+		c.finishInflightSend()
 		return ErrSendChannelFull
 	}
+}
+
+func (c *Connection) finishInflightSend() {
+	c.sendMu.Lock()
+	c.inflightSends--
+	c.sendCond.Broadcast()
+	c.sendMu.Unlock()
 }
 
 // SendCloseFrame writes a WebSocket close control frame without touching the
@@ -644,10 +698,15 @@ func (c *Connection) finalizeClose() {
 	if c.wsConn != nil {
 		c.wsConn.Close()
 	}
+	// Stop new data/stream producers, then drain what they already enqueued.
+	// Holding sendMu while closed/draining prevents the reserve-then-enqueue
+	// race that would otherwise leak queued-byte budget after close.
+	c.sendMu.Lock()
+	c.enqueueClosed = true
 	close(c.closeCh)
-	// Release queued-frame budget. The write loop may be draining at the same
-	// time; a channel item is consumed by exactly one side, so each byte is
-	// released once.
+	for c.inflightSends > 0 {
+		c.sendCond.Wait()
+	}
 	for {
 		select {
 		case data := <-c.sendCh:
@@ -668,6 +727,7 @@ func (c *Connection) finalizeClose() {
 		}
 		break
 	}
+	c.sendMu.Unlock()
 	if c.onClose != nil {
 		c.onClose(c)
 	}

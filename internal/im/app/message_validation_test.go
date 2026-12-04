@@ -115,7 +115,7 @@ func TestMessageServiceRejectsControlCharactersInClientMsgID(t *testing.T) {
 }
 
 func TestMessageServiceRejectsUnsafeOrOversizedGroupTopic(t *testing.T) {
-	svc := &MessageService{Producer: &testProducer{}, Authorizer: testAuthorizer{}}
+	svc := &MessageService{Producer: &testProducer{}, Authorizer: testAuthorizer{}, MemberChecker: membershipCheckerStub{member: true}}
 	cases := []string{
 		"grp_" + strings.Repeat("a", maxGroupIDLength+1),
 		"grp_team/users",

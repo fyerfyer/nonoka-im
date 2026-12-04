@@ -174,6 +174,50 @@ func TestUpdateSharedConnectionResetsReviewAndDisables(t *testing.T) {
 	}
 }
 
+func TestUpdatePartialConnectionChangeKeepsVisibilityAndRequiresReview(t *testing.T) {
+	base := sharedServer()
+	svc, store := newMCPTestService(base)
+
+	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, MCPInput{
+		URL: "https://new.example.com/mcp",
+	})
+	if err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	if updated.Visibility != domain.VisibilityShared {
+		t.Fatalf("visibility = %q, want %q", updated.Visibility, domain.VisibilityShared)
+	}
+	if updated.AuthType != domain.MCPAuthNone || updated.Transport != domain.MCPTransportHTTP {
+		t.Fatalf("connection defaults changed: auth=%q transport=%q", updated.AuthType, updated.Transport)
+	}
+	if updated.ReviewStatus != domain.ReviewPending || updated.Enabled {
+		t.Fatalf("partial connection change must require review and disable: %+v", updated)
+	}
+	if store.server.Name != base.Name {
+		t.Fatalf("omitted name changed to %q", store.server.Name)
+	}
+}
+
+func TestUpdatePartialConnectionChangePreservesCredential(t *testing.T) {
+	base := sharedServer()
+	base.AuthType = domain.MCPAuthBearer
+	base.CredentialEnc = "sealed:secret-token"
+	svc, store := newMCPTestService(base)
+
+	updated, err := svc.Update(context.Background(), base.OwnerUserID, base.ID, MCPInput{
+		URL: "https://new.example.com/mcp",
+	})
+	if err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	if updated.AuthType != domain.MCPAuthBearer {
+		t.Fatalf("auth type = %q, want bearer", updated.AuthType)
+	}
+	if store.server.CredentialEnc != base.CredentialEnc {
+		t.Fatalf("credential changed to %q, want preserved", store.server.CredentialEnc)
+	}
+}
+
 func TestUpdateSharedConnectionChangesRequireReview(t *testing.T) {
 	cases := []struct {
 		name   string

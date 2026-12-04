@@ -270,10 +270,10 @@ func provideFileStore(db *mongo.Database) *mongostore.FileStore {
 	return mongostore.NewFileStore(db)
 }
 
-func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *imapp.FileService, groups *imgroup.Service, logger log.Logger, m *metrics.Metrics) *imapp.MessageService {
+func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *imapp.FileService, groupRepo imdata.GroupRepo, logger log.Logger, m *metrics.Metrics) *imapp.MessageService {
 	return &imapp.MessageService{
 		Producer: producer, Authorizer: authorizer, Attachments: attachments,
-		MemberChecker: groups, Metrics: m, Log: log.NewHelper(logger),
+		MemberChecker: groupRepo, Metrics: m, Log: log.NewHelper(logger),
 	}
 }
 
@@ -281,8 +281,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (imapp.Sear
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, groups *imgroup.Service, logger log.Logger) *imapp.QueryService {
-	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groups, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex imapp.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, logger log.Logger) *imapp.QueryService {
+	return &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *imapp.QueryService) *imapp.ConversationService {

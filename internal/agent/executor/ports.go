@@ -22,7 +22,7 @@ type Store interface {
 	UpdateRunFenced(ctx context.Context, id uint64, attemptID string, values map[string]interface{}) error
 	ReleaseRun(ctx context.Context, id uint64, attemptID string) (bool, error)
 	DeleteCheckpoint(ctx context.Context, checkpointID string) error
-	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) error
+	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) (string, error)
 }
 
 // Registry resolves MCP server/tool records for version resolution.

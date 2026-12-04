@@ -133,12 +133,35 @@ func (s *RunService) Act(ctx context.Context, userID int64, runID uint64, action
 	if err := s.Store.SetRunAction(ctx, runID, action, acknowledgeSideEffect); err != nil {
 		return err
 	}
-	if action == "cancel" && s.Publisher != nil {
-		_ = s.Publisher.Publish(context.WithoutCancel(ctx), realtime.RunEvent{
-			RunID: run.ID, Type: realtime.RunCancelled, Topic: run.Topic, AgentID: run.AgentID,
-			ActorUserID: run.ActorUserID, Status: domain.RunCancelled, ErrorCode: "cancelled",
-			TimestampMs: time.Now().UnixMilli(),
-		}, []int64{run.ActorUserID})
+	if action != "cancel" && action != "skip" {
+		return nil
 	}
+	// Both actions leave the run in a terminal cancelled state. The executor
+	// and sweeper use their own broadcaster in agent-worker, so claim the one
+	// terminal event in PostgreSQL before publishing. If another process
+	// already published it, this is a no-op.
+	if s.Publisher == nil {
+		return nil
+	}
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	claimed, claimErr := s.Store.ClaimTerminalEvent(claimCtx, runID)
+	cancel()
+	if claimErr != nil {
+		// The run is already cancelled; a missing live event is recoverable
+		// through the persisted run/message, so do not fail the API call.
+		claimed = true
+	}
+	if !claimed {
+		return nil
+	}
+	code := "cancelled"
+	if action == "skip" {
+		code = "skipped"
+	}
+	_ = s.Publisher.Publish(context.WithoutCancel(ctx), realtime.RunEvent{
+		RunID: run.ID, Type: realtime.RunCancelled, Topic: run.Topic, AgentID: run.AgentID,
+		ActorUserID: run.ActorUserID, Status: domain.RunCancelled, ErrorCode: code,
+		TimestampMs: time.Now().UnixMilli(),
+	}, []int64{run.ActorUserID})
 	return nil
 }

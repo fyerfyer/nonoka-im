@@ -166,16 +166,16 @@ func (s *Store) CompleteRun(ctx context.Context, run *domain.AgentRun, turn *dom
 // FailRun records a failed execution attempt. Retryable failures return the
 // run to queued with a next_attempt_at; the attempt count comes from the row,
 // so a process restart cannot reset it. Non-retryable failures are terminal.
-func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) error {
+func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) (string, error) {
 	if run == nil || run.AttemptID == "" {
-		return domain.ErrRunState
+		return "", domain.ErrRunState
 	}
 	// A write tool whose intent was recorded (it may already have committed an
 	// external effect) makes the run unsafe to retry automatically, even if
 	// the failure itself is transient.
 	var sideEffectAt sql.NullTime
 	if err := s.db.WithContext(ctx).Model(&AgentRunRow{}).Where("id = ?", run.ID).Pluck("side_effect_at", &sideEffectAt).Error; err != nil {
-		return fmt.Errorf("%w: %w", domain.ErrTransient, err)
+		return "", fmt.Errorf("%w: %w", domain.ErrTransient, err)
 	}
 	if sideEffectAt.Valid && failure.Retryable {
 		failure.Retryable = false
@@ -213,12 +213,31 @@ func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domai
 	}
 	values["status"] = status
 	if err := s.UpdateRunFenced(ctx, run.ID, run.AttemptID, values); err != nil {
-		return transientOrDomain(err)
+		return "", transientOrDomain(err)
 	}
 	if status == domain.RunQueued {
 		_ = addQueueHeadTx(ctx, s.db, run.RunClass, run.AgentID)
 	}
-	return nil
+	return status, nil
+}
+
+// ClaimTerminalEvent atomically assigns ownership of the one terminal run
+// event to the caller. Multiple replicas (gateway admin actions and the
+// agent-worker finalizer/sweeper) can observe the same terminal row, so the
+// publish must be gated by a durable claim rather than an in-process stream
+// flag.
+func (s *Store) ClaimTerminalEvent(ctx context.Context, id uint64) (bool, error) {
+	if id == 0 {
+		return false, nil
+	}
+	result := s.db.WithContext(ctx).Model(&AgentRunRow{}).
+		Where("id = ? AND terminal_event_at IS NULL AND status IN ?", id,
+			[]string{domain.RunCompleted, domain.RunFailed, domain.RunCancelled}).
+		UpdateColumn("terminal_event_at", time.Now())
+	if result.Error != nil {
+		return false, transientOrDomain(result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // retryBackoff is exponential with a 5 minute cap: 5s, 10s, 20s, ...
@@ -327,46 +346,58 @@ func (s *Store) TrySweepLock(ctx context.Context) (func(), bool, error) {
 }
 
 // SweepStaleRuns recovers runs whose worker stopped heartbeating. Runs under
-// the attempt limit are requeued; exhausted runs are failed. The decision is
+// the attempt limit are requeued; exhausted runs are failed. Failed IDs are
+// returned so the sweeper can publish their terminal event. The decision is
 // based on the lease, not a hard-coded elapsed time.
-func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued, failed int64, err error) {
+func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued int64, failedIDs []uint64, err error) {
 	if maxAttempts <= 0 {
 		maxAttempts = 5
 	}
+	now := time.Now()
 	// A run that recorded a write-tool side effect must never be requeued
 	// automatically: the tool may have committed before the worker died, and
 	// the next attempt could perform the side effect again with a new call ID.
+	// RETURNING gives the sweeper the run IDs that need a terminal live event.
+	sideEffectSQL := `
+		UPDATE agent_runs
+		SET status = ?, error_code = ?, error_class = ?, last_error = ?,
+		    finished_at = ?, attempt_id = '', lease_until = NULL
+		WHERE status = ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NOT NULL
+		RETURNING id`
+	var sideEffectIDs []uint64
+	if err := s.db.WithContext(ctx).Raw(sideEffectSQL,
+		domain.RunFailed, domain.FailureCodeManualRetry, domain.FailureClassSideEffect,
+		"worker lease expired after a side effect was committed; manual retry required",
+		now, domain.RunRunning,
+	).Scan(&sideEffectIDs).Error; err != nil {
+		return 0, nil, transientOrDomain(err)
+	}
+	failedIDs = append(failedIDs, sideEffectIDs...)
+
+	exhaustedSQL := `
+		UPDATE agent_runs
+		SET status = ?, error_code = ?, error_class = ?, last_error = ?,
+		    finished_at = ?, attempt_id = '', lease_until = NULL
+		WHERE status = ? AND attempts >= ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NULL
+		RETURNING id`
+	var exhaustedIDs []uint64
+	if err := s.db.WithContext(ctx).Raw(exhaustedSQL,
+		domain.RunFailed, "lease_expired", "transient_infra",
+		"agent run exhausted retry attempts after worker lease expiry",
+		now, domain.RunRunning, maxAttempts,
+	).Scan(&exhaustedIDs).Error; err != nil {
+		return 0, nil, transientOrDomain(err)
+	}
+	failedIDs = append(failedIDs, exhaustedIDs...)
+
 	res := s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("status = ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NOT NULL", domain.RunRunning).
-		Updates(map[string]interface{}{
-			"status": domain.RunFailed, "error_code": domain.FailureCodeManualRetry,
-			"error_class": domain.FailureClassSideEffect,
-			"last_error":  "worker lease expired after a side effect was committed; manual retry required",
-			"finished_at": time.Now(), "attempt_id": "", "lease_until": nil,
-		})
-	if res.Error != nil {
-		return 0, 0, transientOrDomain(res.Error)
-	}
-	failed = res.RowsAffected
-	res = s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("status = ? AND attempts >= ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NULL", domain.RunRunning, maxAttempts).
-		Updates(map[string]interface{}{
-			"status": domain.RunFailed, "error_code": "lease_expired", "error_class": "transient_infra",
-			"last_error":  "agent run exhausted retry attempts after worker lease expiry",
-			"finished_at": time.Now(), "attempt_id": "", "lease_until": nil,
-		})
-	if res.Error != nil {
-		return 0, 0, transientOrDomain(res.Error)
-	}
-	failed += res.RowsAffected
-	res = s.db.WithContext(ctx).Model(&AgentRunRow{}).
 		Where("status = ? AND attempts < ? AND (lease_until IS NULL OR lease_until < now()) AND side_effect_at IS NULL", domain.RunRunning, maxAttempts).
 		Updates(map[string]interface{}{
 			"status": domain.RunQueued, "started_at": nil, "attempt_id": "", "lease_until": nil,
-			"next_attempt_at": time.Now(),
+			"next_attempt_at": now,
 		})
 	if res.Error != nil {
-		return 0, 0, transientOrDomain(res.Error)
+		return 0, nil, transientOrDomain(res.Error)
 	}
 	requeued = res.RowsAffected
 	if requeued > 0 {
@@ -374,10 +405,10 @@ func (s *Store) SweepStaleRuns(ctx context.Context, maxAttempts int) (requeued, 
 		// cheap (queued partial index) and keeps the virtual queue counts
 		// exact without a second UPDATE ... RETURNING round trip.
 		if err := s.RepairQueueHeads(ctx); err != nil {
-			return requeued, failed, err
+			return requeued, failedIDs, err
 		}
 	}
-	return requeued, failed, nil
+	return requeued, failedIDs, nil
 }
 
 // BlockingRun returns the earlier run in the same session that still blocks

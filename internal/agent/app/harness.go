@@ -29,7 +29,7 @@ import (
 type RunStore interface {
 	GetRun(ctx context.Context, id uint64) (*domain.AgentRun, error)
 	CompleteRun(ctx context.Context, run *domain.AgentRun, turn *domain.AgentTurn, snapshot *domain.AgentContextSnapshot, values map[string]interface{}) error
-	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) error
+	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) (string, error)
 	UpdateRunFenced(ctx context.Context, runID uint64, attemptID string, values map[string]interface{}) error
 	ListRunCitations(ctx context.Context, runID uint64) ([]domain.AgentRunCitation, error)
 	CreateApproval(ctx context.Context, row *domain.AgentApproval) error

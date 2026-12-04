@@ -22,6 +22,10 @@ type Sweeper struct {
 	// MaxAttempts bounds how many times a run may be reclaimed before it is
 	// marked failed instead of requeued.
 	MaxAttempts int
+	// Reconcile emits the terminal event for a run the sweeper just failed.
+	// Without it a live RunStream would never learn about the terminal row and
+	// would hang until the client reconnects.
+	Reconcile func(ctx context.Context, runID uint64) error
 }
 
 func (s *Sweeper) Run(ctx context.Context) {
@@ -56,7 +60,8 @@ func (s *Sweeper) Sweep(parent context.Context) {
 	}
 	defer release()
 	start := time.Now()
-	requeued, failed, err := s.Store.SweepStaleRuns(ctx, s.MaxAttempts)
+	requeued, failedIDs, err := s.Store.SweepStaleRuns(ctx, s.MaxAttempts)
+	failed := int64(len(failedIDs))
 	if s.Metrics != nil {
 		s.Metrics.SweepsTotal.Inc()
 		s.Metrics.SweepDuration.Observe(time.Since(start).Seconds())
@@ -70,6 +75,13 @@ func (s *Sweeper) Sweep(parent context.Context) {
 		}
 		if requeued > 0 || failed > 0 {
 			s.log().Infof("swept stale runs: requeued=%d failed=%d", requeued, failed)
+		}
+		if s.Reconcile != nil {
+			for _, runID := range failedIDs {
+				if rerr := s.Reconcile(ctx, runID); rerr != nil {
+					s.log().Warnf("publish terminal event for swept run %d: %v", runID, rerr)
+				}
+			}
 		}
 	}
 

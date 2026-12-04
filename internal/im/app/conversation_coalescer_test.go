@@ -280,7 +280,7 @@ func TestConversationCoalescerStopFlushes(t *testing.T) {
 	}
 }
 
-func TestConversationCoalescerDropsAtTopicCapacity(t *testing.T) {
+func TestConversationCoalescerEvictsAndFlushesAtTopicCapacity(t *testing.T) {
 	repo := &fakeConversationRepo{}
 	c := NewConversationCoalescer(repo, log.DefaultLogger, time.Hour, 1, 1)
 	c.Enqueue(ConversationUpdate{Message: domain.Message{Topic: "p2p_1_2", SenderID: 1, TopicSeq: 1}, RecipientIDs: []int64{1, 2}})
@@ -288,7 +288,14 @@ func TestConversationCoalescerDropsAtTopicCapacity(t *testing.T) {
 	c.Flush()
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
-	if len(repo.updates) != 1 {
-		t.Fatalf("updates=%d want 1 (second topic dropped at capacity)", len(repo.updates))
+	if len(repo.updates) != 2 {
+		t.Fatalf("updates=%d want 2 (capacity must flush, not drop)", len(repo.updates))
+	}
+	topics := map[string]bool{}
+	for _, update := range repo.updates {
+		topics[update.topic] = true
+	}
+	if !topics["p2p_1_2"] || !topics["p2p_1_3"] {
+		t.Fatalf("topics=%v want both conversations", topics)
 	}
 }

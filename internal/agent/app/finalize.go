@@ -15,14 +15,19 @@ import (
 // implemented by the PostgreSQL agent store and by the harness test doubles.
 type FinalizerStore interface {
 	GetRun(ctx context.Context, id uint64) (*domain.AgentRun, error)
-	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) error
+	// FailRun records the failure and returns the resulting durable status:
+	// RunFailed for a terminal failure, or RunQueued when the failure was
+	// scheduled for retry.
+	FailRun(ctx context.Context, run *domain.AgentRun, failure domain.Failure, maxAttempts int, update map[string]interface{}) (string, error)
 	UpdateRunFenced(ctx context.Context, id uint64, attemptID string, values map[string]interface{}) error
 }
 
-// RunFinalizer owns every terminal run transition and its exactly-one terminal
+// RunFinalizer owns terminal run transitions and their exactly-one terminal
 // RunEvent. Executors and the harness must not write a terminal status or emit
 // a terminal event directly: routing both through here keeps failure, cancel,
-// completion, reply and claim-denial paths consistent.
+// completion, reply and claim-denial paths consistent. The one other emitter,
+// the gateway's admin cancel/skip path, shares the same durable
+// ClaimTerminalEvent gate.
 type RunFinalizer struct {
 	Store       FinalizerStore
 	Stream      realtime.RunEventSink
@@ -39,10 +44,16 @@ func (f *RunFinalizer) Fail(parent context.Context, run *domain.AgentRun, failur
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
 	defer cancel()
-	if err := f.Store.FailRun(ctx, run, failure, f.MaxAttempts, update); err != nil {
+	status, err := f.Store.FailRun(ctx, run, failure, f.MaxAttempts, update)
+	if err != nil {
 		return err
 	}
-	f.emit(ctx, run, failureEvent(failure))
+	// A retryable failure leaves the run queued. RunFailed is terminal for the
+	// stream, so emitting it here would close the stream and make the retry's
+	// started/completed events get dropped as post-terminal noise.
+	if status == domain.RunFailed {
+		f.emit(ctx, run, failureEvent(failure))
+	}
 	return nil
 }
 
@@ -118,6 +129,23 @@ func (f *RunFinalizer) emit(ctx context.Context, run *domain.AgentRun, event rea
 	if f == nil || f.Stream == nil || run == nil {
 		return
 	}
+	// Gateway admin actions and the agent-worker use different broadcasters.
+	// Claim the terminal event in PostgreSQL so only one of them writes a
+	// duplicate terminal event/seq into the shared replay buffer.
+	if claimer, ok := f.Store.(interface {
+		ClaimTerminalEvent(context.Context, uint64) (bool, error)
+	}); ok {
+		claimed, err := claimer.ClaimTerminalEvent(ctx, run.ID)
+		if err != nil {
+			if f.Log != nil {
+				f.Log.Warnf("claim terminal run event: run_id=%d err=%v", run.ID, err)
+			}
+			return
+		}
+		if !claimed {
+			return
+		}
+	}
 	event.RunID = run.ID
 	if event.Topic == "" {
 		event.Topic = run.Topic
@@ -176,8 +204,9 @@ func retryableFailureClass(class string) bool {
 	}
 }
 
-// TerminalError marks a failure whose terminal state and event have already
-// been written. The executor's last-resort boundary must not record it again.
+// TerminalError marks a failure whose durable outcome for this attempt has
+// already been settled (failed or queued for retry). The executor's
+// last-resort boundary and post-execution reconciler must not record it again.
 type TerminalError struct{ Err error }
 
 func (e TerminalError) Error() string {

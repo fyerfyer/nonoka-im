@@ -105,6 +105,12 @@ func (r *receiptTestReader) GetMessageSender(context.Context, string, uint64) (i
 	return r.senderID, nil
 }
 
+type allowAllMembers struct{}
+
+func (allowAllMembers) IsGroupMember(context.Context, string, int64) (bool, error) {
+	return true, nil
+}
+
 func (r *receiptTestReader) UpdateReadStatus(_ context.Context, _ int64, _ string, upToSeq uint64) error {
 	r.readUpTo.Store(upToSeq)
 	r.readCalls.Add(1)
@@ -116,8 +122,9 @@ func newReceiptTestHandler(t *testing.T, reader *receiptTestReader) (*Handler, *
 	logger := log.NewStdLogger(io.Discard)
 	m := metrics.NewMetrics()
 	mgr := NewManager(logger, m)
-	h := NewHandler(mgr, nil, nil, &imapp.QueryService{Reader: reader, Authorizer: allowAllAuthorizer{}},
-		[]byte("secret"), HeartbeatConfig{Interval: 30 * time.Second, Timeout: 90 * time.Second}, logger, m)
+	h := NewHandler(mgr, nil, nil, &imapp.QueryService{
+		Reader: reader, Authorizer: allowAllAuthorizer{}, MemberChecker: allowAllMembers{},
+	}, []byte("secret"), HeartbeatConfig{Interval: 30 * time.Second, Timeout: 90 * time.Second}, logger, m)
 	return h, mgr, m
 }
 

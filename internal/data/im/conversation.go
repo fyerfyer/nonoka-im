@@ -306,8 +306,13 @@ func (r *conversationRepo) MarkRead(ctx context.Context, userID int64, topic str
 			// unread counter is the only thing left, clear it when the receipt
 			// covers the known tail. Only MarkRead may move last_read_seq.
 			if target >= row.LastSeq && row.UnreadCount > 0 {
+				// Compare-and-clear: a coalescer flush may have inserted a newer
+				// message and incremented unread between the read above and this
+				// update. Matching the observed cursor/tail keeps that new unread
+				// from being wiped by a stale repair.
 				if err := r.db.WithContext(ctx).Model(&ConversationRow{}).
-					Where("user_id = ? AND topic = ?", userID, topic).
+					Where("user_id = ? AND topic = ? AND last_read_seq = ? AND last_seq = ?",
+						userID, topic, row.LastReadSeq, row.LastSeq).
 					Update("unread_count", 0).Error; err != nil {
 					return fmt.Errorf("clear stale conversation unread: %w", err)
 				}

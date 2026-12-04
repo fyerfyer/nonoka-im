@@ -116,6 +116,7 @@ type AgentRunRow struct {
 	EstimatedCostUSD float64    `gorm:"column:estimated_cost_usd;not null;default:0"`
 	TraceID          string     `gorm:"column:trace_id;size:64;not null;default:''"`
 	RetryAfterAt     *time.Time `gorm:"column:retry_after_at"`
+	TerminalEventAt  *time.Time `gorm:"column:terminal_event_at"`
 	CreatedAt        time.Time  `gorm:"column:created_at"`
 	StartedAt        *time.Time `gorm:"column:started_at"`
 	FinishedAt       *time.Time `gorm:"column:finished_at"`

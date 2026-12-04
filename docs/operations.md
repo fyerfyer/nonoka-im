@@ -122,6 +122,9 @@ PgBouncer sizing are documented in [`docs/pgbouncer-sizing.md`](pgbouncer-sizing
   usage, audit and bot deliveries. Back it up with PITR.
 - MongoDB is authoritative for message bodies, inboxes, mentions and topic
   sequence floors. Use a consistent replica-set snapshot or `mongodump`.
+  msgworker backfills `topic_seqs.max_seq` from persisted messages on startup
+  before consuming; this is required when upgrading from builds whose coarse
+  Redis-fallback backup only advanced at seq 1 and every 100 messages.
 - Redis holds refresh tokens, sessions/routing, sequence ranges and Agent run
   streams; losing it requires clients to re-authenticate but does not lose
   persisted messages.

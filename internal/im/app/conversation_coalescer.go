@@ -125,29 +125,19 @@ func (c *ConversationCoalescer) Enqueue(update ConversationUpdate) {
 		return
 	}
 
-	c.mu.Lock()
-	entry, ok := c.pendingEntryLocked(update.Message.Topic, len(recipients))
-	if !ok {
-		c.mu.Unlock()
-		c.drop(update.Message.Topic)
-		return
-	}
 	compact := compactConversationMessage(update.Message)
-	// Out-of-order/duplicate delivery must not regress the summary cursor.
-	if entry.msg.TopicSeq == 0 || compact.TopicSeq >= entry.msg.TopicSeq {
-		entry.msg = compact
-	}
-	for _, id := range recipients {
-		entry.recipients[id] = struct{}{}
-		if !update.Duplicate && id != update.Message.SenderID {
-			entry.unread[id]++
+	c.updatePending(update.Message.Topic, len(recipients), func(entry *pendingConversation) {
+		// Out-of-order/duplicate delivery must not regress the summary cursor.
+		if entry.msg.TopicSeq == 0 || compact.TopicSeq >= entry.msg.TopicSeq {
+			entry.msg = compact
 		}
-	}
-	pending := len(c.pending)
-	c.mu.Unlock()
-	if c.metrics != nil {
-		c.metrics.SetConversationPending(pending)
-	}
+		for _, id := range recipients {
+			entry.recipients[id] = struct{}{}
+			if !update.Duplicate && id != update.Message.SenderID {
+				entry.unread[id]++
+			}
+		}
+	})
 }
 
 // EnqueueBatch folds every persisted message of one group batch into the
@@ -181,19 +171,6 @@ func (c *ConversationCoalescer) EnqueueBatch(update ConversationBatchUpdate) {
 	// receive as members.
 	unreadRecipients := conversationBatchUnreadRecipients(update)
 
-	c.mu.Lock()
-	entry, ok := c.pendingEntryLocked(topic, len(recipients))
-	if !ok {
-		c.mu.Unlock()
-		c.drop(topic)
-		return
-	}
-	for i := range update.Messages {
-		msg := compactConversationMessage(update.Messages[i])
-		if entry.msg.TopicSeq == 0 || msg.TopicSeq >= entry.msg.TopicSeq {
-			entry.msg = msg
-		}
-	}
 	// Inserted is parallel to Messages. A nil slice means the caller already
 	// filtered the batch down to genuinely new messages.
 	allNew := len(update.Inserted) != len(update.Messages)
@@ -206,25 +183,69 @@ func (c *ConversationCoalescer) EnqueueBatch(update ConversationBatchUpdate) {
 		newCount++
 		senderCounts[update.Messages[i].SenderID]++
 	}
-	// A recipient gets one unread per new message except their own. Computing
-	// that as newCount - ownMessages is O(messages + recipients) instead of
-	// walking the recipient set once per message.
-	if newCount > 0 {
-		for _, id := range unreadRecipients {
-			delta := newCount - senderCounts[id]
-			if delta > 0 {
-				entry.unread[id] += delta
+	c.updatePending(topic, len(recipients), func(entry *pendingConversation) {
+		for i := range update.Messages {
+			msg := compactConversationMessage(update.Messages[i])
+			if entry.msg.TopicSeq == 0 || msg.TopicSeq >= entry.msg.TopicSeq {
+				entry.msg = msg
 			}
 		}
+		// A recipient gets one unread per new message except their own. Computing
+		// that as newCount - ownMessages is O(messages + recipients) instead of
+		// walking the recipient set once per message.
+		if newCount > 0 {
+			for _, id := range unreadRecipients {
+				delta := newCount - senderCounts[id]
+				if delta > 0 {
+					entry.unread[id] += delta
+				}
+			}
+		}
+		for _, id := range recipients {
+			entry.recipients[id] = struct{}{}
+		}
+	})
+}
+
+// updatePending applies one update to its topic entry. At capacity it evicts
+// and synchronously flushes a victim entry instead of dropping the incoming
+// update: unread counts are user-visible state, and silently losing a delta
+// would make the badge wrong until a full recount.
+func (c *ConversationCoalescer) updatePending(topic string, recipientCount int, update func(*pendingConversation)) {
+	for {
+		c.mu.Lock()
+		entry, ok := c.pendingEntryLocked(topic, recipientCount)
+		if ok {
+			update(entry)
+			pending := len(c.pending)
+			c.mu.Unlock()
+			if c.metrics != nil {
+				c.metrics.SetConversationPending(pending)
+			}
+			return
+		}
+		victim := c.popPendingLocked()
+		pending := len(c.pending)
+		c.mu.Unlock()
+		if c.metrics != nil {
+			c.metrics.SetConversationPending(pending)
+		}
+		if victim == nil {
+			c.drop(topic)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		c.writeEntry(ctx, victim, false)
+		cancel()
 	}
-	for _, id := range recipients {
-		entry.recipients[id] = struct{}{}
+}
+
+func (c *ConversationCoalescer) popPendingLocked() *pendingConversation {
+	for topic, entry := range c.pending {
+		delete(c.pending, topic)
+		return entry
 	}
-	pending := len(c.pending)
-	c.mu.Unlock()
-	if c.metrics != nil {
-		c.metrics.SetConversationPending(pending)
-	}
+	return nil
 }
 
 // pendingEntryLocked returns the per-topic entry, creating it when the topic
@@ -384,6 +405,10 @@ func (c *ConversationCoalescer) flush() {
 }
 
 func (c *ConversationCoalescer) write(ctx context.Context, entry *pendingConversation) {
+	c.writeEntry(ctx, entry, true)
+}
+
+func (c *ConversationCoalescer) writeEntry(ctx context.Context, entry *pendingConversation, requeue bool) {
 	users := make([]int64, 0, len(entry.recipients))
 	for id := range entry.recipients {
 		users = append(users, id)
@@ -401,6 +426,12 @@ func (c *ConversationCoalescer) write(ctx context.Context, entry *pendingConvers
 		if c.log != nil {
 			c.log.Warnf("coalesced conversation update failed: topic=%s users=%d seq=%d err=%v",
 				entry.msg.Topic, len(users), entry.msg.TopicSeq, err)
+		}
+		if !requeue {
+			if c.metrics != nil {
+				c.metrics.IncConversationDropped()
+			}
+			return
 		}
 		// Requeue the latest update for a later tick. If a newer message
 		// arrived meanwhile, keep the newer one and union the recipients.

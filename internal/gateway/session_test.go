@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -113,8 +114,8 @@ func TestSetSessionReturnsReplacedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second SetSession: %v", err)
 	}
-	if old != sessionValue("gateway-a", "conn-1") {
-		t.Fatalf("replaced value=%q want %q", old, sessionValue("gateway-a", "conn-1"))
+	if old != "conn-1" {
+		t.Fatalf("replaced conn id=%q want conn-1", old)
 	}
 	devices, err := sm.GetDevices(ctx, 1)
 	if err != nil {
@@ -123,6 +124,62 @@ func TestSetSessionReturnsReplacedConnection(t *testing.T) {
 	if devices["dev-1"] != sessionValue("gateway-a", "conn-2") {
 		t.Fatalf("route=%q want replacement", devices["dev-1"])
 	}
+}
+
+func TestReplacementSubscriberNormalizesOldConnID(t *testing.T) {
+	sm, mr := newMiniredisSessionManager(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	closed := make(chan string, 8)
+	go sm.StartReplacementSubscriber(ctx, func(connID string) bool {
+		closed <- connID
+		return true
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for mr.PubSubNumSub(SessionChangeChannel)[SessionChangeChannel] == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("subscriber did not attach")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	publish := func(event SessionChangeEvent) {
+		t.Helper()
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if err := sm.redis.Publish(ctx, SessionChangeChannel, data).Err(); err != nil {
+			t.Fatalf("publish event: %v", err)
+		}
+	}
+	expectClosed := func(want string) {
+		t.Helper()
+		select {
+		case got := <-closed:
+			if got != want {
+				t.Fatalf("closed %q, want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for close of %q", want)
+		}
+	}
+
+	// Legacy publishers put the full "node|conn" value in old_conn_id.
+	publish(SessionChangeEvent{Action: "set", OldConnID: "gateway-a|conn-1", NewConnID: "conn-2"})
+	expectClosed("conn-1")
+
+	// A replacement on another node must not close a local connection.
+	publish(SessionChangeEvent{Action: "set", OldNodeID: "gateway-b", OldConnID: "conn-a", NewConnID: "conn-b"})
+	select {
+	case got := <-closed:
+		t.Fatalf("unexpected cross-node close of %q", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	publish(SessionChangeEvent{Action: "set", OldNodeID: "gateway-a", OldConnID: "conn-3", NewConnID: "conn-4"})
+	expectClosed("conn-3")
 }
 
 func TestSessionNodeID_BackwardCompatible(t *testing.T) {

@@ -455,7 +455,11 @@ func main() {
 		Store: store, Authorizer: az, Reader: toolsBackend.Reader,
 		Quota: quotaService, Notifier: quotaNotifier, Metrics: agentMetrics, Log: log.NewHelper(logger),
 	}
-	sweeperRunner := &sweeper.Sweeper{Store: store, Metrics: agentMetrics, Log: log.NewHelper(logger), Interval: aw.SweepInterval.AsDuration(), MaxAttempts: int(aw.MaxAttempts)}
+	sweeperRunner := &sweeper.Sweeper{
+		Store: store, Metrics: agentMetrics, Log: log.NewHelper(logger),
+		Interval: aw.SweepInterval.AsDuration(), MaxAttempts: int(aw.MaxAttempts),
+		Reconcile: exec.ReconcileTerminal,
+	}
 
 	maintenanceRunner := &maintenance.Runner{
 		Locker: store, Metrics: agentMetrics, Log: log.NewHelper(logger),

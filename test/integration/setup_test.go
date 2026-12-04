@@ -228,11 +228,11 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	}
 	messageApp := &imapp.MessageService{
 		Writer: storage, IDs: seq.NewIDs(1), Seqs: seq.New(d.Redis, testLogger),
-		Conversations: conversationRepo, GroupMembers: groupMembers, Bots: botIndex,
+		Conversations: conversationRepo, GroupMembers: groupMembers, MemberChecker: groupRepo, Bots: botIndex,
 		Authorizer: fgaAuthorizer, Producer: gateway.NewDomainProducer(msgProducer),
 		Attachments: fileApp, Metrics: testMetrics, Log: log.NewHelper(testLogger),
 	}
-	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, MemberChecker: groupMembers, Log: log.NewHelper(testLogger)}
+	query := &imapp.QueryService{Reader: storage, Search: searchIndex, Authorizer: fgaAuthorizer, Conversations: conversationRepo, MemberChecker: groupRepo, Log: log.NewHelper(testLogger)}
 
 	gwHandler := gateway.NewHandler(gwManager, gwSessionMgr, messageApp, query, []byte(authConf.JwtSecret), gateway.HeartbeatConfig{
 		Interval: 30 * time.Second, Timeout: 90 * time.Second,

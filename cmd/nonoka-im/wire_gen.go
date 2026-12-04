@@ -91,9 +91,8 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	fileStore := provideFileStore(database)
 	fileShareClaims := imdata.NewFileShareClaims(universalClient)
 	fileService := provideIMFileService(fileStore, openFGA, fileShareClaims)
-	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
-	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
-	messageService := provideIMMessageService(domainProducer, openFGA, fileService, groupService, logger, metrics)
+	groupRepo := imdata.NewGroupRepo(db, logger)
+	messageService := provideIMMessageService(domainProducer, openFGA, fileService, groupRepo, logger, metrics)
 	store, err := provideMessageStorage(database, search, logger, metrics)
 	if err != nil {
 		cleanup2()
@@ -107,7 +106,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	conversationRepo := imdata.NewConversationRepo(db, logger)
-	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupService, logger)
+	queryService := provideIMQueryService(store, openFGA, searchIndex, conversationRepo, groupRepo, logger)
 	serviceMessageService := service.NewMessageService(messageService, queryService, logger)
 	string2 := provideNodeIDString()
 	sessionManager := gateway.NewSessionManager(universalClient, string2)
@@ -138,7 +137,6 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 		return nil, nil, err
 	}
 	redisStore := provideBotStreamStore(universalClient)
-	groupRepo := imdata.NewGroupRepo(db, logger)
 	groupMembers := provideBotGroupMembers(groupRepo)
 	recipients := provideBotRecipients(groupMembers)
 	mainNodeID := provideNodeID()
@@ -173,6 +171,8 @@ func wireApp(confServer *conf.Server, confData *conf.Data, auth *conf.Auth, disp
 	outboxAdmin := provideOutboxAdmin(outboxService)
 	outboxAdminHTTP := service.NewOutboxAdminHTTP(outboxAdmin, openFGA, auditService)
 	grpcServer := server.NewGRPCServer(confServer, authService, dispatchService, serviceMessageService, userService, serviceConversationService, pushService, botHTTP, agentHTTP, outboxAdminHTTP, auth, logger)
+	groupMemberRepo := imdata.NewGroupMemberRepo(db, logger)
+	groupService := provideGroupMemberService(groupMemberRepo, universalClient, logger)
 	appGroupService := provideIMGroupService(groupRepo, openFGA, groupService)
 	serviceGroupService := service.NewGroupService(appGroupService)
 	serviceFileService := service.NewFileService(fileService, logger)
@@ -407,10 +407,10 @@ func provideFileStore(db *mongo.Database) *mongostore.FileStore {
 	return mongostore.NewFileStore(db)
 }
 
-func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *app.FileService, groups *group.Service, logger log.Logger, m *metrics.Metrics) *app.MessageService {
+func provideIMMessageService(producer *gateway.DomainProducer, authorizer authz.Authorizer, attachments *app.FileService, groupRepo imdata.GroupRepo, logger log.Logger, m *metrics.Metrics) *app.MessageService {
 	return &app.MessageService{
 		Producer: producer, Authorizer: authorizer, Attachments: attachments,
-		MemberChecker: groups, Metrics: m, Log: log.NewHelper(logger),
+		MemberChecker: groupRepo, Metrics: m, Log: log.NewHelper(logger),
 	}
 }
 
@@ -418,8 +418,8 @@ func provideSearchIndex(searchConf *conf.Search, db *mongo.Database) (app.Search
 	return search.NewIndex(searchConf, db)
 }
 
-func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, groups *group.Service, logger log.Logger) *app.QueryService {
-	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groups, Log: log.NewHelper(logger)}
+func provideIMQueryService(storage *mongostore.Store, authorizer authz.Authorizer, searchIndex app.SearchIndex, conversations imdata.ConversationRepo, groupRepo imdata.GroupRepo, logger log.Logger) *app.QueryService {
+	return &app.QueryService{Reader: storage, Search: searchIndex, Authorizer: authorizer, Conversations: conversations, MemberChecker: groupRepo, Log: log.NewHelper(logger)}
 }
 
 func provideIMConversationService(repo imdata.ConversationRepo, query *app.QueryService) *app.ConversationService {

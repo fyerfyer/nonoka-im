@@ -82,7 +82,7 @@ const (
 func (w *Worker) resetPushShards() {
 	shards := make([]chan deliveryTask, w.PushWorkers)
 	for i := range shards {
-		shards[i] = make(chan deliveryTask, 1024)
+		shards[i] = make(chan deliveryTask, maxPushShardBuffer)
 	}
 	w.pushShards = shards
 }

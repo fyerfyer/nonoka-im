@@ -78,10 +78,13 @@ func (s *QueryService) authorize(ctx context.Context, userID int64, topic string
 	// Authorizer caches positive checks and its revoke can fail independently
 	// of PostgreSQL. Re-check durable membership for group reads so a removed
 	// member cannot keep pulling messages until the ACL write is repaired.
-	if s.MemberChecker != nil && domain.ParseTopicType(normalized) == domain.TopicTypeGroup {
+	if domain.ParseTopicType(normalized) == domain.TopicTypeGroup {
 		groupID, err := domain.ExtractGroupID(normalized)
 		if err != nil {
 			return "", ErrInvalidTopic
+		}
+		if s.MemberChecker == nil {
+			return "", fmt.Errorf("%w: durable group membership checker not configured", ErrAuthzUnavailable)
 		}
 		member, err := s.MemberChecker.IsGroupMember(ctx, groupID, userID)
 		if err != nil {

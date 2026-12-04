@@ -185,7 +185,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Full Integration Suite    ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout 20m; \
+	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout 30m; \
 	status=$$?; $(MAKE) test-deps-down; exit $$status
 
 .PHONY: loadtest

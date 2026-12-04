@@ -141,11 +141,21 @@ func (p *Provider) Tools(ctx context.Context, bindings []port.MCPTool) ([]tool.B
 		if exposed == "" {
 			exposed = ExposedName(binding.ServerID, binding.Tool)
 		}
+		legacyExposed := ""
 		if !domain.ValidMCPExposedName(exposed) {
-			return nil, fmt.Errorf("mcp tool %d/%s has invalid exposed name %q; republish the agent", binding.ServerID, binding.Tool, exposed)
+			// Versions published before names were sanitized still carry raw
+			// server tool names. Recompute the canonical name at runtime and keep
+			// the old name as an authorization fallback so existing OpenFGA
+			// tuples keep working without republishing every agent.
+			canonical := ExposedName(binding.ServerID, binding.Tool)
+			if canonical == exposed {
+				return nil, fmt.Errorf("mcp tool %d/%s has invalid exposed name %q; republish the agent", binding.ServerID, binding.Tool, exposed)
+			}
+			legacyExposed = exposed
+			exposed = canonical
 		}
 		result = append(result, &guardedTool{
-			inner: raw, guard: p.ToolGuard, exposed: exposed,
+			inner: raw, guard: p.ToolGuard, exposed: exposed, legacyExposed: legacyExposed,
 			serverID: binding.ServerID, serverName: mcpServerLabel(binding.ServerID, entry.server.Name),
 			limiter: limiter,
 		})
@@ -952,12 +962,16 @@ func toolDenied(guard tools.Guard, err error) bool {
 // call through the shared guard. MCP tools carry no IM resource, so the
 // resource scope is "external".
 type guardedTool struct {
-	inner      tool.BaseTool
-	guard      tools.Guard
-	exposed    string
-	serverID   uint64
-	serverName string
-	limiter    *callLimiter
+	inner   tool.BaseTool
+	guard   tools.Guard
+	exposed string
+	// legacyExposed is the pre-sanitization name stored in old agent versions.
+	// Authorization falls back to it so existing OpenFGA tuple bindings remain
+	// valid until the agent is republished.
+	legacyExposed string
+	serverID      uint64
+	serverName    string
+	limiter       *callLimiter
 }
 
 func (g *guardedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -978,7 +992,14 @@ func (g *guardedTool) InvokableRun(ctx context.Context, argumentsInJSON string, 
 	if g.guard == nil {
 		return "", fmt.Errorf("tool authorization unavailable")
 	}
-	if err := g.guard.CanExecuteTool(ctx, rc.ActorUserID, rc.AgentID, g.exposed, rc.Topic, "external", ""); err != nil {
+	err = g.guard.CanExecuteTool(ctx, rc.ActorUserID, rc.AgentID, g.exposed, rc.Topic, "external", "")
+	if err != nil && g.legacyExposed != "" {
+		// Old agent versions were published with the raw MCP tool name. Their
+		// OpenFGA binding still uses that name even though the model now sees the
+		// sanitized one.
+		err = g.guard.CanExecuteTool(ctx, rc.ActorUserID, rc.AgentID, g.legacyExposed, rc.Topic, "external", "")
+	}
+	if err != nil {
 		if toolDenied(g.guard, err) {
 			// Policy denials are terminal and say nothing about server health.
 			// The typed class keeps the MCP circuit breaker from opening.

@@ -136,7 +136,15 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
   single atomic pipeline update reserves the next sequence or batch; production
   does not reuse a process-local range across Kafka rebalances, so a low cached
   range cannot invert `topic_seq`. Redis `INCR` remains a fallback for tests and
-  small embedders only.
+  small embedders only. On startup msgworker raises every `topic_seqs.max_seq`
+  to the highest persisted seq in `messages`, `inboxes` and `mention_inboxes`
+  before consuming, because the old backup only advanced at seq 1 and every
+  100 messages.
+- A terminal Agent run event is claimed once in PostgreSQL
+  (`agent_runs.terminal_event_at`) before it is published. Gateway admin
+  cancel/skip and the agent-worker finalizer/sweeper are separate processes
+  with separate broadcasters, so an in-memory stream flag cannot deduplicate
+  the shared Redis replay sequence.
 - Gateway receipt/read/recall packets use the Redis peer bus (`im:gateway:fanout`)
   so a user connected to another gateway still receives them. Push worker
   queues are sharded by topic to preserve per-conversation order.

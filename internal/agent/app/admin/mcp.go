@@ -19,7 +19,8 @@ import (
 var mcpNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
 // MCPInput is the transport-neutral MCP server registration/edit request.
-// Enabled is optional on Update: nil preserves the stored state.
+// On Update, empty scalar fields preserve the stored value (HTTP PATCH
+// semantics) and nil Enabled preserves the stored state.
 type MCPInput struct {
 	Name        string
 	DisplayName string
@@ -146,6 +147,32 @@ func (s *MCPService) Update(ctx context.Context, userID int64, id uint64, input 
 	before := *server
 	if !s.canManage(ctx, userID, server) {
 		return nil, ErrForbidden
+	}
+	// UpdateMCPServer is an HTTP PATCH. Empty scalar fields mean "not supplied",
+	// not "reset to the zero value". Merging before normalization is essential
+	// for visibility/auth/transport: defaulting an omitted visibility to
+	// private would silently approve and unshare a pending shared server, and
+	// defaulting an omitted auth type to none would erase its credential.
+	if input.Name == "" {
+		input.Name = server.Name
+	}
+	if input.DisplayName == "" {
+		input.DisplayName = server.DisplayName
+	}
+	if input.Description == "" {
+		input.Description = server.Description
+	}
+	if input.URL == "" {
+		input.URL = server.URL
+	}
+	if input.Transport == "" {
+		input.Transport = server.Transport
+	}
+	if input.AuthType == "" {
+		input.AuthType = server.AuthType
+	}
+	if input.Visibility == "" {
+		input.Visibility = server.Visibility
 	}
 	if err := normalizeMCPInput(&input); err != nil {
 		return nil, err

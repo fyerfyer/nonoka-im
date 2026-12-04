@@ -154,10 +154,13 @@ func (s *MessageService) Send(ctx context.Context, req SendRequest) (SendResult,
 		if err := s.Authorizer.CanAccessTopic(ctx, req.ActorID, normalized); err != nil {
 			return SendResult{}, mapAuthzError(s.Authorizer, err)
 		}
-		if domain.ParseTopicType(normalized) == domain.TopicTypeGroup && s.MemberChecker != nil {
+		if domain.ParseTopicType(normalized) == domain.TopicTypeGroup {
 			groupID, gerr := domain.ExtractGroupID(normalized)
 			if gerr != nil {
 				return SendResult{}, fmt.Errorf("%w: %v", ErrInvalidTopic, gerr)
+			}
+			if s.MemberChecker == nil {
+				return SendResult{}, fmt.Errorf("%w: durable group membership checker not configured", ErrAuthzUnavailable)
 			}
 			member, merr := s.MemberChecker.IsGroupMember(ctx, groupID, req.ActorID)
 			if merr != nil {
@@ -524,21 +527,24 @@ func (s *MessageService) agentOutbox(ctx context.Context, msg *domain.Message) (
 	if domain.ParseTopicType(msg.Topic) == domain.TopicTypeGroup && len(msg.MentionedUserIDs) == 0 {
 		return nil, nil
 	}
-	if s.Bots != nil {
-		if !s.Bots.Ready() {
-			// A cold/failed bot index must not turn every P2P message into an
-			// agent outbox row. Agent triggers are best-effort until the index
-			// is ready; the next matching message will be classified correctly.
-			return nil, nil
-		}
-		trigger, err := s.messageCanTriggerAgent(ctx, msg)
-		if err != nil {
-			s.log().Warnf("bot lookup failed (topic=%s): %v", msg.Topic, err)
-			trigger = true // fail open; the agent worker still re-checks authorization
-		}
-		if !trigger {
-			return nil, nil
-		}
+	if s.Bots == nil {
+		// Agent events are enabled without a bot directory. Treat every message
+		// as non-triggering rather than turning all P2P traffic into agent runs.
+		return nil, nil
+	}
+	if !s.Bots.Ready() {
+		// A cold/failed bot index must not turn every P2P message into an
+		// agent outbox row. Agent triggers are best-effort until the index
+		// is ready; the next matching message will be classified correctly.
+		return nil, nil
+	}
+	trigger, err := s.messageCanTriggerAgent(ctx, msg)
+	if err != nil {
+		s.log().Warnf("bot lookup failed (topic=%s): %v", msg.Topic, err)
+		trigger = true // fail open; the agent worker still re-checks authorization
+	}
+	if !trigger {
+		return nil, nil
 	}
 	ev := messaging.NewMessageEvent(msg.ID, msg.Topic, msg.SenderID, int32(msg.Type), msg.Timestamp, msg.MentionedUserIDs, msg.ClientMsgID)
 	ev.TopicSeq = msg.TopicSeq

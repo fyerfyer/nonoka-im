@@ -180,6 +180,53 @@ func TestProviderEvictsIdleClients(t *testing.T) {
 	p.Close()
 }
 
+type legacyNameGuard struct {
+	legacy string
+	calls  []string
+}
+
+func (g *legacyNameGuard) CanExecuteTool(_ context.Context, _, _ int64, tool, _, _, _ string) error {
+	g.calls = append(g.calls, tool)
+	if tool != g.legacy {
+		return authz.ErrDenied
+	}
+	return nil
+}
+
+func TestProviderRenamesLegacyExposedNameAndKeepsBinding(t *testing.T) {
+	srv := newFixtureServer(t)
+	store := fixtureStore(t, srv)
+	const legacy = "mcp_1_echo.legacy"
+	guard := &legacyNameGuard{legacy: legacy}
+	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: guard, Timeout: 5 * time.Second}
+	ctx := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9, Topic: "p2p_7_9"})
+
+	ts, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo", Exposed: legacy}})
+	if err != nil || len(ts) != 1 {
+		t.Fatalf("tools: %v, %v", ts, err)
+	}
+	info, err := ts[0].Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name == legacy || !domain.ValidMCPExposedName(info.Name) {
+		t.Fatalf("legacy exposed name was not sanitized: %q", info.Name)
+	}
+	inner, ok := ts[0].(interface {
+		InvokableRun(ctx context.Context, argumentsInJSON string, opts ...einotool.Option) (string, error)
+	})
+	if !ok {
+		t.Fatal("tool not invokable")
+	}
+	out, err := inner.InvokableRun(ctx, `{"text":"hello"}`)
+	if err != nil || !strings.Contains(out, "echo:hello") {
+		t.Fatalf("legacy binding invoke = %q, %v", out, err)
+	}
+	if len(guard.calls) != 2 || guard.calls[0] != info.Name || guard.calls[1] != legacy {
+		t.Fatalf("guard calls = %v, want canonical then legacy", guard.calls)
+	}
+}
+
 func TestGuardedToolAuthorizesEveryCall(t *testing.T) {
 	srv := newFixtureServer(t)
 	store := fixtureStore(t, srv)
@@ -263,13 +310,18 @@ func TestProviderRevalidatesURLBeforeCachedConnect(t *testing.T) {
 	}
 }
 
-func TestProviderRejectsInvalidExposedName(t *testing.T) {
+func TestProviderSanitizesLegacyExposedName(t *testing.T) {
 	srv := newFixtureServer(t)
 	store := fixtureStore(t, srv)
 	p := &Provider{Store: store, Guard: testGuard(), ToolGuard: &guardRecorder{}, Timeout: 5 * time.Second}
 	ctx := tools.WithRunContext(context.Background(), tools.RunContext{ActorUserID: 7, AgentID: 9})
-	if _, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo", Exposed: "bad name"}}); err == nil {
-		t.Fatal("unsafe exposed name accepted")
+	ts, err := p.Tools(ctx, []port.MCPTool{{ServerID: 1, Tool: "echo", Exposed: "bad name"}})
+	if err != nil || len(ts) != 1 {
+		t.Fatalf("legacy exposed name rejected: %v, %v", ts, err)
+	}
+	info, err := ts[0].Info(ctx)
+	if err != nil || !domain.ValidMCPExposedName(info.Name) {
+		t.Fatalf("legacy exposed name was not sanitized: %+v, %v", info, err)
 	}
 }
 

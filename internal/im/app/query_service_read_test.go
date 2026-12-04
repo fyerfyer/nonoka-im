@@ -196,7 +196,10 @@ func TestMarkReadIgnoresOwnMessages(t *testing.T) {
 	}
 	repo.cursor[topic] = 10
 	repo.unread[topic] = 1
-	svc := &QueryService{Reader: reader, Conversations: repo, Authorizer: testAuthorizer{}}
+	svc := &QueryService{
+		Reader: reader, Conversations: repo, Authorizer: testAuthorizer{},
+		MemberChecker: membershipCheckerStub{member: true},
+	}
 
 	if err := svc.MarkRead(context.Background(), 2, topic, 30); err != nil {
 		t.Fatalf("mark read: %v", err)
@@ -239,5 +242,10 @@ func TestQueryServiceGroupReadRequiresDurableMembership(t *testing.T) {
 	svc.MemberChecker = membershipCheckerStub{member: true}
 	if _, err := svc.authorize(context.Background(), 1, "grp_g1"); err != nil {
 		t.Fatalf("durable member authorize failed: %v", err)
+	}
+
+	svc.MemberChecker = nil
+	if _, err := svc.authorize(context.Background(), 1, "grp_g1"); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Fatalf("missing durable checker error = %v, want ErrAuthzUnavailable", err)
 	}
 }

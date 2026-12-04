@@ -134,6 +134,7 @@ type orderedGroupRepo struct {
 	events    *[]string
 	removeErr error
 	member    bool
+	memberErr error
 }
 
 func (r *orderedGroupRepo) GetGroup(context.Context, string) (*domain.Group, error) {
@@ -150,8 +151,15 @@ func (r *orderedGroupRepo) RemoveMember(context.Context, string, int64) error {
 }
 
 func (r *orderedGroupRepo) IsGroupMember(context.Context, string, int64) (bool, error) {
-	return r.member, nil
+	return r.member, r.memberErr
 }
+
+type unavailableGroupAuthz struct{ GroupAuthorizer }
+
+func (unavailableGroupAuthz) CanAccessTopic(context.Context, int64, string) error {
+	return errors.New("openfga unavailable")
+}
+func (unavailableGroupAuthz) IsDenied(error) bool { return false }
 
 type orderedAuthz struct {
 	GroupAuthorizer
@@ -293,6 +301,21 @@ func TestGroupRemoveMemberRejectsOwnerLeave(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatalf("owner leave mutated state: %v", events)
+	}
+}
+
+func TestGroupRequireMemberDistinguishesOutageFromDenial(t *testing.T) {
+	group := &domain.Group{GroupID: "g1", Topic: "grp_g1", OwnerID: 7}
+	repo := &orderedGroupRepo{group: group, events: new([]string), member: true}
+	svc := &GroupService{Repo: repo, Authorizer: unavailableGroupAuthz{}, MemberChecker: repo}
+	if err := svc.requireMember(context.Background(), 8, group); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Fatalf("authz outage error = %v, want ErrAuthzUnavailable", err)
+	}
+
+	svc.Authorizer = &orderedAuthz{events: new([]string)}
+	repo.memberErr = errors.New("postgres unavailable")
+	if err := svc.requireMember(context.Background(), 8, group); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Fatalf("membership outage error = %v, want ErrAuthzUnavailable", err)
 	}
 }
 

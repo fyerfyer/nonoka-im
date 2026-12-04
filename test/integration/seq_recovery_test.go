@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/im/seq"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // TestSeq_NodeLeaseIsExclusive verifies two msgworker replicas cannot acquire
@@ -69,6 +70,45 @@ func TestSeq_MongoAllocatorRangesAreUnique(t *testing.T) {
 	}
 	if first != 8 || last != 9 {
 		t.Fatalf("second range = [%d,%d], want [8,9]", first, last)
+	}
+}
+
+// TestSeq_BackfillRepairsLegacyTopicSeqBackup simulates an upgrade from the old
+// coarse topic_seqs backup: persisted rows reach seq 57 while the backup says 1.
+// The allocator must start above the real maximum, not collide with seq 2.
+func TestSeq_BackfillRepairsLegacyTopicSeqBackup(t *testing.T) {
+	worker, db, cleanup := setupMsgWorker(t)
+	defer cleanup()
+	ctx := context.Background()
+	topic := fmt.Sprintf("p2p_1_2-seqbackfill-%d", time.Now().UnixNano())
+
+	seed := func(collection string, seqs ...uint64) {
+		t.Helper()
+		docs := make([]interface{}, 0, len(seqs))
+		for _, topicSeq := range seqs {
+			docs = append(docs, bson.M{"topic": topic, "topic_seq": topicSeq})
+		}
+		if _, err := db.Collection(collection).InsertMany(ctx, docs); err != nil {
+			t.Fatalf("seed %s: %v", collection, err)
+		}
+	}
+	seed("inboxes", 50)
+	seed("messages", 55)
+	seed("mention_inboxes", 57)
+	if _, err := db.Collection("topic_seqs").InsertOne(ctx, bson.M{"topic": topic, "max_seq": 1}); err != nil {
+		t.Fatalf("seed topic_seqs: %v", err)
+	}
+
+	storage := worker.Storage()
+	if err := storage.BackfillTopicSeqFloors(ctx); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	first, last, err := storage.AllocateRange(ctx, topic, 2, 0)
+	if err != nil {
+		t.Fatalf("allocate after backfill: %v", err)
+	}
+	if first != 58 || last != 59 {
+		t.Fatalf("range after backfill = [%d,%d], want [58,59]", first, last)
 	}
 }
 

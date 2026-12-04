@@ -36,6 +36,7 @@ import (
 	"github.com/go-kratos/kratos/v2/middleware/tracing"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	_ "go.uber.org/automaxprocs"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -126,6 +127,13 @@ func main() {
 		logger.Log(log.LevelFatal, "msg", fmt.Sprintf("ensure indexes: %v", err))
 		os.Exit(1)
 	}
+	// Upgrade guard: the old Redis fallback only backed up seq 1 and every 100th
+	// message. Raise topic_seqs to the real highest seq before the durable
+	// allocator hands out a range that collides with existing rows.
+	if err := storage.BackfillTopicSeqFloors(ctx); err != nil {
+		logger.Log(log.LevelFatal, "msg", fmt.Sprintf("backfill topic seq floors: %v", err))
+		os.Exit(1)
+	}
 
 	gatewayAddr := os.Getenv("GATEWAY_GRPC_ADDR")
 	if gatewayAddr == "" && bc.Server != nil && bc.Server.Grpc != nil {
@@ -204,14 +212,16 @@ func main() {
 	conversationQueue.SetMetrics(m)
 	conversationQueue.Start(ctx)
 	defer conversationQueue.Stop()
-	groupMembers := imgroup.NewService(imdata.NewGroupMemberRepo(dataLayer.DB(), logger), redisClient, logger)
+	groupMemberRepo := imdata.NewGroupMemberRepo(dataLayer.DB(), logger)
+	groupRepo := imdata.NewGroupRepo(dataLayer.DB(), logger)
+	groupMembers := imgroup.NewService(groupMemberRepo, redisClient, logger)
 	botIndex := imgroup.NewBotIndexWithQuery(dataLayer.ListBotUserIDs, dataLayer.IsBotUser, logger)
 	botIndex.SetQueryMany(dataLayer.BotUserIDsAmong)
 
 	messages := &app.MessageService{
 		Writer: storage, IDs: ids, Seqs: seqGen, Conversations: conversations,
 		ConversationQueue: conversationQueue,
-		GroupMembers:      groupMembers, MemberChecker: groupMembers, Bots: botIndex, AgentEvents: true,
+		GroupMembers:      groupMembers, MemberChecker: groupRepo, Bots: botIndex, AgentEvents: true,
 		Metrics: m, Log: log.NewHelper(logger),
 	}
 	retryQueue := impush.NewRetryQueue(redisClient, pusher, logger)

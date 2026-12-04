@@ -50,6 +50,31 @@ func TestAgentRun_DuplicateEvent_StaysQueued(t *testing.T) {
 	}
 }
 
+func TestAgentRun_TerminalEventClaimIsSingleWinner(t *testing.T) {
+	ts := setupTestServer(t, false)
+	defer ts.stop()
+	store := agentdata.NewStore(ts.data.DB())
+	ctx := context.Background()
+	run := &domain.AgentRun{EventID: fmt.Sprintf("evt-claim-terminal-%d", time.Now().UnixNano()), AgentID: 9, ActorUserID: 3, Topic: "p2p_3_9", MsgID: 1, TopicSeq: 1, Status: domain.RunQueued}
+	if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
+		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	if claimed, err := store.ClaimTerminalEvent(ctx, run.ID); err != nil || claimed {
+		t.Fatalf("claimed a queued run: claimed=%v err=%v", claimed, err)
+	}
+	if err := store.SetRunAction(ctx, run.ID, "cancel", false); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	first, err := store.ClaimTerminalEvent(ctx, run.ID)
+	if err != nil || !first {
+		t.Fatalf("first terminal claim = %v, %v", first, err)
+	}
+	second, err := store.ClaimTerminalEvent(ctx, run.ID)
+	if err != nil || second {
+		t.Fatalf("second terminal claim = %v, %v; want false", second, err)
+	}
+}
+
 func TestAgentRun_ConcurrentClaim_OneWinnerAndFencing(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
@@ -98,9 +123,9 @@ func TestAgentRun_ConcurrentClaim_OneWinnerAndFencing(t *testing.T) {
 	if err := ts.data.DB().Model(&domain.AgentRun{}).Where("id = ?", run.ID).Update("lease_until", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
-	requeued, failed, err := store.SweepStaleRuns(ctx, 5)
-	if err != nil || requeued != 1 || failed != 0 {
-		t.Fatalf("sweep: requeued=%d failed=%d err=%v", requeued, failed, err)
+	requeued, failedIDs, err := store.SweepStaleRuns(ctx, 5)
+	if err != nil || requeued != 1 || len(failedIDs) != 0 {
+		t.Fatalf("sweep: requeued=%d failed=%d err=%v", requeued, len(failedIDs), err)
 	}
 	second, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
 	if err != nil || !ok || second.AttemptID == winner.AttemptID || second.Attempts != 2 {
@@ -342,7 +367,7 @@ func TestAgentRun_SideEffectBlocksAutomaticRetry(t *testing.T) {
 	if ok, err := store.MarkRunSideEffect(ctx, claimed.ID, claimed.AttemptID); err != nil || !ok {
 		t.Fatalf("mark side effect: ok=%v err=%v", ok, err)
 	}
-	if err := store.FailRun(ctx, claimed, domain.Failure{
+	if _, err := store.FailRun(ctx, claimed, domain.Failure{
 		Class: "transient_infra", Code: "infra", Message: "temporary", Retryable: true,
 	}, 5, nil); err != nil {
 		t.Fatalf("fail run: %v", err)
@@ -386,7 +411,7 @@ func TestAgentRun_TimedOutWriteNotRetried(t *testing.T) {
 	if ok, err := store.MarkRunSideEffect(ctx, claimed.ID, claimed.AttemptID); err != nil || !ok {
 		t.Fatalf("mark side effect: ok=%v err=%v", ok, err)
 	}
-	if err := store.FailRun(ctx, claimed, domain.Failure{
+	if _, err := store.FailRun(ctx, claimed, domain.Failure{
 		Class: "timeout", Code: "timeout", Message: "tool call deadline exceeded", Retryable: true,
 	}, 5, nil); err != nil {
 		t.Fatalf("fail run: %v", err)
@@ -428,12 +453,12 @@ func TestAgentSweeper_DoesNotRequeueCommittedSideEffect(t *testing.T) {
 		Update("lease_until", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	requeued, failed, err := store.SweepStaleRuns(ctx, 5)
+	requeued, failedIDs, err := store.SweepStaleRuns(ctx, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requeued != 0 || failed != 1 {
-		t.Fatalf("sweep side-effect run: requeued=%d failed=%d", requeued, failed)
+	if requeued != 0 || len(failedIDs) != 1 || failedIDs[0] != run.ID {
+		t.Fatalf("sweep side-effect run: requeued=%d failed=%v", requeued, failedIDs)
 	}
 	got, err := store.GetRun(ctx, run.ID)
 	if err != nil {
