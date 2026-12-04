@@ -25,16 +25,16 @@
 
 删除的 Pod：`nonoka-nonoka-im-gateway-56854fdf7-4gngg`；替换 Pod 13s 后 Ready。
 
-| 指标 | 结果 |
-| --- | ---: |
-| Sent / ACKed | 4609 / 4609（100%） |
-| SDK reconnects | 20 |
-| Send failures | 1 |
-| Mongo docs since start | 9626（ACKed=4609） |
-| Kafka lag after | 0 |
-| Consumer group state | Stable |
-| DLQ end-offset delta | 0 |
-| `nonoka_gateway_shutdown_timeout_total` 增长 | 无（存活 Pod） |
+| 指标                                         |                结果 |
+| -------------------------------------------- | ------------------: |
+| Sent / ACKed                                 | 4609 / 4609（100%） |
+| SDK reconnects                               |                  20 |
+| Send failures                                |                   1 |
+| Mongo docs since start                       |  9626（ACKed=4609） |
+| Kafka lag after                              |                   0 |
+| Consumer group state                         |              Stable |
+| DLQ end-offset delta                         |                   0 |
+| `nonoka_gateway_shutdown_timeout_total` 增长 |      无（存活 Pod） |
 
 判定：pass。删除瞬间有 1 次发送失败；SDK 后续重连并继续发送，所有 4609 条被 ACK 的消息都能在 MongoDB 找到。P2P 一条消息会写 message + inbox，所以 Mongo 文档数高于 ACKed 是预期行为。
 
@@ -42,15 +42,15 @@
 
 删除的 Pod：`nonoka-nonoka-im-msgworker-5cbb6d7446-96m77`；替换 Pod 6s 后 Ready。
 
-| 指标 | 结果 |
-| --- | ---: |
-| Sent / ACKed | 4763 / 4763（100%） |
-| SDK reconnects | 0（故障不涉及 WS 连接） |
-| Send failures | 0 |
-| Mongo docs since start | 9928（ACKed=4763） |
-| Kafka lag after | 0 |
-| Consumer group state | Stable |
-| DLQ end-offset delta | 0 |
+| 指标                   |                    结果 |
+| ---------------------- | ----------------------: |
+| Sent / ACKed           |     4763 / 4763（100%） |
+| SDK reconnects         | 0（故障不涉及 WS 连接） |
+| Send failures          |                       0 |
+| Mongo docs since start |      9928（ACKed=4763） |
+| Kafka lag after        |                       0 |
+| Consumer group state   |                  Stable |
+| DLQ end-offset delta   |                       0 |
 
 判定：pass。Kafka rebalance 后 lag 回到 0，没有 DLQ；已 ACK 的消息全部持久化。
 
