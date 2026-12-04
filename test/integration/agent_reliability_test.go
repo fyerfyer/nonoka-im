@@ -91,9 +91,26 @@ func TestAgentRun_TerminalEventClaimIsSingleWinner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list pending terminal events after claim: %v", err)
 	}
+	found = false
 	for _, id := range pending {
 		if id == run.ID {
-			t.Fatal("claimed terminal run still returned by repair scan")
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("claimed-but-unpublished terminal run must remain repairable")
+	}
+	if err := store.MarkTerminalEventPublished(ctx, run.ID); err != nil {
+		t.Fatalf("mark published: %v", err)
+	}
+	pending, err = store.UnemittedTerminalRuns(ctx, time.Now().Add(-time.Hour), 10)
+	if err != nil {
+		t.Fatalf("list pending terminal events after publish: %v", err)
+	}
+	for _, id := range pending {
+		if id == run.ID {
+			t.Fatal("published terminal run still returned by repair scan")
 		}
 	}
 }

@@ -40,6 +40,7 @@ type Store interface {
 	ListRunCitations(ctx context.Context, runID uint64) ([]domain.AgentRunCitation, error)
 	SetRunAction(ctx context.Context, id uint64, action string, acknowledgeSideEffect bool) error
 	ClaimTerminalEvent(ctx context.Context, id uint64) (bool, error)
+	MarkTerminalEventPublished(ctx context.Context, id uint64) error
 	ListToolInvocations(ctx context.Context, runID uint64) ([]domain.ToolInvocation, error)
 	ListRunSteps(ctx context.Context, runID uint64) ([]domain.AgentRunStep, error)
 	ListApprovals(ctx context.Context, approverID int64, status string, limit, offset int) ([]domain.AgentApproval, int64, error)

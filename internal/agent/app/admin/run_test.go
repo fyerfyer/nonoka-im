@@ -63,6 +63,10 @@ func (s *runServiceStoreStub) ClaimTerminalEvent(context.Context, uint64) (bool,
 	return true, nil
 }
 
+func (s *runServiceStoreStub) MarkTerminalEventPublished(context.Context, uint64) error {
+	return nil
+}
+
 func (s *runServiceStoreStub) ListRunsPage(context.Context, int64, int, int) ([]domain.AgentRun, int64, error) {
 	return s.listed, int64(len(s.listed)), nil
 }

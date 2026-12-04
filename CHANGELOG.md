@@ -36,8 +36,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and use a semantic tool-invocation ledger identity. Terminal events are
   claimed once in PostgreSQL so admin cancel/skip, the executor finalizer and
   the sweeper cannot write duplicate terminal events; retryable failures no
-  longer emit a terminal `RunFailed` that closes the stream. Skill/MCP runtime
-  policy revalidates visibility/review/targets and MCP CRUD cleans child rows.
+  longer emit a terminal `RunFailed` that closes the stream. A success marker
+  plus a periodic repair scan recovers terminal events whose publish failed or
+  whose worker crashed after the durable status write. Skill/MCP runtime policy
+  revalidates visibility/review/targets and MCP CRUD cleans child rows.
 - msgworker backfills `topic_seqs` from the highest persisted message seq
   before consuming, so an upgraded topic whose old coarse backup lagged behind
   cannot collide with existing `(topic, topic_seq)` rows. The merge is

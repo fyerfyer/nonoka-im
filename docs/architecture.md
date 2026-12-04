@@ -140,11 +140,14 @@ Kafka -> im/consumer.Worker -> im/app.MessageService.HandleIncoming
   to the highest persisted seq in `messages`, `inboxes` and `mention_inboxes`
   before consuming, because the old backup only advanced at seq 1 and every
   100 messages.
-- A terminal Agent run event is claimed once in PostgreSQL
-  (`agent_runs.terminal_event_at`) before it is published. Gateway admin
-  cancel/skip and the agent-worker finalizer/sweeper are separate processes
-  with separate broadcasters, so an in-memory stream flag cannot deduplicate
-  the shared Redis replay sequence.
+- A terminal Agent run event is claimed in PostgreSQL
+  (`agent_runs.terminal_event_at`) before it is published and marked successful
+  in `agent_runs.terminal_event_published_at` after the broadcaster accepts
+  it. Gateway admin cancel/skip and the agent-worker finalizer/sweeper are
+  separate processes with separate broadcasters, so an in-memory stream flag
+  cannot deduplicate the shared Redis replay sequence. agent-worker
+  reconciles recent terminal rows without the success marker after the
+  one-minute claim lease expires.
 - Gateway receipt/read/recall packets use the Redis peer bus (`im:gateway:fanout`)
   so a user connected to another gateway still receives them. Push worker
   queues are sharded by topic to preserve per-conversation order.

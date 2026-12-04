@@ -87,39 +87,40 @@ func (r AgentVersionRow) toDomain() domain.AgentVersion {
 }
 
 type AgentRunRow struct {
-	ID               uint64     `gorm:"column:id;primaryKey;autoIncrement"`
-	EventID          string     `gorm:"column:event_id;size:128;not null"`
-	AgentID          int64      `gorm:"column:agent_id;not null"`
-	AgentVersion     int64      `gorm:"column:agent_version;not null;default:0"`
-	SessionID        uint64     `gorm:"column:session_id"`
-	ActorUserID      int64      `gorm:"column:actor_user_id;not null"`
-	Topic            string     `gorm:"column:topic;size:128;not null"`
-	MsgID            int64      `gorm:"column:msg_id;not null"`
-	TopicSeq         uint64     `gorm:"column:topic_seq;not null;default:0"`
-	RunClass         string     `gorm:"column:run_class;size:16;not null;default:interactive"`
-	Status           string     `gorm:"column:status;size:24;not null"`
-	ErrorCode        string     `gorm:"column:error_code;size:64"`
-	ErrorClass       string     `gorm:"column:error_class;size:32"`
-	LastError        string     `gorm:"column:last_error;type:text"`
-	Attempts         int        `gorm:"column:attempts;not null;default:0"`
-	AttemptID        string     `gorm:"column:attempt_id;size:64"`
-	LeaseUntil       *time.Time `gorm:"column:lease_until"`
-	NextAttemptAt    *time.Time `gorm:"column:next_attempt_at"`
-	ReplyMsgID       int64      `gorm:"column:reply_msg_id"`
-	ReplyClientMsgID string     `gorm:"column:reply_client_msg_id;size:128;not null;default:''"`
-	CheckpointID     string     `gorm:"column:checkpoint_id;size:64"`
-	SideEffectAt     *time.Time `gorm:"column:side_effect_at"`
-	InputTokens      int        `gorm:"column:input_tokens"`
-	OutputTokens     int        `gorm:"column:output_tokens"`
-	TotalTokens      int        `gorm:"column:total_tokens"`
-	ModelKey         string     `gorm:"column:model_key;size:200;not null;default:''"`
-	EstimatedCostUSD float64    `gorm:"column:estimated_cost_usd;not null;default:0"`
-	TraceID          string     `gorm:"column:trace_id;size:64;not null;default:''"`
-	RetryAfterAt     *time.Time `gorm:"column:retry_after_at"`
-	TerminalEventAt  *time.Time `gorm:"column:terminal_event_at"`
-	CreatedAt        time.Time  `gorm:"column:created_at"`
-	StartedAt        *time.Time `gorm:"column:started_at"`
-	FinishedAt       *time.Time `gorm:"column:finished_at"`
+	ID                       uint64     `gorm:"column:id;primaryKey;autoIncrement"`
+	EventID                  string     `gorm:"column:event_id;size:128;not null"`
+	AgentID                  int64      `gorm:"column:agent_id;not null"`
+	AgentVersion             int64      `gorm:"column:agent_version;not null;default:0"`
+	SessionID                uint64     `gorm:"column:session_id"`
+	ActorUserID              int64      `gorm:"column:actor_user_id;not null"`
+	Topic                    string     `gorm:"column:topic;size:128;not null"`
+	MsgID                    int64      `gorm:"column:msg_id;not null"`
+	TopicSeq                 uint64     `gorm:"column:topic_seq;not null;default:0"`
+	RunClass                 string     `gorm:"column:run_class;size:16;not null;default:interactive"`
+	Status                   string     `gorm:"column:status;size:24;not null"`
+	ErrorCode                string     `gorm:"column:error_code;size:64"`
+	ErrorClass               string     `gorm:"column:error_class;size:32"`
+	LastError                string     `gorm:"column:last_error;type:text"`
+	Attempts                 int        `gorm:"column:attempts;not null;default:0"`
+	AttemptID                string     `gorm:"column:attempt_id;size:64"`
+	LeaseUntil               *time.Time `gorm:"column:lease_until"`
+	NextAttemptAt            *time.Time `gorm:"column:next_attempt_at"`
+	ReplyMsgID               int64      `gorm:"column:reply_msg_id"`
+	ReplyClientMsgID         string     `gorm:"column:reply_client_msg_id;size:128;not null;default:''"`
+	CheckpointID             string     `gorm:"column:checkpoint_id;size:64"`
+	SideEffectAt             *time.Time `gorm:"column:side_effect_at"`
+	InputTokens              int        `gorm:"column:input_tokens"`
+	OutputTokens             int        `gorm:"column:output_tokens"`
+	TotalTokens              int        `gorm:"column:total_tokens"`
+	ModelKey                 string     `gorm:"column:model_key;size:200;not null;default:''"`
+	EstimatedCostUSD         float64    `gorm:"column:estimated_cost_usd;not null;default:0"`
+	TraceID                  string     `gorm:"column:trace_id;size:64;not null;default:''"`
+	RetryAfterAt             *time.Time `gorm:"column:retry_after_at"`
+	TerminalEventAt          *time.Time `gorm:"column:terminal_event_at"`
+	TerminalEventPublishedAt *time.Time `gorm:"column:terminal_event_published_at"`
+	CreatedAt                time.Time  `gorm:"column:created_at"`
+	StartedAt                *time.Time `gorm:"column:started_at"`
+	FinishedAt               *time.Time `gorm:"column:finished_at"`
 }
 
 func (AgentRunRow) TableName() string { return "agent_runs" }

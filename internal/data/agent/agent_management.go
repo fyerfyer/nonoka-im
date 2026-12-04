@@ -487,8 +487,9 @@ func (s *Store) SetRunAction(ctx context.Context, id uint64, action string, ackn
 		updates["attempts"] = 0
 		updates["next_attempt_at"] = time.Now()
 		// A manual retry starts a new lifecycle, so the next terminal event must
-		// be publishable again.
+		// be claimable and publishable again.
 		updates["terminal_event_at"] = nil
+		updates["terminal_event_published_at"] = nil
 		if acknowledgeSideEffect {
 			updates["side_effect_at"] = nil
 		}

@@ -166,8 +166,23 @@ func (f *RunFinalizer) emit(ctx context.Context, run *domain.AgentRun, event rea
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if err := f.Stream.Publish(sendCtx, event, []int64{run.ActorUserID}); err != nil && f.Log != nil {
-		f.Log.Warnf("publish terminal run event: run_id=%d type=%s err=%v", run.ID, event.Type, err)
+	if err := f.Stream.Publish(sendCtx, event, []int64{run.ActorUserID}); err != nil {
+		if f.Log != nil {
+			f.Log.Warnf("publish terminal run event: run_id=%d type=%s err=%v", run.ID, event.Type, err)
+		}
+		// Leave terminal_event_published_at NULL so the maintenance reconciler
+		// retries after the claim lease expires.
+		return
+	}
+	if marker, ok := f.Store.(interface {
+		MarkTerminalEventPublished(context.Context, uint64) error
+	}); ok {
+		markCtx, markCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		err := marker.MarkTerminalEventPublished(markCtx, run.ID)
+		markCancel()
+		if err != nil && f.Log != nil {
+			f.Log.Warnf("mark terminal run event published: run_id=%d err=%v", run.ID, err)
+		}
 	}
 }
 

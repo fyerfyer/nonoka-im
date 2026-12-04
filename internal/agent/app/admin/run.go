@@ -156,10 +156,16 @@ func (s *RunService) Act(ctx context.Context, userID int64, runID uint64, action
 	if action == "skip" {
 		code = "skipped"
 	}
-	_ = s.Publisher.Publish(context.WithoutCancel(ctx), realtime.RunEvent{
+	if err := s.Publisher.Publish(context.WithoutCancel(ctx), realtime.RunEvent{
 		RunID: run.ID, Type: realtime.RunCancelled, Topic: run.Topic, AgentID: run.AgentID,
 		ActorUserID: run.ActorUserID, Status: domain.RunCancelled, ErrorCode: code,
 		TimestampMs: time.Now().UnixMilli(),
-	}, []int64{run.ActorUserID})
+	}, []int64{run.ActorUserID}); err != nil {
+		// The repair scan retries after the claim lease expires.
+		return nil
+	}
+	markCtx, markCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	_ = s.Store.MarkTerminalEventPublished(markCtx, runID)
+	markCancel()
 	return nil
 }

@@ -221,35 +221,56 @@ func (s *Store) FailRun(ctx context.Context, run *domain.AgentRun, failure domai
 	return status, nil
 }
 
-// ClaimTerminalEvent atomically assigns ownership of the one terminal run
-// event to the caller. Multiple replicas (gateway admin actions and the
-// agent-worker finalizer/sweeper) can observe the same terminal row, so the
-// publish must be gated by a durable claim rather than an in-process stream
-// flag.
+// ClaimTerminalEvent atomically assigns a lease for publishing the terminal
+// run event. Multiple replicas (gateway admin actions and the agent-worker
+// finalizer/sweeper) can observe the same terminal row, so publish ownership
+// must be durable. The one-minute lease lets the repair scan retry a claim
+// whose publish failed or whose process crashed before marking it published.
 func (s *Store) ClaimTerminalEvent(ctx context.Context, id uint64) (bool, error) {
 	if id == 0 {
 		return false, nil
 	}
+	now := time.Now()
 	result := s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("id = ? AND terminal_event_at IS NULL AND status IN ?", id,
+		Where("id = ? AND terminal_event_published_at IS NULL AND (terminal_event_at IS NULL OR terminal_event_at < ?) AND status IN ?",
+			id, now.Add(-time.Minute),
 			[]string{domain.RunCompleted, domain.RunFailed, domain.RunCancelled}).
-		UpdateColumn("terminal_event_at", time.Now())
+		UpdateColumn("terminal_event_at", now)
 	if result.Error != nil {
 		return false, transientOrDomain(result.Error)
 	}
 	return result.RowsAffected == 1, nil
 }
 
-// UnemittedTerminalRuns returns recent terminal runs whose event claim was
-// never published (worker crash between status write and claim, or a publish
-// failure). The maintenance reconciler uses it to repair lost live events.
+// MarkTerminalEventPublished records that the claimed terminal event was
+// accepted by the broadcaster. The value is intentionally a success marker,
+// not a dedupe token: the repair scan retries only rows without it.
+func (s *Store) MarkTerminalEventPublished(ctx context.Context, id uint64) error {
+	if id == 0 {
+		return nil
+	}
+	result := s.db.WithContext(ctx).Model(&AgentRunRow{}).
+		Where("id = ? AND terminal_event_at IS NOT NULL AND status IN ?", id,
+			[]string{domain.RunCompleted, domain.RunFailed, domain.RunCancelled}).
+		UpdateColumn("terminal_event_published_at", time.Now())
+	if result.Error != nil {
+		return transientOrDomain(result.Error)
+	}
+	return nil
+}
+
+// UnemittedTerminalRuns returns recent terminal runs whose event was never
+// confirmed published (worker crash between status write and claim, publish
+// failure, or a failed success-marker write). The maintenance reconciler uses
+// it to repair lost live events. Claimed-but-unpublished rows are included;
+// ClaimTerminalEvent's lease prevents a concurrent duplicate retry.
 func (s *Store) UnemittedTerminalRuns(ctx context.Context, finishedAfter time.Time, limit int) ([]uint64, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	var ids []uint64
 	err := s.db.WithContext(ctx).Model(&AgentRunRow{}).
-		Where("terminal_event_at IS NULL AND status IN ? AND finished_at >= ?",
+		Where("terminal_event_published_at IS NULL AND status IN ? AND finished_at >= ?",
 			[]string{domain.RunCompleted, domain.RunFailed, domain.RunCancelled}, finishedAfter).
 		Order("finished_at ASC").Limit(limit).Pluck("id", &ids).Error
 	if err != nil {
