@@ -67,6 +67,10 @@ func main() {
 		panic(err)
 	}
 	if bc.Data == nil {
+		bc.Data = &conf.Data{}
+	}
+	conf.ApplyDataEnv(bc.Data)
+	if bc.Data.Database == nil {
 		logger.Log(log.LevelFatal, "msg", "data config is required")
 		os.Exit(1)
 	}

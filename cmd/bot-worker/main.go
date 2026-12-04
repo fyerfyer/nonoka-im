@@ -62,9 +62,27 @@ func main() {
 		panic(err)
 	}
 	if bc.Data == nil {
-		panic("data config is required")
+		bc.Data = &conf.Data{}
 	}
-	applyDataEnv(&bc)
+	conf.ApplyDataEnv(bc.Data)
+	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_TOPIC")); value != "" {
+		if bc.Data.Kafka == nil {
+			bc.Data.Kafka = &conf.Data_Kafka{}
+		}
+		bc.Data.Kafka.Topic = value
+	}
+	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_GROUP")); value != "" {
+		if bc.Data.Kafka == nil {
+			bc.Data.Kafka = &conf.Data_Kafka{}
+		}
+		bc.Data.Kafka.ConsumerGroup = value
+	}
+	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_DLQ_TOPIC")); value != "" {
+		if bc.Data.Kafka == nil {
+			bc.Data.Kafka = &conf.Data_Kafka{}
+		}
+		bc.Data.Kafka.DlqTopic = value
+	}
 	if bc.Data.Mongodb == nil {
 		panic("mongodb config is required")
 	}
@@ -133,7 +151,7 @@ func main() {
 	probeAddr := envString("BOT_PROBE_ADDR", ":8092")
 	metricsAddr := envString("BOT_METRICS_ADDR", ":8093")
 	ready := func(ctx context.Context) error {
-		if !consumer.Ready() {
+		if !runner.Ready() {
 			return fmt.Errorf("kafka consumer not ready")
 		}
 		if sqlDB, err := dataLayer.DB().DB(); err == nil {
@@ -156,53 +174,6 @@ func main() {
 	)
 	if err := app.Run(); err != nil {
 		panic(err)
-	}
-}
-
-func applyDataEnv(bc *conf.Bootstrap) {
-	if bc.Data.Database == nil {
-		bc.Data.Database = &conf.Data_Database{}
-	}
-	if bc.Data.Redis == nil {
-		bc.Data.Redis = &conf.Data_Redis{}
-	}
-	if bc.Data.Mongodb == nil {
-		bc.Data.Mongodb = &conf.Data_MongoDB{}
-	}
-	if bc.Data.Kafka == nil {
-		bc.Data.Kafka = &conf.Data_Kafka{}
-	}
-	if value := strings.TrimSpace(os.Getenv("POSTGRES_DSN")); value != "" {
-		bc.Data.Database.Source = value
-	}
-	if value := strings.TrimSpace(os.Getenv("MONGODB_URI")); value != "" {
-		bc.Data.Mongodb.Uri = value
-	}
-	if value := strings.TrimSpace(os.Getenv("MONGODB_DATABASE")); value != "" {
-		bc.Data.Mongodb.Database = value
-	}
-	if value := strings.TrimSpace(os.Getenv("REDIS_ADDR")); value != "" {
-		bc.Data.Redis.Addr = value
-	}
-	if value := strings.TrimSpace(os.Getenv("KAFKA_BROKERS")); value != "" {
-		var brokers []string
-		for _, item := range strings.Split(value, ",") {
-			if item = strings.TrimSpace(item); item != "" {
-				brokers = append(brokers, item)
-			}
-		}
-		if len(brokers) > 0 {
-			bc.Data.Kafka.Brokers = brokers
-		}
-	}
-	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_TOPIC")); value != "" {
-		bc.Data.Kafka.Topic = value
-	}
-	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_GROUP")); value != "" {
-		bc.Data.Kafka.ConsumerGroup = value
-	}
-	if value := strings.TrimSpace(os.Getenv("BOT_EVENTS_DLQ_TOPIC")); value != "" {
-		bc.Data.Kafka.DlqTopic = value
 	}
 }
 

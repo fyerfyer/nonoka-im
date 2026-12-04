@@ -259,6 +259,7 @@ observability:
 
 | 变量                                    | 作用                                      |
 | --------------------------------------- | ----------------------------------------- |
+| `AUTH_JWT_SECRET`                       | 覆盖 `auth.jwt_secret`；生产未使用 YAML demo secret 时必须设置 32+ 字节随机值 |
 | `INTERNAL_PUSH_TOKEN`                   | Gateway 内部 PushService 认证             |
 | `AGENT_WORKER_JWT_SECRET`               | agent-worker 调 IM HTTP API 的 JWT        |
 | `AGENT_SECRET_KEY`                      | Agent credential / MCP secret 加密        |
@@ -288,7 +289,7 @@ Compose 变量（CPU/内存限制、Kafka partitions、Postgres 连接数等）�
 
 ## 5. 生产配置检查
 
-- `NONOKA_ENV=production`，并设置随机的 `auth.jwt_secret`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`OPENFGA_API_TOKEN`。
+- `NONOKA_ENV=production`，并设置随机的 `auth.jwt_secret`（或环境变量 `AUTH_JWT_SECRET`，未使用 YAML demo secret 时必须设置）、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`OPENFGA_API_TOKEN`。
 - 固定 `OPENFGA_STORE_ID` / `OPENFGA_MODEL_ID`，关闭 `OPENFGA_AUTO_BOOTSTRAP`。
 - `gateway.allowed_origins` 非空；pprof 有 token 或 disabled。
 - PostgreSQL / PgBouncer 连接预算覆盖所有进程 pool。
