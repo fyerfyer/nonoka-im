@@ -38,6 +38,8 @@
 
 判定：pass。删除瞬间有 1 次发送失败；SDK 后续重连并继续发送，所有 4609 条被 ACK 的消息都能在 MongoDB 找到。P2P 一条消息会写 message + inbox，所以 Mongo 文档数高于 ACKed 是预期行为。
 
+Harness note：第一次 gateway drill 使用了旧的 `bin/loadtest`，没有包含新的 `OnReconnect` hook，所以报告 `reconnects=0`；`scripts/k8s-fault.sh` 现在每次运行都会重新 `go build` loadtest。上表是修复后重跑的结果。
+
 ## 4. Msgworker Pod kill
 
 删除的 Pod：`nonoka-nonoka-im-msgworker-5cbb6d7446-96m77`；替换 Pod 6s 后 Ready。
