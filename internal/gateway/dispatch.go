@@ -96,21 +96,35 @@ func (s *DispatchService) Gateway(ctx context.Context, req *pb.GetGatewayRequest
 	}
 
 	// Build the full URL list so multi-gateway-aware clients can cache it.
-	urls := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		if n.URL != "" {
-			urls = append(urls, n.URL)
-		}
-	}
-	// Ensure the selected node is first.
-	if len(urls) == 0 || urls[0] != selected.URL {
-		urls = append([]string{selected.URL}, urls...)
-	}
+	urls := dedupeGatewayURLs(selected.URL, nodes)
 
 	s.log.Debugf("gateway dispatched: user_id=%d strategy=%s selected=%s urls=%v",
 		req.GetUserId(), s.strategy, selected.NodeID, urls)
 
 	return &pb.GetGatewayReply{GatewayUrl: selected.URL, GatewayUrls: urls}, nil
+}
+
+// dedupeGatewayURLs returns the selected URL first, followed by the remaining
+// non-empty node URLs without duplicates. An empty selected URL is preserved
+// first so callers keep the previous fallback shape.
+func dedupeGatewayURLs(selected string, nodes []*GatewayNode) []string {
+	urls := make([]string, 0, len(nodes)+1)
+	seen := make(map[string]struct{}, len(nodes)+1)
+	add := func(url string) {
+		if _, ok := seen[url]; ok {
+			return
+		}
+		seen[url] = struct{}{}
+		urls = append(urls, url)
+	}
+	add(selected)
+	for _, n := range nodes {
+		if n.URL == "" {
+			continue
+		}
+		add(n.URL)
+	}
+	return urls
 }
 
 // aliveNodes returns a short-lived local snapshot of gateway nodes. The
@@ -205,7 +219,8 @@ func (s *DispatchService) selectByRing(nodes []*GatewayNode, key string) *Gatewa
 }
 
 // buildLocalNode constructs the local gateway node info.
-// Priority: 1) config static gateways matching this node_id  2) HTTP addr from env  3) localhost default
+// Priority: 1) GATEWAY_WS_ADDR environment override 2) config static gateways
+// matching this node_id 3) first static gateway 4) localhost default.
 func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 	nodeID := os.Getenv("GATEWAY_NODE_ID")
 	if nodeID == "" {
@@ -215,7 +230,13 @@ func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 		nodeID = "gateway-0"
 	}
 
-	// Check if this node is configured statically.
+	// An explicit address always wins over a static list. A node missing from
+	// the list must supply its own address; falling back to gateways[0] would
+	// advertise another node's URL.
+	if wsAddr := strings.TrimSpace(os.Getenv("GATEWAY_WS_ADDR")); wsAddr != "" {
+		return &GatewayNode{NodeID: nodeID, URL: wsAddr}
+	}
+
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == nodeID && gw.GatewayUrl != "" {
@@ -227,11 +248,8 @@ func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 		}
 	}
 
-	// A node missing from the static list must supply its own address; see
-	// validateGatewayNodeConfig in main. Falling back to gateways[0] here would
-	// advertise another node's URL.
-	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
-	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+	wsAddr := ""
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 {
 		wsAddr = dispatchConf.Gateways[0].GatewayUrl
 	}
 	if wsAddr == "" {

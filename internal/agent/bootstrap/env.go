@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/conf"
@@ -29,16 +28,7 @@ func ApplyEnv(bc *conf.Bootstrap) Secrets {
 	}
 	aw := bc.AgentWorker
 
-	setString(&bc.Data.Database.Source, "POSTGRES_DSN")
-	setString(&bc.Data.Mongodb.Uri, "MONGODB_URI")
-	setString(&bc.Data.Mongodb.Database, "MONGODB_DATABASE")
-	if bc.Data.Redis == nil {
-		bc.Data.Redis = &conf.Data_Redis{}
-	}
-	setString(&bc.Data.Redis.Addr, "REDIS_ADDR")
-	if brokers := splitList(os.Getenv("KAFKA_BROKERS")); len(brokers) > 0 {
-		bc.Data.Kafka.Brokers = brokers
-	}
+	conf.ApplyDataEnv(bc.Data)
 	setString(&bc.Data.Kafka.Topic, "AGENT_EVENTS_TOPIC")
 	setString(&bc.Data.Kafka.ConsumerGroup, "AGENT_EVENTS_GROUP")
 	setString(&bc.Data.Kafka.DlqTopic, "AGENT_EVENTS_DLQ_TOPIC")
@@ -179,14 +169,4 @@ func setDuration(dst **durationpb.Duration, key string) {
 			*dst = durationpb.New(v)
 		}
 	}
-}
-
-func splitList(raw string) []string {
-	var out []string
-	for _, part := range strings.Split(raw, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
 }

@@ -122,9 +122,12 @@ func provideNodeID() NodeID {
 type GatewayURL string
 
 // provideGatewayURL derives the WebSocket URL from environment or config.
+// GATEWAY_WS_ADDR always wins; the static dispatch list is only a fallback.
 func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID NodeID) GatewayURL {
+	if wsAddr := strings.TrimSpace(os.Getenv("GATEWAY_WS_ADDR")); wsAddr != "" {
+		return GatewayURL(wsAddr)
+	}
 	id := string(nodeID)
-	// Check static config first.
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id && gw.GatewayUrl != "" {
@@ -134,23 +137,22 @@ func provideGatewayURL(dispatchConf *conf.Dispatch, nodeID NodeID) GatewayURL {
 	}
 	// A node missing from the static list must supply its own address. Falling
 	// back to gateways[0] makes gateway-3 silently advertise gateway-1's URL.
-	wsAddr := os.Getenv("GATEWAY_WS_ADDR")
-	if wsAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GatewayUrl != "" {
 		return GatewayURL(dispatchConf.Gateways[0].GatewayUrl)
 	}
-	if wsAddr == "" {
-		wsAddr = "ws://localhost:8000/ws"
-	}
-	return GatewayURL(wsAddr)
+	return "ws://localhost:8000/ws"
 }
 
 // GatewayGrpcAddr is the gRPC endpoint advertised to other services (msgworker).
 type GatewayGrpcAddr string
 
 // provideGatewayGrpcAddr derives the gRPC address from environment or config.
+// GATEWAY_GRPC_ADDR always wins; the static list and server.grpc are fallbacks.
 func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server, nodeID NodeID) GatewayGrpcAddr {
+	if grpcAddr := strings.TrimSpace(os.Getenv("GATEWAY_GRPC_ADDR")); grpcAddr != "" {
+		return GatewayGrpcAddr(grpcAddr)
+	}
 	id := string(nodeID)
-	// Check static config first.
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
 			if gw.NodeId == id && gw.GetGatewayGrpcAddr() != "" {
@@ -159,11 +161,11 @@ func provideGatewayGrpcAddr(dispatchConf *conf.Dispatch, serverConf *conf.Server
 		}
 	}
 	// A node missing from the static list must supply its own address.
-	grpcAddr := os.Getenv("GATEWAY_GRPC_ADDR")
-	if grpcAddr == "" && dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0].GetGatewayGrpcAddr() != "" {
-		return GatewayGrpcAddr(dispatchConf.Gateways[0].GetGatewayGrpcAddr())
+	grpcAddr := ""
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 {
+		grpcAddr = dispatchConf.Gateways[0].GetGatewayGrpcAddr()
 	}
-	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil && serverConf.Grpc.Addr != "" {
+	if grpcAddr == "" && serverConf != nil && serverConf.Grpc != nil {
 		grpcAddr = serverConf.Grpc.Addr
 	}
 	if grpcAddr == "" {

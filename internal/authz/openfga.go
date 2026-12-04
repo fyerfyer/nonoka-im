@@ -116,6 +116,9 @@ func NewOpenFGAFromEnvWithOptions(opts CacheOptions) (*OpenFGA, error) {
 	storeID := os.Getenv("OPENFGA_STORE_ID")
 	modelID := os.Getenv("OPENFGA_MODEL_ID")
 	if truthy(os.Getenv("OPENFGA_AUTO_BOOTSTRAP")) {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("NONOKA_ENV")), "production") {
+			return nil, fmt.Errorf("OPENFGA_AUTO_BOOTSTRAP is disabled when NONOKA_ENV=production; pin OPENFGA_STORE_ID and OPENFGA_MODEL_ID")
+		}
 		return bootstrapOpenFGA(apiURL, storeID, modelID, opts)
 	}
 	return NewOpenFGAWithOptions(apiURL, storeID, modelID, opts)
