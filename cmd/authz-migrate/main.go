@@ -15,10 +15,28 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	fga "github.com/openfga/go-sdk/client"
+	"github.com/openfga/go-sdk/credentials"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+// openFGACredentials mirrors internal/authz: preshared-key auth is enabled
+// when OPENFGA_API_TOKEN is set, and absent otherwise.
+func openFGACredentials() *credentials.Credentials {
+	token := strings.TrimSpace(os.Getenv("OPENFGA_API_TOKEN"))
+	if token == "" {
+		return nil
+	}
+	creds, err := credentials.NewCredentials(credentials.Credentials{
+		Method: credentials.CredentialsMethodApiToken,
+		Config: &credentials.Config{ApiToken: token},
+	})
+	if err != nil {
+		return nil
+	}
+	return creds
+}
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -46,7 +64,9 @@ func writeModel(ctx context.Context) error {
 		return fmt.Errorf("OPENFGA_API_URL required")
 	}
 	storeID := os.Getenv("OPENFGA_STORE_ID")
-	client, err := fga.NewSdkClient(&fga.ClientConfiguration{ApiUrl: url, StoreId: storeID})
+	client, err := fga.NewSdkClient(&fga.ClientConfiguration{
+		ApiUrl: url, StoreId: storeID, Credentials: openFGACredentials(),
+	})
 	if err != nil {
 		return err
 	}

@@ -248,7 +248,7 @@ Replace the host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`,
 - gateway Service `NodePort` 30080; public URL `ws://127.0.0.1:18000/ws` (the cluster maps host 18000 to node port 30080);
 - Ingress, HPA and NetworkPolicy disabled;
 - topology spread `ScheduleAnyway`;
-- in-cluster endpoints `postgres`, `redis`, `mongodb`, `kafka`, `openfga` (ports 5432, 6379, 27017, 9092, 8080);
+- in-cluster endpoints `postgres`, `redis`, `mongo`, `kafka`, `openfga` (ports 5432, 6379, 27017, 9092, 8080);
 - `NONOKA_ENV=production`, OpenFGA auto-bootstrap false; the script supplies the store/model ids;
 - search disabled and `AGENT_FAKE_RUNTIME=true`;
 - high auth rate limits, bcrypt cost 4, relaxed gateway admission limits;

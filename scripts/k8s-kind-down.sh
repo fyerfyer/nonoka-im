@@ -62,7 +62,8 @@ main() {
     if command -v helm >/dev/null 2>&1; then
       info "Uninstalling Helm release '$RELEASE' from namespace '$NAMESPACE'"
       if kubectl --context "kind-$CLUSTER_NAME" -n "$NAMESPACE" get namespace "$NAMESPACE" >/dev/null 2>&1; then
-        helm uninstall "$RELEASE" --namespace "$NAMESPACE" --ignore-not-found --wait --timeout 5m || \
+        helm --kube-context "kind-$CLUSTER_NAME" uninstall "$RELEASE" --namespace "$NAMESPACE" \
+          --ignore-not-found --wait --timeout 5m || \
           warn "Helm release '$RELEASE' could not be uninstalled"
       else
         warn "namespace '$NAMESPACE' does not exist; skipping Helm uninstall"

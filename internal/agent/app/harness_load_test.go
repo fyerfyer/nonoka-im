@@ -54,10 +54,13 @@ func TestHarness_FakeRuntimeLoad(t *testing.T) {
 		ev       messaging.MessageEvent
 	}
 	runs := make([]loadRun, 0, total)
+	// Use a per-invocation base so a previous failed/partial run cannot leave
+	// queued runs with the same (session, topic_seq) and block ClaimRun.
+	base := time.Now().UnixNano() % 1_000_000_000
 	for i := 0; i < total; i++ {
-		agentID := int64(100000 + i)
-		botID := int64(200000 + i)
-		actorID := int64(300000 + i)
+		agentID := 1_000_000_000 + base + int64(i)
+		botID := 2_000_000_000 + base + int64(i)
+		actorID := 3_000_000_000 + base + int64(i)
 		topic := fmt.Sprintf("p2p_%d_%d", actorID, botID)
 		run, session, snapshot, turns := claimRun(t, store, &domain.AgentRun{
 			EventID: fmt.Sprintf("evt-fake-load-%d-%d", time.Now().UnixNano(), i),

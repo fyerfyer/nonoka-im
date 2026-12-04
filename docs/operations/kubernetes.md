@@ -47,7 +47,7 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 
 | Key | 用途 |
 | --- | --- |
 | `POSTGRES_DSN` | `nonoka-migrate` 和所有应用的 PostgreSQL DSN。 |
-| `MONGODB_URI` | MongoDB 连接串；例如 `mongodb://mongo:27017/nonoka_im?replicaSet=rs0`。kind overlay 使用 lab manifest 同时提供的 `mongodb` Service alias。 |
+| `MONGODB_URI` | MongoDB 连接串；例如 `mongodb://mongo:27017/nonoka_im?replicaSet=rs0`。kind Secret 使用 lab manifest 的 `mongo` Service；manifest 仍保留 `mongodb` alias 以兼容旧 values。 |
 | `AUTH_JWT_SECRET` | 用户 access/refresh token 签名密钥。 |
 | `INTERNAL_PUSH_TOKEN` | gateway 内部 PushService 认证；缺失时 fail closed。 |
 | `AGENT_WORKER_JWT_SECRET` | Agent/Bot 发送 token 签名密钥，gateway 和 agent-worker 必须一致。 |
@@ -152,7 +152,7 @@ chart 永远不创建 PostgreSQL、Redis、MongoDB、Kafka 或 OpenFGA。这样�
 - Redis 使用托管服务或 operator，明确 eviction 策略；消息正文不放在 Redis。
 - OpenFGA 使用持久 datastore 和固定 store/model；生产关闭 auto bootstrap。
 
-`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 的单节点依赖：PostgreSQL 15、Redis 7、MongoDB 7 single-node `rs0`、Kafka 3.8.1 single-node KRaft、OpenFGA v1.8.0 memory。全部使用 emptyDir、单副本、明文和默认/固定 lab 凭据；Pod 重建就丢数据。它只用于验证应用层故障切换，不能证明数据库/Kafka 的高可用。MongoDB 同时提供 `mongo` 和 `mongodb` 两个 Service 名，兼容 chart `values-kind.yaml` 的 URI；replica-set member 仍是 `mongo:27017`。
+`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 的单节点依赖：PostgreSQL 15、Redis 7、MongoDB 7 single-node `rs0`、Kafka 3.8.1 single-node KRaft、OpenFGA v1.8.0 memory。全部使用 emptyDir、单副本、明文和默认/固定 lab 凭据；Pod 重建就丢数据。它只用于验证应用层故障切换，不能证明数据库/Kafka 的高可用。MongoDB 同时提供 `mongo` 和 `mongodb` 两个 Service 名，兼容旧 lab values；chart 的 kind Secret 和 replica-set member 都使用 `mongo:27017`。
 
 ## 7. NetworkPolicy 与 kind CNI
 
@@ -181,7 +181,7 @@ make k8s-kind-up
 2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image nonoka-im:dev`。
 3. 创建 `nonoka` namespace，apply `deploy/k8s/lab/deps.yaml`，等待五个 Deployment available 和 `mongo-rs-init` Job 完成。
 4. 生成/复用 `nonoka-im-secrets`：`AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET` 使用 `openssl rand -hex 32`；PostgreSQL/MongoDB DSN 和 OpenFGA token 使用 lab 固定值。
-5. 对 `svc/openfga` 做临时 port-forward，等待 `/healthz`，调用 `cmd/authz-migrate model` 写入授权模型，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。如果该版本的 `authz-migrate` 还没有把 `OPENFGA_API_TOKEN` 传给 OpenFGA，脚本会改用等价的 REST 调用写入同一份 `internal/authz/model.json`，不会重复创建 store/model。
+5. 对 `svc/openfga` 做临时 port-forward，等待 `/healthz`，调用 `cmd/authz-migrate model`（携带 `OPENFGA_API_TOKEN`）写入授权模型，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
 6. `helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka -f values-kind.yaml`，注入 `existingSecret`、OpenFGA ID、NodePort 30080、镜像和 `gateway.publicUrl`。
 7. 等第一个 gateway Ready 后，把 gateway Deployment scale 到 2，等待 rollout 完成。
 

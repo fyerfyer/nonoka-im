@@ -251,32 +251,6 @@ openfga_model_exists() {
   openfga_request "/stores/${store_id}/authorization-models/${model_id}" >/dev/null 2>&1
 }
 
-# cmd/authz-migrate currently builds its own OpenFGA client without the
-# preshared-key credentials used by the applications. Try the CLI first (it is
-# the documented path and will start working once it reads OPENFGA_API_TOKEN),
-# then use the equivalent REST calls against the same model.json when the CLI
-# is rejected by this lab's preshared-key server.
-bootstrap_openfga_via_rest() {
-  local store_id="$1" api_url="$2" store_json model_json model_id
-  if [[ -z "$store_id" ]]; then
-    store_json="$(curl -fsS --max-time 10 -X POST \
-      -H "Authorization: Bearer ${OPENFGA_API_TOKEN_VALUE}" \
-      -H "Content-Type: application/json" \
-      -d '{"name":"nonoka-im"}' \
-      "${api_url}/stores")" || return 1
-    store_id="$(jq -r '.id // empty' <<<"$store_json")"
-    [[ -n "$store_id" ]] || return 1
-  fi
-  model_json="$(curl -fsS --max-time 10 -X POST \
-    -H "Authorization: Bearer ${OPENFGA_API_TOKEN_VALUE}" \
-    -H "Content-Type: application/json" \
-    --data-binary "@${ROOT}/internal/authz/model.json" \
-    "${api_url}/stores/${store_id}/authorization-models")" || return 1
-  model_id="$(jq -r '.authorization_model_id // empty' <<<"$model_json")"
-  [[ -n "$model_id" ]] || return 1
-  printf 'OPENFGA_STORE_ID=%s\nOPENFGA_MODEL_ID=%s\n' "$store_id" "$model_id"
-}
-
 bootstrap_openfga() {
   local need_bootstrap=0 existing_store="$OPENFGA_STORE_ID" existing_model="$OPENFGA_MODEL_ID"
   local api_url output
@@ -308,16 +282,8 @@ bootstrap_openfga() {
       OPENFGA_API_TOKEN="$OPENFGA_API_TOKEN_VALUE" \
       OPENFGA_STORE_ID="$existing_store" \
       go run ./cmd/authz-migrate model 2>&1)"; then
-      if grep -qiE '401|403|unauthori[sz]ed|unauthenticated' <<<"$output"; then
-        warn "cmd/authz-migrate did not send the preshared key; using the OpenFGA REST API"
-        if ! output="$(bootstrap_openfga_via_rest "$existing_store" "$api_url")"; then
-          printf '%s\n' "$output" >&2
-          fail "OpenFGA REST bootstrap failed"
-        fi
-      else
-        printf '%s\n' "$output" >&2
-        fail "authz-migrate model failed; see the error above"
-      fi
+      printf '%s\n' "$output" >&2
+      fail "authz-migrate model failed; see the error above"
     fi
     OPENFGA_STORE_ID="$(printf '%s\n' "$output" | sed -n 's/^OPENFGA_STORE_ID=//p' | tail -n 1)"
     OPENFGA_MODEL_ID="$(printf '%s\n' "$output" | sed -n 's/^OPENFGA_MODEL_ID=//p' | tail -n 1)"
@@ -339,7 +305,7 @@ bootstrap_openfga() {
 helm_install() {
   local gateway_deployment
   info "Installing/upgrading Helm release '$RELEASE' in namespace '$NAMESPACE'"
-  helm upgrade --install "$RELEASE" "$CHART_DIR" \
+  helm --kube-context "$(kube_context)" upgrade --install "$RELEASE" "$CHART_DIR" \
     --namespace "$NAMESPACE" \
     -f "$CHART_DIR/values-kind.yaml" \
     --set "existingSecret=$SECRET_NAME" \

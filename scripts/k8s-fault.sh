@@ -26,6 +26,8 @@
 #              (and the msgworker DLQ metric delta is 0 when reachable).
 #
 # Environment:
+#   CLUSTER_NAME         kind cluster name                       (nonoka)
+#   KUBE_CONTEXT         kubectl context                         (kind-<cluster>)
 #   NAMESPACE            Kubernetes namespace                     (nonoka)
 #   RELEASE              Helm release name                        (nonoka)
 #   BASE_URL             host HTTP endpoint                       (http://127.0.0.1:18000)
@@ -72,6 +74,8 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
+CLUSTER_NAME="${CLUSTER_NAME:-nonoka}"
+KUBE_CONTEXT="${KUBE_CONTEXT:-kind-${CLUSTER_NAME}}"
 NAMESPACE="${NAMESPACE:-nonoka}"
 RELEASE="${RELEASE:-nonoka}"
 BASE_URL="${BASE_URL:-http://127.0.0.1:18000}"
@@ -194,7 +198,7 @@ parse_args() {
 }
 
 kc() {
-  kubectl -n "$NAMESPACE" "$@"
+  kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" "$@"
 }
 
 ensure_tools() {

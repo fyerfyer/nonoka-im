@@ -9,8 +9,9 @@
 # Namespace-agnostic by design: apply it with `kubectl -n nonoka apply -f`.
 # There is intentionally no Namespace object; the caller creates `nonoka`.
 #
-# The MongoDB Service is named `mongo`; a second `mongodb` alias Service exists
-# because the Helm chart's kind overlay points its URI at that name.
+# The MongoDB Service is named `mongo`; a second `mongodb` alias Service is
+# kept for older lab values that used that name. The chart's kind Secret uses
+# `mongo:27017`.
 #
 # Topics are auto-created with 12 partitions so gateway and msgworker defaults
 # work without a separate kafka-init Job.
@@ -50,7 +51,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:15
+          image: postgres:15-alpine
           imagePullPolicy: IfNotPresent
           env:
             - name: POSTGRES_USER
@@ -127,7 +128,7 @@ spec:
     spec:
       containers:
         - name: redis
-          image: redis:7
+          image: redis:7-alpine
           imagePullPolicy: IfNotPresent
           args: ["redis-server", "--save", "", "--appendonly", "no"]
           ports:
@@ -176,9 +177,9 @@ spec:
       port: 27017
       targetPort: mongo
 ---
-# The chart's values-kind.yaml historically points at a Service named
-# "mongodb"; keep this alias so the chart and the documented "mongo" service
-# both work. The replica-set member host remains mongo:27017.
+# Older lab values used a Service named "mongodb"; keep this alias so both
+# names work. The chart's kind Secret and the replica-set member host use
+# mongo:27017.
 apiVersion: v1
 kind: Service
 metadata:
