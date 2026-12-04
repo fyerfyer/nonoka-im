@@ -1,0 +1,175 @@
+# Single-cluster lab overlay (for example Kind) with external dependencies
+# living in the same namespace. It favours a small footprint and predictable
+# NodePort exposure over production hardening.
+#
+# The lab script is expected to create the nonoka-im-secrets Secret and to pass
+# the OpenFGA store/model ids, e.g.:
+#   helm upgrade --install nonoka deploy/helm/nonoka-im \
+#     -f deploy/helm/nonoka-im/values-kind.yaml \
+#     --set-string openfga.storeId=<id> --set-string openfga.modelId=<id>
+
+image:
+  repository: nonoka-im
+  tag: dev
+  pullPolicy: IfNotPresent
+
+nonokaEnv: production
+
+openfga:
+  apiUrl: "http://openfga:8080"
+  autoBootstrap: false
+  # Filled in by the lab script.
+  storeId: ""
+  modelId: ""
+
+data:
+  postgres:
+    dsn: "host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+  mongodb:
+    uri: "mongodb://mongodb:27017/?replicaSet=rs0&directConnection=true"
+    database: nonoka_im
+  redis:
+    mode: single
+    addr: "redis:6379"
+  kafka:
+    brokers: "kafka:9092"
+    topic: im-messages
+    consumerGroup: msgworker-group
+    ensureTopics: true
+    strictPartitions: false
+    replicationFactor: 1
+    agentEventsTopic: agent-events
+
+gateway:
+  replicas: 2
+  service:
+    type: NodePort
+    port: 8000
+    nodePort: 30080
+  publicUrl: "ws://127.0.0.1:18000/ws"
+  ingress:
+    enabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  pdb:
+    enabled: false
+  hpa:
+    enabled: false
+
+msgworker:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  pdb:
+    enabled: false
+  hpa:
+    enabled: false
+
+agentWorker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  fakeRuntime:
+    enabled: true
+    delay: 150ms
+  kafka:
+    topic: agent-events
+    consumerGroup: nonoka-agent-worker
+    dlqTopic: agent-events-dlq
+    partitions: 12
+    workerCount: 16
+    ensureTopics: true
+    strictPartitions: false
+  pdb:
+    enabled: false
+  hpa:
+    enabled: false
+
+botWorker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  webhook:
+    allowPrivate: true
+    allowInsecureHTTP: true
+  pdb:
+    enabled: false
+  hpa:
+    enabled: false
+
+networkPolicy:
+  enabled: false
+
+config:
+  gateway:
+    data:
+      kafka:
+        partitions: 3
+    search:
+      enabled: false
+    auth:
+      # Load-test setup registers/logs in many users from one source IP and
+      # deliberately lowers bcrypt cost.
+      bcrypt_cost: 4
+      rate_limit:
+        login_ip_per_minute: 100000
+        login_user_per_minute: 100000
+        register_ip_per_minute: 100000
+        refresh_ip_per_minute: 100000
+        http_send_user_per_minute: 100000
+    gateway:
+      allowed_origins:
+        - "*"
+      cors_origins:
+        - "*"
+      max_connections: 20000
+      max_devices_per_user: 16
+      auth_timeout: 30s
+      ack_rate_limit:
+        msg_per_sec: 1000
+        burst: 10000
+  msgworker:
+    data:
+      kafka:
+        partitions: 3
+    search:
+      enabled: false
+  agentWorker:
+    search:
+      enabled: false

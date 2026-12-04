@@ -1,0 +1,32 @@
+{{- $workloads := list
+  (dict "component" "gateway" "config" .Values.gateway)
+  (dict "component" "msgworker" "config" .Values.msgworker)
+  (dict "component" "agent-worker" "config" .Values.agentWorker)
+  (dict "component" "bot-worker" "config" .Values.botWorker)
+-}}
+{{- range $workloads }}
+{{- $pdb := .config.pdb }}
+{{- if and $pdb.enabled (gt (int .config.replicas) 1) }}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" .component) | fromYaml }}
+{{- $labels := mergeOverwrite (dict) $.Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" .component) | fromYaml) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" .component) }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- with $pdb.unhealthyPodEvictionPolicy }}
+  unhealthyPodEvictionPolicy: {{ . }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+{{- end }}
+{{- end }}

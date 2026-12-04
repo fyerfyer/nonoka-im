@@ -1,0 +1,35 @@
+# Base bot-worker configuration rendered into the nonoka-im ConfigMap.
+#
+# Data endpoints and bot secrets are injected by the Deployment environment
+# overlay. Topic/group values remain here and can be overridden per deployment.
+data:
+  database:
+    driver: postgres
+    source: ""
+    max_open_conns: 30
+    max_idle_conns: 5
+    conn_max_lifetime: 1800s
+  mongodb:
+    uri: ""
+    database: nonoka_im
+    write_concern: majority
+  redis:
+    mode: single
+    addr: ""
+    read_timeout: 0.2s
+    write_timeout: 0.2s
+  kafka:
+    brokers: []
+    topic: agent-events
+    consumer_group: nonoka-bot-worker
+    dlq_topic: agent-events-dlq
+    worker_count: 4
+    max_retries: 2
+    max_wait: 10s
+    commit_batch_size: 100
+    commit_flush_interval: 1s
+
+observability:
+  health_addr: ":8092"
+  metrics_addr: ":8093"
+  otlp_traces_endpoint: ""

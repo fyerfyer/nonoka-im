@@ -1,0 +1,46 @@
+{{- $workloads := list
+  (dict "component" "gateway" "config" .Values.gateway)
+  (dict "component" "msgworker" "config" .Values.msgworker)
+  (dict "component" "agent-worker" "config" .Values.agentWorker)
+  (dict "component" "bot-worker" "config" .Values.botWorker)
+-}}
+{{- range $workloads }}
+{{- $hpa := .config.hpa }}
+{{- if $hpa.enabled }}
+{{- $name := include "nonoka.componentName" (dict "root" $ "component" .component) }}
+{{- $labels := mergeOverwrite (dict) $.Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" .component) | fromYaml) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $hpa.minReplicas }}
+  maxReplicas: {{ $hpa.maxReplicas }}
+  metrics:
+    {{- if $hpa.metrics }}
+    {{- toYaml $hpa.metrics | nindent 4 }}
+    {{- else }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $hpa.targetCPUUtilizationPercentage }}
+    {{- end }}
+  {{- with $hpa.behavior }}
+  behavior:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

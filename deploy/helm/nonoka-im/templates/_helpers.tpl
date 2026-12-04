@@ -1,0 +1,187 @@
+{{/*
+Common name helpers. Component helpers receive a dict:
+  (dict "root" $ "component" "gateway")
+*/}}
+
+{{- define "nonoka.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "nonoka.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "nonoka.componentName" -}}
+{{- printf "%s-%s" (include "nonoka.fullname" .root) .component | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "nonoka.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "nonoka.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "nonoka.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- if .component }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+{{- end -}}
+
+{{- define "nonoka.labels" -}}
+{{ include "nonoka.selectorLabels" . }}
+app.kubernetes.io/version: {{ .root.Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+helm.sh/chart: {{ include "nonoka.chart" .root }}
+{{- end -}}
+
+{{- define "nonoka.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "nonoka.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "nonoka.image" -}}
+{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- end -}}
+
+{{/*
+Gateway WebSocket URL advertised to clients and other nodes.
+Priority:
+  1. gateway.publicUrl
+  2. first Ingress host, using wss when tls is configured
+  3. in-cluster Service DNS (useful for SDK workers, not browsers)
+*/}}
+{{- define "nonoka.gateway.clusterWsAddr" -}}
+{{- $name := include "nonoka.componentName" (dict "root" . "component" "gateway") -}}
+{{- printf "ws://%s.%s.svc.%s:%v/ws" $name .Release.Namespace (default "cluster.local" .Values.clusterDomain) .Values.gateway.service.port -}}
+{{- end -}}
+
+{{- define "nonoka.gateway.wsAddr" -}}
+{{- if .Values.gateway.publicUrl -}}
+{{- .Values.gateway.publicUrl -}}
+{{- else if and .Values.gateway.ingress.enabled .Values.gateway.ingress.hosts -}}
+{{- $scheme := "ws" -}}
+{{- if .Values.gateway.ingress.tls -}}{{- $scheme = "wss" -}}{{- end -}}
+{{- $host := (first .Values.gateway.ingress.hosts).host -}}
+{{- if $host -}}
+{{- printf "%s://%s/ws" $scheme $host -}}
+{{- else -}}
+{{- include "nonoka.gateway.clusterWsAddr" . -}}
+{{- end -}}
+{{- else -}}
+{{- include "nonoka.gateway.clusterWsAddr" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Shared non-secret environment. Secret material (AUTH_JWT_SECRET,
+INTERNAL_PUSH_TOKEN, AGENT_WORKER_JWT_SECRET, AGENT_SECRET_KEY,
+BOT_SECRET_KEY, provider keys, passwords) comes from existingSecret envFrom.
+*/}}
+{{- define "nonoka.commonEnv" -}}
+{{- $root := . -}}
+- name: NONOKA_ENV
+  value: {{ $root.Values.nonokaEnv | quote }}
+- name: LOG_LEVEL
+  value: {{ $root.Values.logLevel | quote }}
+- name: DB_MIGRATE
+  value: "off"
+{{- if $root.Values.observability.pprofDisabled }}
+- name: OBSERVABILITY_PPROF_DISABLED
+  value: "1"
+{{- end }}
+{{- with $root.Values.data.postgres.dsn }}
+- name: POSTGRES_DSN
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.data.mongodb.uri }}
+- name: MONGODB_URI
+  value: {{ . | quote }}
+{{- end }}
+- name: MONGODB_DATABASE
+  value: {{ $root.Values.data.mongodb.database | quote }}
+- name: REDIS_MODE
+  value: {{ $root.Values.data.redis.mode | quote }}
+{{- with $root.Values.data.redis.addr }}
+- name: REDIS_ADDR
+  value: {{ . | quote }}
+{{- end }}
+{{- if $root.Values.data.redis.addrs }}
+- name: REDIS_ADDRS
+  value: {{ join "," $root.Values.data.redis.addrs | quote }}
+{{- end }}
+{{- with $root.Values.data.redis.username }}
+- name: REDIS_USERNAME
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.data.redis.password }}
+- name: REDIS_PASSWORD
+  value: {{ . | quote }}
+{{- end }}
+- name: REDIS_DB
+  value: {{ $root.Values.data.redis.db | quote }}
+{{- with $root.Values.data.redis.masterName }}
+- name: REDIS_MASTER_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.data.kafka.brokers }}
+- name: KAFKA_BROKERS
+  value: {{ . | quote }}
+{{- end }}
+- name: KAFKA_TOPIC
+  value: {{ $root.Values.data.kafka.topic | quote }}
+- name: KAFKA_CONSUMER_GROUP
+  value: {{ $root.Values.data.kafka.consumerGroup | quote }}
+- name: KAFKA_REPLICATION_FACTOR
+  value: {{ $root.Values.data.kafka.replicationFactor | quote }}
+{{- with $root.Values.openfga.apiUrl }}
+- name: OPENFGA_API_URL
+  value: {{ . | quote }}
+{{- end }}
+- name: OPENFGA_AUTO_BOOTSTRAP
+  value: {{ $root.Values.openfga.autoBootstrap | quote }}
+{{- with $root.Values.openfga.storeId }}
+- name: OPENFGA_STORE_ID
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.openfga.modelId }}
+- name: OPENFGA_MODEL_ID
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.openfga.storeName }}
+- name: OPENFGA_STORE_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.openfga.apiToken }}
+- name: OPENFGA_API_TOKEN
+  value: {{ . | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Render topologySpreadConstraints[]. A labelSelector matching the workload is
+added unless the user supplied one explicitly.
+*/}}
+{{- define "nonoka.topologySpreadConstraints" -}}
+{{- $root := .root -}}
+{{- $component := .component -}}
+{{- $selector := include "nonoka.selectorLabels" (dict "root" $root "component" $component) | fromYaml -}}
+{{- range .constraints -}}
+{{- $constraint := deepCopy . -}}
+{{- if not (hasKey $constraint "labelSelector") -}}
+{{- $_ := set $constraint "labelSelector" (dict "matchLabels" $selector) -}}
+{{- end -}}
+{{- toYaml (list $constraint) }}
+{{- end -}}
+{{- end -}}
