@@ -230,14 +230,14 @@ Pod annotations are enabled by default: `prometheus.io/scrape=true`, `prometheus
 `values-ha.yaml` is an overlay, not a complete production environment:
 
 - gateway 2 replicas, msgworker 3, agent-worker 2, bot-worker 2;
-- `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled with placeholder store/model IDs;
+- `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled; supply the pinned store/model IDs through the existing Secret or `--set openfga.storeId/modelId`;
 - PDBs enabled with `maxUnavailable: 1` and `AlwaysAllow`;
 - HPA for gateway (2-6) and msgworker (3-12), CPU based, slow scale-down;
 - NetworkPolicy enabled;
 - Ingress enabled with `nonoka.example.com` and `nonoka-im-tls` placeholders;
 - hostname topology spread with `DoNotSchedule`.
 
-Replace the host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and the OpenFGA ids. Provide the database endpoints through the Secret or `data.*`. If the data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs`. The `dataCIDRs` RFC1918 defaults are a starting point, not a guarantee for every managed service. With `DoNotSchedule`, pods stay Pending when there are fewer schedulable nodes than replicas; either size the node pool accordingly or relax the constraint to `ScheduleAnyway`.
+Replace the host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide the database endpoints through the Secret or `data.*`. If the data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs`. The `dataCIDRs` RFC1918 defaults are a starting point, not a guarantee for every managed service. With `DoNotSchedule`, pods stay Pending when there are fewer schedulable nodes than replicas; either size the node pool accordingly or relax the constraint to `ScheduleAnyway`.
 
 ## Kind / lab values
 

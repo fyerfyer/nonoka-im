@@ -3,16 +3,19 @@
 # hard-coded: put POSTGRES_DSN/MONGODB_URI/REDIS_ADDR/KAFKA_BROKERS in the
 # Secret, or override the non-secret `data` values.
 #
-# Replace the ingress host/TLS secret and the OpenFGA store/model placeholders
-# before applying this file to a real cluster.
+# Replace the ingress host/TLS secret and provide the OpenFGA endpoint plus
+# pinned store/model ids through the existing Secret or explicit values before
+# applying this file to a real cluster.
 
 nonokaEnv: production
 
 openfga:
-  apiUrl: "http://openfga:8080"
+  # Leave these empty so the existing Secret can supply the real endpoint and
+  # pinned ids. Set them explicitly only when OpenFGA is not in the Secret.
+  apiUrl: ""
   autoBootstrap: false
-  storeId: "01J00000000000000000000000"
-  modelId: "01J00000000000000000000001"
+  storeId: ""
+  modelId: ""
 
 data:
   kafka:

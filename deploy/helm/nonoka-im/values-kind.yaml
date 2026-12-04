@@ -23,10 +23,12 @@ openfga:
   modelId: ""
 
 data:
+  # The lab script creates nonoka-im-secrets with POSTGRES_DSN/MONGODB_URI.
+  # Keep credentials out of values files.
   postgres:
-    dsn: "host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+    dsn: ""
   mongodb:
-    uri: "mongodb://mongodb:27017/?replicaSet=rs0&directConnection=true"
+    uri: ""
     database: nonoka_im
   redis:
     mode: single
@@ -140,7 +142,7 @@ config:
   gateway:
     data:
       kafka:
-        partitions: 3
+        partitions: 12
     search:
       enabled: false
     auth:
@@ -167,7 +169,7 @@ config:
   msgworker:
     data:
       kafka:
-        partitions: 3
+        partitions: 12
     search:
       enabled: false
   agentWorker:
