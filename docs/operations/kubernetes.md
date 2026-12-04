@@ -81,7 +81,7 @@ helm upgrade --install nonoka deploy/helm/nonoka-im \
 
 chart 把 `cmd/nonoka-migrate` 渲染成 Helm `pre-install,pre-upgrade` hook Job，名字是 `<fullname>-migrate`，默认 `backoffLimit: 2`、`activeDeadlineSeconds: 600`、`helm.sh/hook-delete-policy: before-hook-creation`。Job 设置 `DB_MIGRATE=on`，应用 Deployment 统一设置 `DB_MIGRATE=off`，因此不会出现多个副本并发跑 goose / `CREATE INDEX CONCURRENTLY`。
 
-`helm ... --wait` 会等待 hook Job 成功；失败会阻塞 release。先看 `kubectl -n nonoka logs job/nonoka-nonoka-im-migrate`，再检查 `POSTGRES_DSN`、PostgreSQL 就绪和网络策略。不要通过 PgBouncer 跑迁移：migration runner 需要 session-level advisory lock。
+`helm ... --wait` 会等待 hook Job 成功；失败会阻塞 release。先看 `kubectl -n nonoka logs job/nonoka-nonoka-im-migrate`，再检查 `POSTGRES_DSN`、PostgreSQL 就绪和网络策略。pre-install hook 在 chart 的 ServiceAccount 创建之前运行，因此 migration Job 使用 namespace 的 `default` ServiceAccount 并关闭 token automount；它只访问 PostgreSQL，不需要 Kubernetes API。不要通过 PgBouncer 跑迁移：migration runner 需要 session-level advisory lock。
 
 迁移遵循 expand/contract：先发布向后兼容的 additive schema 变化，旧代码继续读写；等所有副本升级完成、旧写入路径消失后，再在后续 release 删除列/索引。不要把 destructive migration 和依赖新 schema 的应用代码放进同一个 release。chart 的 hook Job 在每次 upgrade 前都会运行；如果由平台团队管理迁移，设置 `migration.enabled=false` 并把迁移纳入独立的 release 流程。
 
@@ -178,7 +178,7 @@ make k8s-kind-up
 脚本执行：
 
 1. 检查工具和 Docker daemon；已有 `nonoka` kind cluster 时复用，否则按 `deploy/k8s/kind/cluster.yaml` 创建单节点集群。
-2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image nonoka-im:dev`。
+2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image nonoka-im:dev`；同时把 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 依赖镜像从宿主 `kind load` 到节点，避免 kind 节点无法访问 Docker Hub。
 3. 创建 `nonoka` namespace，apply `deploy/k8s/lab/deps.yaml`，等待五个 Deployment available 和 `mongo-rs-init` Job 完成。
 4. 生成/复用 `nonoka-im-secrets`：`AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET` 使用 `openssl rand -hex 32`；PostgreSQL/MongoDB DSN 和 OpenFGA token 使用 lab 固定值。
 5. 对 `svc/openfga` 做临时 port-forward，等待 `/healthz`，调用 `cmd/authz-migrate model`（携带 `OPENFGA_API_TOKEN`）写入授权模型，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
@@ -230,7 +230,7 @@ make k8s-fault-msgworker
 ./scripts/k8s-fault.sh all
 ```
 
-脚本默认 `NAMESPACE=nonoka`、`RELEASE=nonoka`、`BASE_URL=http://127.0.0.1:18000`、`WS_URL=ws://127.0.0.1:18000/ws`、`USERS=40`、`RATE=1`、`DURATION=120s`、`COOLDOWN=10s`、`FAULT_DELAY=30`。`FAULT_DELAY` 必须小于 `DURATION`，否则 load 已经结束才注入故障。
+脚本默认 `CLUSTER_NAME=nonoka`、`KUBE_CONTEXT=kind-nonoka`、`NAMESPACE=nonoka`、`RELEASE=nonoka`、`BASE_URL=http://127.0.0.1:18000`、`WS_URL=ws://127.0.0.1:18000/ws`、`USERS=40`、`RATE=1`、`DURATION=120s`、`COOLDOWN=10s`、`FAULT_DELAY=30`。`FAULT_DELAY` 必须小于 `DURATION`，否则 load 已经结束才注入故障。若 kind 集群或 namespace 改名，同时设置 `CLUSTER_NAME`/`KUBE_CONTEXT`/`NAMESPACE`/`RELEASE`。
 
 chart 的 selector 是：
 

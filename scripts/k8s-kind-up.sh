@@ -50,6 +50,7 @@ KIND_CONFIG="${KIND_CONFIG:-$ROOT/deploy/k8s/kind/cluster.yaml}"
 DEPS_MANIFEST="${DEPS_MANIFEST:-$ROOT/deploy/k8s/lab/deps.yaml}"
 SECRET_NAME="${SECRET_NAME:-nonoka-im-secrets}"
 OPENFGA_LOCAL_PORT="${OPENFGA_LOCAL_PORT:-8080}"
+LAB_IMAGES="${LAB_IMAGES:-postgres:15-alpine redis:7-alpine mongo:7 apache/kafka:3.8.1 openfga/openfga:v1.8.0}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-300s}"
 HELM_TIMEOUT="${HELM_TIMEOUT:-10m}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
@@ -142,6 +143,20 @@ build_image() {
   kind load docker-image "$IMAGE" --name "$CLUSTER_NAME"
 }
 
+# kind nodes often cannot reach Docker Hub even when the host can. Preload the
+# lab dependency images from the host so the lab works in restricted networks.
+load_lab_images() {
+  local image
+  for image in $LAB_IMAGES; do
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+      info "Pulling lab image $image on the host"
+      docker pull "$image"
+    fi
+    info "Loading lab image $image into kind cluster '$CLUSTER_NAME'"
+    kind load docker-image "$image" --name "$CLUSTER_NAME"
+  done
+}
+
 ensure_namespace() {
   info "Ensuring namespace '$NAMESPACE'"
   kc create namespace "$NAMESPACE" --dry-run=client -o yaml | kc apply -f - >/dev/null
@@ -154,6 +169,16 @@ apply_dependencies() {
   # recreate the Job before applying the manifest.
   kc -n "$NAMESPACE" delete job mongo-rs-init --ignore-not-found >/dev/null 2>&1 || true
   kc -n "$NAMESPACE" apply -f "$DEPS_MANIFEST"
+  # If a previous attempt hit ImagePullBackOff before the image was loaded,
+  # recreate only those pods so kubelet immediately uses the local image.
+  local stuck
+  stuck="$(kc -n "$NAMESPACE" get pods -l app.kubernetes.io/part-of=nonoka-im-lab -o json 2>/dev/null |
+    jq -r '.items[] | select(any(.status.containerStatuses[]?; .state.waiting.reason == "ImagePullBackOff" or .state.waiting.reason == "ErrImagePull")) | .metadata.name' || true)"
+  if [[ -n "$stuck" ]]; then
+    info "Recreating lab pods stuck on image pull: $(tr '\n' ' ' <<<"$stuck")"
+    # shellcheck disable=SC2086
+    kc -n "$NAMESPACE" delete pod $stuck --wait=false >/dev/null
+  fi
   info "Waiting for PostgreSQL, Redis, MongoDB, Kafka and OpenFGA to become available"
   kc -n "$NAMESPACE" wait --for=condition=available \
     deployment/postgres deployment/redis deployment/mongo deployment/kafka deployment/openfga \
@@ -371,6 +396,7 @@ main() {
   ensure_cluster
   build_image
   ensure_namespace
+  load_lab_images
   apply_dependencies
   ensure_secret
   bootstrap_openfga

@@ -370,10 +370,16 @@ spec:
               value: "PLAINTEXT://kafka:9092"
             - name: KAFKA_CONTROLLER_LISTENER_NAMES
               value: "CONTROLLER"
+            - name: KAFKA_INTER_BROKER_LISTENER_NAME
+              value: "PLAINTEXT"
             - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
               value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+            # Single-node KRaft: the controller advertises itself on loopback.
+            # Using the ClusterIP Service name here can fail in kind because the
+            # controller registration hairpins through the Service before the
+            # broker listener is up.
             - name: KAFKA_CONTROLLER_QUORUM_VOTERS
-              value: "1@kafka:9093"
+              value: "1@localhost:9093"
             - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
               value: "1"
             - name: KAFKA_DEFAULT_REPLICATION_FACTOR

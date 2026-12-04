@@ -23,8 +23,11 @@ spec:
         {{- toYaml $podLabels | nindent 8 }}
     spec:
       restartPolicy: Never
-      serviceAccountName: {{ include "nonoka.serviceAccountName" . }}
-      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      # pre-install hooks run before the chart's ServiceAccount is created, so
+      # the migration job must not reference it. It only needs PostgreSQL and
+      # never talks to the Kubernetes API.
+      serviceAccountName: default
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

@@ -158,7 +158,8 @@ The migration Job is a Helm hook:
 - delete policy: `before-hook-creation`
 - `restartPolicy: Never`, `backoffLimit: 2`, `activeDeadlineSeconds: 600`
 - command: `/app/nonoka-migrate`
-- same image, ServiceAccount and security context as the workloads
+- same image and security context as the workloads
+- the namespace `default` ServiceAccount with token automount disabled (pre-install hooks run before the chart ServiceAccount exists; the job only needs PostgreSQL)
 - `envFrom` the existing Secret and explicit `DB_MIGRATE=on`
 
 The hook runs before the new application pods are created. Use expand/contract migrations:

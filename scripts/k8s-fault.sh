@@ -213,9 +213,8 @@ ensure_tools() {
 }
 
 ensure_loadtest_binary() {
-  if [[ -x "$BIN" ]]; then
-    return 0
-  fi
+  # Always rebuild (the Go build cache makes this cheap). A stale binary is
+  # especially dangerous here because reconnect metrics live in the harness.
   info "Building $BIN"
   mkdir -p "$(dirname -- "$BIN")"
   (cd "$ROOT" && go build -o "$BIN" ./test/loadtest) || fail "failed to build ./test/loadtest"
