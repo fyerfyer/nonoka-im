@@ -77,3 +77,4 @@ test/loadtest/reports/agent-perf-*/
 test/loadtest/reports/baseline-*/
 test/loadtest/reports/manual-*/
 test/loadtest/reports/perf-gates-*/
+test/loadtest/reports/k8s-fault-*/

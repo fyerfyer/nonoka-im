@@ -75,6 +75,7 @@ docker compose -f deploy/compose/mongo-sharded.yml config --quiet
 ## 更多文档
 
 - 部署、端口、迁移、secrets、生产检查：[`docs/operations/deployment.md`](../../docs/operations/deployment.md)
+- Kubernetes/Helm 与 kind app-HA lab：[`docs/operations/kubernetes.md`](../../docs/operations/kubernetes.md)
 - 容量与连接预算：[`docs/operations/capacity.md`](../../docs/operations/capacity.md)、[`docs/operations/pgbouncer-sizing.md`](../../docs/operations/pgbouncer-sizing.md)
 - 观测与排障：[`docs/operations/observability.md`](../../docs/operations/observability.md)、[`docs/operations/troubleshooting.md`](../../docs/operations/troubleshooting.md)
 - 性能 gate：[`docs/benchmarks/perf-gates.md`](../../docs/benchmarks/perf-gates.md)

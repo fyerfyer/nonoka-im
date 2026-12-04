@@ -114,7 +114,10 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `make build` — 构建生产二进制到 `bin/`。
 - `make tools` — 构建开发/压测工具到 `bin/`。
 - `make docs-format` / `make docs-check` — 格式化/检查 Markdown。
-- 无 lint target；CI 跑 gofmt、`go mod tidy -diff`、`make compose-config`、wire 校验、架构/集成/race/release-gate 测试，并单独跑 `go vet ./...`。前端：`pnpm lint` / `pnpm format`，CI 还会校验 `pnpm proto:gen` 生成物无 diff。
+- `make k8s-lint` — helm lint/template（default、values-ha、values-kind）；需要 Helm v3。
+- `make k8s-kind-up` / `make k8s-kind-down` — 单节点 kind lab 的创建/清理。
+- `make k8s-fault-gateway` / `make k8s-fault-msgworker` — 在 SDK 负载下删除一个 Pod 并跑 HA gate。
+- 无 lint target；CI 跑 gofmt、`go mod tidy -diff`、`make compose-config`、`make k8s-lint`、wire 校验、架构/集成/race/release-gate 测试，并单独跑 `go vet ./...`。前端：`pnpm lint` / `pnpm format`，CI 还会校验 `pnpm proto:gen` 生成物无 diff。
 
 ### 分支命名
 
@@ -131,6 +134,15 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `config.cluster.yaml` — Redis Cluster benchmark。
 - `config.test.yaml` / `config.test.gateway1/2.yaml` — 双网关/手动联调。
 - `agent-worker.yaml` / `bot-worker.yaml` — 独立 worker 配置。
+
+## Kubernetes / HA lab
+
+Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 管理 gateway、msgworker、agent-worker、bot-worker 和 `nonoka-migrate` hook Job；**不管理 PostgreSQL / Redis / MongoDB / Kafka / OpenFGA**。`existingSecret` 的 key 是应用环境变量名，生产固定 OpenFGA store/model 并关闭 auto bootstrap。
+
+- chart 值文件：`values.yaml`（安全默认）、`values-ha.yaml`（多副本/PDB）、`values-kind.yaml`（NodePort 30080）。
+- kind 依赖：`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 单节点 emptyDir 栈；`deploy/k8s/kind/cluster.yaml` 把 NodePort 30080 映射到宿主 18000。
+- 操作手册：`docs/operations/kubernetes.md`，包含探针/排空、PDB/HPA/Ingress、NetworkPolicy、kind quickstart、fault drill 和 runbook。
+- 本地验证：`make k8s-kind-up` → `make k8s-fault-gateway` / `make k8s-fault-msgworker` → `make k8s-kind-down`；不要用这些 lab 结果声称生产 HA，单节点没有 multi-AZ、TLS/SASL 或持久化证明。
 
 ## 测试规范（重要）
 

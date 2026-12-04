@@ -250,7 +250,7 @@ Counters are cumulative over the measured window (warmup excluded). When `-coold
 | `receipt_latency_ms` | client | Send timestamp → sender receipt processed. Covers persistence plus receipt batching, so its tail is usually the largest. |
 | `send_failures` | client | WebSocket write errors (broken/closed connection). |
 | `connect_failures` / `auth_failures` | client | Failed WS connect/auth or failed register/login during setup. |
-| `reconnects` | SDK mode | Forced reconnects completed. |
+| `reconnects` | SDK mode | Automatic reconnect attempts scheduled after a disconnect plus completed forced reconnect storms. A server-side gateway kill should make this non-zero. |
 
 Each process only counts pushes for `client_msg_id`s it originated (`push_counting_scope = originated_client_msg_ids`). With multiple shards, sum the shard reports for the client-side view, but **cross-check total push throughput with gateway `/metrics`**: a saturated client process under-counts pushes, and no single report can see another process's messages.
 

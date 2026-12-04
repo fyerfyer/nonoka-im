@@ -81,6 +81,7 @@ func runSDKLoad(wsURLs []string) {
 
 	ring := make([]*sdkUser, assigned)
 	var connectFailures int64
+	var reconnects int64
 	connectSem := make(chan struct{}, *setupConc)
 	var connectWg sync.WaitGroup
 	for i, rec := range creds {
@@ -100,6 +101,12 @@ func runSDKLoad(wsURLs []string) {
 					GatewayURLs:    wsURLs,
 					DeviceID:       "loadtest-sdk",
 					DisableAutoAck: true,
+					Hooks: sdk.RealtimeHooks{
+						// Automatic reconnects (for example after a gateway
+						// pod is killed) must be visible in the report. The
+						// reconnect-storm counter below adds forced reconnects.
+						OnReconnect: func() { atomic.AddInt64(&reconnects, 1) },
+					},
 				},
 			})
 			if err != nil {
@@ -147,7 +154,7 @@ func runSDKLoad(wsURLs []string) {
 
 	collector := &latencyCollector{}
 	starts := &sync.Map{}
-	var totalSent, totalAcked, totalPushed, totalReceipts, sendFailures, reconnects int64
+	var totalSent, totalAcked, totalPushed, totalReceipts, sendFailures int64
 	groupTopic := ""
 	if *chatMode == "group" {
 		memberIDs := make([]int64, 0, active)

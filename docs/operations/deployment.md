@@ -4,6 +4,8 @@
 
 > 这些 Compose 拓扑是开发 / lab 参考，不是生产编排。生产应把同样的拓扑翻译成 Kubernetes、Nomad 或云托管服务。
 
+Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgworker/agent-worker/bot-worker 和迁移 Job，不包含任何数据库或 Kafka。kind app-HA lab、PDB/HPA/Ingress、连接排空和故障演练见 [kubernetes.md](kubernetes.md)。
+
 ## 1. 拓扑
 
 | 命令 | 拓扑 | 对外端点 | 配置 |
@@ -129,6 +131,7 @@ docker run --rm -p 8000:8000 -p 9002:9002 \
 
 ```bash
 make compose-config
+make k8s-lint
 docker compose -f docker-compose.scale.yml config --quiet
 docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
 docker compose -f deploy/compose/mongo-sharded.yml config --quiet

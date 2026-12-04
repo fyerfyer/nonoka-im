@@ -4,13 +4,13 @@
 
 ## 1. 健康检查
 
-| 进程                | Liveness   | Readiness | 说明                                                                 |
-| ------------------- | ---------- | --------- | -------------------------------------------------------------------- |
-| `nonoka-im` gateway | `/healthz` | `/readyz` | readiness 检查 Redis routing 依赖；Compose healthcheck 用 `/healthz` |
-| `msgworker`         | `/healthz` | `/readyz` | readiness 检查 Kafka consumer 首次读取、PostgreSQL、MongoDB          |
-| `agent-worker`      | `/healthz` | `/readyz` | readiness 检查 Kafka、PostgreSQL、MongoDB                            |
-| `bot-worker`        | `/healthz` | `/readyz` | readiness 检查 Kafka、PostgreSQL、MongoDB                            |
-| OpenFGA             | `/healthz` | —         | distroless 镜像，Compose 用一次性 barrier 轮询                       |
+| 进程 | Liveness | Readiness | 说明 |
+| --- | --- | --- | --- |
+| `nonoka-im` gateway | `/healthz` | `/readyz` | readiness 检查 Redis routing 依赖；drain 期间返回 503；Compose healthcheck 用 `/healthz` |
+| `msgworker` | `/healthz` | `/readyz` | readiness 检查 Kafka consumer 首次读取、PostgreSQL、MongoDB |
+| `agent-worker` | `/healthz` | `/readyz` | readiness 检查 Kafka、PostgreSQL、MongoDB |
+| `bot-worker` | `/healthz` | `/readyz` | readiness 检查 Kafka、PostgreSQL、MongoDB |
+| OpenFGA | `/healthz` | — | distroless 镜像，Compose 用一次性 barrier 轮询 |
 
 ```bash
 curl -fsS http://127.0.0.1:8000/healthz
@@ -18,7 +18,7 @@ curl -fsS http://127.0.0.1:8000/readyz
 docker compose -f docker-compose.yml exec msgworker wget -qO- http://127.0.0.1:18001/readyz
 ```
 
-`/healthz` 和 `/readyz` 故意做得很便宜，不需要 metrics token。不要把 readiness 做成深度 DB 查询；当前实现只做 ping/consumer ready 检查。
+`/healthz` 和 `/readyz` 故意做得很便宜，不需要 metrics token。不要把 readiness 做成深度 DB 查询；当前实现只做 ping/consumer ready 检查。Kubernetes 下 gateway 收到 SIGTERM 后会先让 readiness 返回 503，再排空 WebSocket；终止顺序见 [kubernetes.md](kubernetes.md)。
 
 ## 2. Metrics
 

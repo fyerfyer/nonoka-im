@@ -5,6 +5,7 @@
 | 文档                                       | 内容                                                        |
 | ------------------------------------------ | ----------------------------------------------------------- |
 | [deployment.md](deployment.md)             | demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查 |
+| [kubernetes.md](kubernetes.md)             | Helm chart、kind app-HA lab、PDB/HPA/Ingress、fault drill   |
 | [observability.md](observability.md)       | health/ready、metrics、OTLP/Jaeger、告警、pprof、日志       |
 | [capacity.md](capacity.md)                 | Kafka、MongoDB、PostgreSQL、Redis 容量与扩缩容旋钮          |
 | [pgbouncer-sizing.md](pgbouncer-sizing.md) | PostgreSQL 连接预算与 PgBouncer 公式                        |
@@ -14,6 +15,7 @@
 
 相关 lab 指南：
 
+- [kubernetes.md](kubernetes.md) — Helm chart、kind app-HA lab、gateway/msgworker fault drill。
 - [deploy/compose/KAFKA_HA.md](../../deploy/compose/KAFKA_HA.md) — 3-broker Kafka HA / fault drill。
 - [deploy/compose/postgres-ha.md](../../deploy/compose/postgres-ha.md) — PostgreSQL HA / PgBouncer。
 - [deploy/compose/CLUSTER_BENCH.md](../../deploy/compose/CLUSTER_BENCH.md) — Redis Cluster benchmark。
@@ -28,4 +30,5 @@
 - [ ] MongoDB replica set + 明确的 write concern。
 - [ ] Redis `noeviction` 风格策略；消息正文不在 Redis。
 - [ ] `/healthz`、`/readyz`、`/metrics` 已接入监控和告警。
+- [ ] Kubernetes 使用 Helm chart + `existingSecret`；迁移 hook 先于应用 rollout，PDB/HPA/排空窗口已按 [kubernetes.md](kubernetes.md) 验证。
 - [ ] 备份、保留期和恢复演练已确认。
