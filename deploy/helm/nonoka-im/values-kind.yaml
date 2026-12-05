@@ -43,6 +43,7 @@ data:
     agentEventsTopic: agent-events
 
 gateway:
+  enabled: true
   replicas: 2
   service:
     type: NodePort
@@ -68,6 +69,7 @@ gateway:
     enabled: false
 
 msgworker:
+  enabled: true
   replicas: 2
   resources:
     requests:
@@ -86,6 +88,7 @@ msgworker:
     enabled: false
 
 agentWorker:
+  enabled: true
   replicas: 1
   resources:
     requests:
@@ -102,7 +105,7 @@ agentWorker:
     enabled: true
     delay: 150ms
   kafka:
-    topic: agent-events
+    # topic defaults to data.kafka.agentEventsTopic.
     consumerGroup: nonoka-agent-worker
     dlqTopic: agent-events-dlq
     partitions: 12
@@ -115,6 +118,7 @@ agentWorker:
     enabled: false
 
 botWorker:
+  enabled: true
   replicas: 1
   resources:
     requests:

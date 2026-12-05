@@ -228,25 +228,13 @@ compose-config:
 K8S_CHART ?= deploy/helm/nonoka-im
 HELM ?= helm
 
-.PHONY: k8s-lint
-# lint/render the Helm chart with default, HA and kind values (requires helm)
-k8s-lint:
-	@command -v $(HELM) >/dev/null 2>&1 || { echo "$(HELM) not found in PATH; install Helm v3 first"; exit 1; }
-	@test -f $(K8S_CHART)/Chart.yaml || { echo "Helm chart not found at $(K8S_CHART); merge the k8s-helm change first"; exit 1; }
-	@test -f $(K8S_CHART)/values-ha.yaml || { echo "$(K8S_CHART)/values-ha.yaml is missing"; exit 1; }
-	@test -f $(K8S_CHART)/values-kind.yaml || { echo "$(K8S_CHART)/values-kind.yaml is missing"; exit 1; }
-	@echo "==> helm lint $(K8S_CHART) (defaults)"
-	@$(HELM) lint $(K8S_CHART)
-	@echo "==> helm lint $(K8S_CHART) (values-ha.yaml)"
-	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-ha.yaml
-	@echo "==> helm lint $(K8S_CHART) (values-kind.yaml)"
-	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-kind.yaml
-	@echo "==> helm template (defaults)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka >/dev/null
-	@echo "==> helm template (values-ha.yaml)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-ha.yaml >/dev/null
-	@echo "==> helm template (values-kind.yaml)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-kind.yaml >/dev/null
+.PHONY: k8s-lint k8s-chart-test
+# lint/render every Helm profile plus component/HA/NetworkPolicy edge cases
+k8s-lint: k8s-chart-test
+
+# chart assertion tests (requires helm; no cluster or Docker needed)
+k8s-chart-test:
+	@K8S_CHART=$(K8S_CHART) HELM=$(HELM) ./scripts/k8s-chart-test.sh
 
 .PHONY: k8s-kind-up
 # build/load the image and install the Helm chart on a single-node kind lab

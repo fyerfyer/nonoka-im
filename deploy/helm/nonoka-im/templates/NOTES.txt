@@ -1,16 +1,26 @@
 nonoka-im {{ .Chart.AppVersion }} installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
 
+{{- if .Values.gateway.enabled }}
 Gateway:
   WebSocket URL: {{ include "nonoka.gateway.wsAddr" . }}
-  In-cluster HTTP: http://{{ include "nonoka.componentName" (dict "root" $ "component" "gateway") }}:{{ .Values.gateway.ports.http }}
+  In-cluster HTTP: http://{{ include "nonoka.componentName" (dict "root" $ "component" "gateway") }}:{{ .Values.gateway.service.port }}
   In-cluster gRPC: {{ include "nonoka.componentName" (dict "root" $ "component" "gateway-grpc") }}:{{ .Values.gateway.ports.grpc }}
   Service type: {{ .Values.gateway.service.type }}{{ if and .Values.gateway.service.nodePort (or (eq .Values.gateway.service.type "NodePort") (eq .Values.gateway.service.type "LoadBalancer")) }} (nodePort {{ .Values.gateway.service.nodePort }}){{ end }}
+{{- end }}
 
 Workloads:
-  gateway:      {{ .Values.gateway.replicas }} replica(s)
-  msgworker:    {{ .Values.msgworker.replicas }} replica(s)
-  agent-worker: {{ .Values.agentWorker.replicas }} replica(s)
-  bot-worker:   {{ .Values.botWorker.replicas }} replica(s)
+{{- if .Values.gateway.enabled }}
+  gateway:      {{ include "nonoka.deploymentReplicas" (dict "config" .Values.gateway) }} replica(s){{ if .Values.gateway.hpa.enabled }} (HPA {{ .Values.gateway.hpa.minReplicas }}-{{ .Values.gateway.hpa.maxReplicas }}){{ end }}
+{{- end }}
+{{- if .Values.msgworker.enabled }}
+  msgworker:    {{ include "nonoka.deploymentReplicas" (dict "config" .Values.msgworker) }} replica(s){{ if .Values.msgworker.hpa.enabled }} (HPA {{ .Values.msgworker.hpa.minReplicas }}-{{ .Values.msgworker.hpa.maxReplicas }}){{ end }}
+{{- end }}
+{{- if .Values.agentWorker.enabled }}
+  agent-worker: {{ include "nonoka.deploymentReplicas" (dict "config" .Values.agentWorker) }} replica(s){{ if .Values.agentWorker.hpa.enabled }} (HPA {{ .Values.agentWorker.hpa.minReplicas }}-{{ .Values.agentWorker.hpa.maxReplicas }}){{ end }}
+{{- end }}
+{{- if .Values.botWorker.enabled }}
+  bot-worker:   {{ include "nonoka.deploymentReplicas" (dict "config" .Values.botWorker) }} replica(s){{ if .Values.botWorker.hpa.enabled }} (HPA {{ .Values.botWorker.hpa.minReplicas }}-{{ .Values.botWorker.hpa.maxReplicas }}){{ end }}
+{{- end }}
 
 {{- if not .Values.existingSecret }}
 WARNING: existingSecret is empty. The workloads will start without secret
@@ -20,7 +30,8 @@ signing keys are required in production.
 The Secret "{{ .Values.existingSecret }}" must already exist and contain the
 keys documented in the chart README (AUTH_JWT_SECRET, INTERNAL_PUSH_TOKEN,
 AGENT_WORKER_JWT_SECRET, AGENT_SECRET_KEY, BOT_SECRET_KEY, OPENFGA_API_TOKEN,
-provider keys, and optional passwords).
+provider keys, and optional passwords). BOT_SECRET_KEY may fall back to
+AGENT_SECRET_KEY.
 {{- end }}
 
 {{- if and (not .Values.openfga.autoBootstrap) (or (not .Values.openfga.storeId) (not .Values.openfga.modelId)) }}
@@ -35,7 +46,9 @@ schema migrations; see the chart README for expand/contract guidance.
 {{- end }}
 
 {{- if .Values.gateway.ingress.enabled }}
-Ingress is enabled. Verify the host/TLS secret and the WebSocket annotations.
+Ingress is enabled (class {{ default "default" .Values.gateway.ingress.className }}).
+Verify the host/TLS secret. Nginx WebSocket annotations are only injected for
+nginx class names; configure the equivalent timeouts on other controllers.
 {{- if not .Values.gateway.publicUrl }}
 GATEWAY_WS_ADDR is derived from the first Ingress host:
 {{ include "nonoka.gateway.wsAddr" . }}

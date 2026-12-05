@@ -1,4 +1,4 @@
-{{- if .Values.migration.enabled }}
+{{- if and .Values.migration.enabled (include "nonoka.anyComponentEnabled" .) }}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" "migrate") | fromYaml -}}
 {{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "migrate") | fromYaml) -}}
 {{- $podLabels := mergeOverwrite (dict) .Values.commonLabels (deepCopy $selector) -}}
@@ -44,8 +44,6 @@ spec:
           env:
             - name: NONOKA_ENV
               value: {{ .Values.nonokaEnv | quote }}
-            - name: DB_MIGRATE
-              value: "on"
             {{- with .Values.data.postgres.dsn }}
             - name: POSTGRES_DSN
               value: {{ . | quote }}
@@ -53,6 +51,9 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            # Forced last so extraEnv/envFrom cannot disable migrations.
+            - name: DB_MIGRATE
+              value: "on"
           {{- if or .Values.existingSecret .Values.extraEnvFrom }}
           envFrom:
             {{- with .Values.existingSecret }}

@@ -1,0 +1,17 @@
+# Full profile: gateway + msgworker + agent-worker + bot-worker.
+#
+# Single replicas and default (disabled) HPA/PDB/NetworkPolicy suit a
+# functional install. Use values-ha.yaml as the production HA reference and
+# values-ha-lab.yaml for the multi-node kind lab.
+
+gateway:
+  enabled: true
+
+msgworker:
+  enabled: true
+
+agentWorker:
+  enabled: true
+
+botWorker:
+  enabled: true

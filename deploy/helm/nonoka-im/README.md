@@ -1,30 +1,114 @@
 # nonoka-im Helm chart
 
-Self-contained Helm chart for the nonoka-im server processes. It installs four workloads and one migration Job:
+Self-contained Helm chart for the nonoka-im server processes. It installs up to four workloads plus one migration Job, with component toggles and ready-to-use profiles.
 
-| Workload | Binary | Ports | Purpose |
-| --- | --- | --- | --- |
-| gateway | `/app/nonoka-im` | HTTP/WS `8000`, gRPC `9002`, metrics on `8000` | HTTP API, WebSocket gateway, internal PushService |
-| msgworker | `/app/msgworker` | health + metrics `18001` | Kafka `im-messages` consumer, persistence, fan-out |
-| agent-worker | `/app/agent-worker` | health `8090`, metrics `8091` | Kafka `agent-events` consumer and AI run executor |
-| bot-worker | `/app/bot-worker` | health `8092`, metrics `8093` | External bot webhook delivery |
+The chart does **not** include the Next.js web frontend and does **not** install PostgreSQL, Redis, MongoDB, Kafka or OpenFGA. There are no dependency charts; all dependencies are external. The chart never creates application Secrets or provider keys.
 
-The chart does **not** include the Next.js web frontend and does **not** install PostgreSQL, Redis, MongoDB, Kafka or OpenFGA. There are no dependency charts; all dependencies are external.
+## Workloads and component matrix
+
+| Value | Deployment | Binary | Default | Ports | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| `gateway.enabled` | `<fullname>-gateway` | `/app/nonoka-im` | `true` | HTTP/WS `8000`, gRPC `9002`, metrics on HTTP | HTTP API, WebSocket gateway, internal PushService |
+| `msgworker.enabled` | `<fullname>-msgworker` | `/app/msgworker` | `true` | health + metrics `18001` | Kafka `im-messages` consumer, persistence, fan-out |
+| `agentWorker.enabled` | `<fullname>-agent-worker` | `/app/agent-worker` | `false` | health `8090`, metrics `8091` | Kafka `agent-events` consumer and AI run executor |
+| `botWorker.enabled` | `<fullname>-bot-worker` | `/app/bot-worker` | `false` | health `8092`, metrics `8093` | External bot webhook delivery |
+| `migration.enabled` | `<fullname>-migrate` | `/app/nonoka-migrate` | `true` | none | pre-install/pre-upgrade PostgreSQL migration hook |
+
+Selector labels are fixed: `app.kubernetes.io/name=nonoka-im`, `app.kubernetes.io/instance=<release>` and `app.kubernetes.io/component=<gateway|msgworker|agent-worker|bot-worker|migrate>`.
+
+The chart never leaves dangling objects behind disabled components: Deployments, Services, PDBs, HPAs, NetworkPolicies and ServiceMonitors render only for enabled components. The migration Job renders when `migration.enabled=true` and at least one application component is enabled.
+
+### Valid component combinations
+
+- `msgworker.enabled=true` requires `gateway.enabled=true`.
+- `agentWorker.enabled=true` or `botWorker.enabled=true` requires `msgworker.enabled=true`.
+- `gateway.grpcService.enabled=false` is rejected while msgworker or agent-worker is enabled because both need the headless gateway-grpc Service.
+- `gateway.enabled=false` plus `msgworker.enabled=false` renders no workloads and no migration Job.
+
+The gateway always exposes the agent and bot APIs even in the IM-only profile. IM-only still requires OpenFGA and a shared `AGENT_SECRET_KEY`; `BOT_SECRET_KEY` falls back to it.
+
+## Profiles
+
+All profiles are overlays on `values.yaml`. Pass exactly one profile unless you are deliberately composing overlays.
+
+| File | Components | Intended use |
+| --- | --- | --- |
+| `values.yaml` | gateway + msgworker | Safe default; same component set as `values-im.yaml` |
+| `values-im.yaml` | gateway + msgworker | Explicit IM-only profile |
+| `values-im-bot.yaml` | gateway + msgworker + bot-worker | External bots without the AI Agent worker |
+| `values-full.yaml` | all four | Functional single-replica install of everything |
+| `values-ha.yaml` | all four | Production HA reference: multi-replica, PDB, HPA, NetworkPolicy, ingress |
+| `values-ha-lab.yaml` | all four | Multi-node kind HA lab: Traefik, fake Agent runtime, fast drills |
+| `values-kind.yaml` | all four | Single-node kind quick lab: NodePort, fake Agent runtime |
+
+Examples:
+
+```bash
+# IM-only (default)
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im --create-namespace \
+  -f deploy/helm/nonoka-im/values-im.yaml
+
+# IM + external bots
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im -f deploy/helm/nonoka-im/values-im-bot.yaml
+
+# Full profile
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im -f deploy/helm/nonoka-im/values-full.yaml
+
+# HA reference (replace the ingress host/TLS and OpenFGA ids first)
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im -f deploy/helm/nonoka-im/values-ha.yaml \
+  --set-string openfga.storeId=<store-id> \
+  --set-string openfga.modelId=<model-id>
+```
+
+The lab profiles are intentionally permissive. Do not reuse `values-ha-lab.yaml` or `values-kind.yaml` as a production overlay.
 
 ## Prerequisites
 
-- Kubernetes 1.27 or newer (the PDB uses `unhealthyPodEvictionPolicy`).
-- Helm 3 or Helm 4.
+- Kubernetes 1.27 or newer. PDBs use `unhealthyPodEvictionPolicy`; `minDomains` on topology spread is only rendered on 1.28+ (see below).
+- Helm 3.8+ or Helm 4. The repository CI uses Helm 3.16.
 - An existing image containing all five binaries. The default image is `nonoka-im:dev`.
 - Reachable PostgreSQL, Redis, MongoDB, Kafka and OpenFGA endpoints.
 - A pre-created Secret with the application secrets. The chart never creates a Secret.
-- An ingress controller (optional) and Prometheus Operator CRDs (optional).
+- An ingress controller (optional), metrics-server for HPA (optional) and Prometheus Operator CRDs for ServiceMonitor (optional).
 
 No RBAC objects are created. All workloads share one ServiceAccount with `automountServiceAccountToken: false`.
 
-## Install
+## Required Secret keys
 
-Create the namespace and Secret first (the example below is intentionally incomplete; add provider keys and optional passwords as needed):
+The existing Secret is attached with `envFrom` to every enabled workload and to the migration Job. Explicit environment variables rendered from values take precedence over the same key in `envFrom`; `DB_MIGRATE` is always forced by the chart.
+
+| Key | Required by | Notes |
+| --- | --- | --- |
+| `AUTH_JWT_SECRET` | gateway | Random 32+ bytes. Overrides `auth.jwt_secret` in the ConfigMap. |
+| `INTERNAL_PUSH_TOKEN` | gateway, msgworker, agent-worker | Random 32+ bytes. All processes must share it. |
+| `AGENT_WORKER_JWT_SECRET` | gateway, agent-worker | Agent-to-IM JWT signing key, 32+ bytes. |
+| `AGENT_SECRET_KEY` | gateway, agent-worker | Credential sealing key, 32+ bytes. Keep stable across upgrades. |
+| `BOT_SECRET_KEY` | gateway, bot-worker | Bot token/webhook sealing key, 32+ bytes. Bot-worker falls back to `AGENT_SECRET_KEY`; production should set a dedicated value. |
+| `OPENFGA_API_URL`, `OPENFGA_STORE_ID`, `OPENFGA_MODEL_ID` | gateway, agent-worker, bot-worker | May live in the Secret or in `openfga.*` values. |
+| `OPENFGA_API_TOKEN` | all processes using OpenFGA | Optional only when OpenFGA runs without auth. |
+| `POSTGRES_DSN` | gateway, msgworker, agent-worker, bot-worker, migration | Used when `data.postgres.dsn` is empty. |
+| `MONGODB_URI` | gateway, msgworker, agent-worker, bot-worker | Used when `data.mongodb.uri` is empty. |
+| `REDIS_ADDR` / `REDIS_ADDRS` / `REDIS_PASSWORD` / `REDIS_USERNAME` | gateway, msgworker, agent-worker, bot-worker | Used when the corresponding `data.redis.*` value is empty. |
+| `KAFKA_BROKERS` | gateway, msgworker, agent-worker, bot-worker | Used when `data.kafka.brokers` is empty. |
+| `DEEPSEEK_API_KEY` (or the provider key named by `model_catalog.key_ref`) | gateway admin, agent-worker | Provider keys are never read from YAML. Only needed when the Agent worker or a real model is used. |
+| `MEDIA_URL_SECRET` | gateway | Optional; falls back to `AGENT_SECRET_KEY`. |
+| `OBSERVABILITY_PPROF_TOKEN`, `OBSERVABILITY_METRICS_TOKEN` | gateway, workers | Optional when pprof is disabled and `/metrics` is not protected. |
+
+Per profile:
+
+| Profile | Additional Secret requirements |
+| --- | --- |
+| IM-only (`values-im.yaml`) | Core gateway/worker keys: `AUTH_JWT_SECRET`, `INTERNAL_PUSH_TOKEN`, `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`, OpenFGA, PostgreSQL, MongoDB, Redis, Kafka. The gateway still needs OpenFGA and `AGENT_SECRET_KEY`. |
+| IM + bot (`values-im-bot.yaml`) | IM-only keys plus a dedicated `BOT_SECRET_KEY` (or a deliberate fallback to `AGENT_SECRET_KEY`). |
+| Full (`values-full.yaml`) | IM + bot keys plus an LLM provider key for the Agent worker. |
+| HA (`values-ha.yaml`) | Full keys plus a TLS Secret named by `gateway.ingress.tls`. |
+| HA lab / kind lab | The lab script creates `nonoka-im-secrets` with strong values and supplies the OpenFGA store/model ids. Labs still use `NONOKA_ENV=production` in the provided profiles. |
+
+Create a complete Secret for the full/HA profile (the example is intentionally incomplete; add provider keys and optional passwords as needed):
 
 ```bash
 kubectl create namespace im
@@ -41,113 +125,181 @@ kubectl -n im create secret generic nonoka-im-secrets \
   --from-literal=POSTGRES_DSN="host=<host> user=<user> password=<password> dbname=nonoka port=5432 sslmode=disable" \
   --from-literal=MONGODB_URI="mongodb://<host>:27017/?replicaSet=<rs>" \
   --from-literal=REDIS_ADDR="<redis-host>:6379" \
-  --from-literal=KAFKA_BROKERS="<broker-1>:9092,<broker-2>:9092,<broker-3>:9092"
+  --from-literal=KAFKA_BROKERS="<broker-1>:9092,<broker-2>:9092,<broker-3>:9092" \
+  --from-literal=DEEPSEEK_API_KEY="<provider-key>"
 ```
 
-Install or upgrade:
+`data.postgres.dsn`, `data.mongodb.uri`, `data.redis.password`, etc. are conveniences for lab installs. Prefer the Secret for production. Secret contents from `existingSecret` never enter rendered manifests, but anything you put in a values file (including `data.*` passwords) is part of the Helm release and should be treated as non-confidential.
 
-```bash
-helm upgrade --install nonoka-im deploy/helm/nonoka-im \
-  --namespace im --create-namespace \
-  --set existingSecret=nonoka-im-secrets \
-  --wait --timeout 15m
-```
-
-The pre-install/pre-upgrade migration hook runs before the Deployments roll. If the database is not reachable or the migration fails, Helm fails the release. Application pods always run with `DB_MIGRATE=off`; only the hook Job sets `DB_MIGRATE=on`.
-
-Changing `existingSecret` contents does not change the pod template, so it does not trigger a rollout. After rotating a secret in place, restart the consumers explicitly:
+Changing `existingSecret` contents does not change the pod template. Restart consumers after rotating a secret in place:
 
 ```bash
 kubectl -n im rollout restart deployment -l app.kubernetes.io/name=nonoka-im
 ```
 
-The chart defaults to `NONOKA_ENV=production`. The gateway will refuse to start with a demo/weak `AUTH_JWT_SECRET`, empty `allowed_origins`, a weak `INTERNAL_PUSH_TOKEN`, or unprotected pprof. `observability.pprofDisabled: true` is the safe default.
+## Values schema and cross-field validation
 
-## Required Secret keys
+`values.schema.json` provides moderate strictness: it validates types, required booleans, port ranges, enums for `nonokaEnv`, Redis mode, Service type, ingress path types, HPA/PDB fields and topology spread policies. Unknown top-level groups are allowed, but `gateway.ports` rejects unknown keys, so the removed `gateway.ports.metrics` fails validation instead of silently doing nothing.
 
-The existing Secret is attached with `envFrom` to every workload and to the migration Job. Explicit environment variables rendered from values take precedence over the same key in `envFrom`.
+`templates/validate.yaml` adds cross-field checks with actionable messages:
 
-| Key | Required by | Notes |
+- msgworker requires gateway;
+- agent-worker or bot-worker requires msgworker;
+- PDB enabled with effective replicas <= 1;
+- HPA `maxReplicas` < `minReplicas`;
+- ingress enabled with no `gateway.publicUrl` and no non-empty host;
+- `NONOKA_ENV=production` with `openfga.autoBootstrap=true`;
+- `gateway.grpcService.enabled=false` while msgworker or agent-worker is enabled;
+- `agentWorker.kafka.topic` or `botWorker.events.topic` explicitly set to a value that differs from `data.kafka.agentEventsTopic`;
+- `DB_MIGRATE` supplied through `extraEnv` at any scope.
+
+### agent-events topic
+
+`data.kafka.agentEventsTopic` is the single source for the topic name. `agentWorker.kafka.topic` and `botWorker.events.topic` default to empty and fall back to it; if you set either explicitly, it must match. msgworker, agent-worker, bot-worker and the rendered worker ConfigMaps all use the same value.
+
+`agentWorker.kafka.ensureTopics` owns broker-side creation of `agent-events` and its DLQ topic. msgworker publishes to the topic but does not create it. Set `agentWorker.kafka.ensureTopics=true` only in labs or when the broker allows topic creation; production should pre-create `agent-events` and `agent-events-dlq` with the intended partition count and replication factor. The same topic is consumed by bot-worker when that component is enabled.
+
+## Ports and addresses
+
+| Component | Container port | Service port |
 | --- | --- | --- |
-| `AUTH_JWT_SECRET` | gateway | Random 32+ bytes. Overrides `auth.jwt_secret` in the ConfigMap. |
-| `INTERNAL_PUSH_TOKEN` | gateway, msgworker, agent-worker | Random 32+ bytes. All processes must share it. |
-| `AGENT_WORKER_JWT_SECRET` | gateway, agent-worker | Agent-to-IM JWT signing key, 32+ bytes. |
-| `AGENT_SECRET_KEY` | gateway, agent-worker | Credential sealing key, 32+ bytes. Keep stable across upgrades. |
-| `BOT_SECRET_KEY` | gateway, bot-worker | Bot token/webhook sealing key. Falls back to `AGENT_SECRET_KEY` for bot-worker. |
-| `OPENFGA_API_TOKEN` | all processes using OpenFGA | Optional only when OpenFGA runs without auth. |
-| `POSTGRES_DSN` | gateway, msgworker, agent-worker, bot-worker, migration | Used when `data.postgres.dsn` is empty. |
-| `MONGODB_URI` | gateway, msgworker, agent-worker, bot-worker | Used when `data.mongodb.uri` is empty. |
-| `REDIS_ADDR` / `REDIS_ADDRS` / `REDIS_PASSWORD` / `REDIS_USERNAME` | gateway, msgworker, agent-worker, bot-worker | Used when the corresponding `data.redis.*` value is empty. |
-| `KAFKA_BROKERS` | gateway, msgworker, agent-worker, bot-worker | Used when `data.kafka.brokers` is empty. |
-| `OPENFGA_API_URL`, `OPENFGA_STORE_ID`, `OPENFGA_MODEL_ID` | gateway, agent-worker, bot-worker | May live in the Secret or in `openfga.*` values. |
-| `DEEPSEEK_API_KEY` (or any provider key named by `model_catalog.key_ref`) | gateway admin, agent-worker | Provider keys are never read from YAML. |
-| `MEDIA_URL_SECRET` | gateway | Optional; falls back to `AGENT_SECRET_KEY`. |
-| `OBSERVABILITY_PPROF_TOKEN`, `OBSERVABILITY_METRICS_TOKEN` | gateway, workers | Optional when pprof is disabled and `/metrics` is not protected. |
+| gateway | `gateway.ports.http` (default 8000), `gateway.ports.grpc` (default 9002) | `gateway.service.port` (default 8000), headless gateway-grpc on `gateway.ports.grpc` |
+| msgworker | `msgworker.ports.metrics` (18001) | same |
+| agent-worker | `agentWorker.ports.health` (8090), `agentWorker.ports.metrics` (8091) | same |
+| bot-worker | `botWorker.ports.health` (8092), `botWorker.ports.metrics` (8093) | same |
 
-`data.postgres.dsn`, `data.mongodb.uri`, `data.redis.password`, etc. are conveniences for lab installs. Prefer the Secret for production. Secret contents from `existingSecret` never enter rendered manifests, but anything you put in a values file (including `data.*` passwords) is part of the Helm release and should be treated as non-confidential.
-
-## Values
-
-Main non-secret value groups:
-
-| Key | Description |
-| --- | --- |
-| `image.repository`, `image.tag`, `image.pullPolicy` | Shared image for all five binaries. Empty `tag` uses `Chart.appVersion` (`dev`). |
-| `existingSecret` | Secret name attached with `envFrom`. Default `nonoka-im-secrets`. |
-| `nonokaEnv`, `logLevel` | `NONOKA_ENV` and `LOG_LEVEL`. Default `production` / `info`. |
-| `openfga.*` | `OPENFGA_API_URL`, auto-bootstrap flag and store/model ids. |
-| `data.*` | Non-secret endpoint env overlay: PostgreSQL DSN, MongoDB, Redis, Kafka, topics. |
-| `config.<component>` | Deep YAML override merged over `files/<component>.yaml`. |
-| `gateway.*`, `msgworker.*`, `agentWorker.*`, `botWorker.*` | Replicas, ports, probes, resources, scheduling, PDB, HPA and workload-specific env. |
-| `networkPolicy.*` | Default-deny policies and allow-list configuration. |
-| `migration.*` | Hook Job limits and resources. |
-| `metrics.*` | Prometheus pod annotations and optional ServiceMonitor. |
-
-`config` keys are camelCase even though the rendered ConfigMap keys and binary names use hyphens:
+The gateway ConfigMap is generated from `files/gateway.yaml` and writes:
 
 ```yaml
-config:
-  gateway:
-    gateway:
-      allowed_origins:
-        - https://im.example.com
-  msgworker:
-    search:
-      enabled: false
-  agentWorker:
-    search:
-      enabled: false
+server:
+  http:
+    addr: 0.0.0.0:<gateway.ports.http>
+  grpc:
+    addr: 0.0.0.0:<gateway.ports.grpc>
 ```
 
-The base files are `files/gateway.yaml`, `files/msgworker.yaml`, `files/agent-worker.yaml` and `files/bot-worker.yaml`. They deliberately leave data endpoints and secrets empty. The ConfigMap is mounted read-only as a directory at `/etc/nonoka/<component>/`; the command passes the exact `/etc/nonoka/<component>/<file>.yaml` path to `-conf` so the Kratos file source cannot merge unrelated overlay files.
+An explicit `config.gateway.server.http.addr` or `config.gateway.server.grpc.addr` wins over the port-derived value. Gateway metrics share the HTTP listener; there is no separate metrics port. `prometheus.io/port` and the ServiceMonitor use the HTTP port.
 
-A checksum of the rendered ConfigMap is added to every pod template. Any ConfigMap change triggers a rolling update even though the ConfigMap is mounted as a volume.
+`agentWorker.imHttpUrl` defaults to `http://<fullname>-gateway:<gateway.service.port>` (Service port, not the container port). msgworker and agent-worker dial the headless `<fullname>-gateway-grpc:<gateway.ports.grpc>` Service. Override `agentWorker.imHttpUrl`, `msgworker.gatewayGrpcAddr` or `agentWorker.gatewayGrpcAddr` if another proxy fronts the gateway.
 
-## Gateway addresses
+Custom ports example:
+
+```yaml
+gateway:
+  ports:
+    http: 18000
+    grpc: 19002
+  service:
+    port: 18080
+```
+
+This renders `server.http.addr: 0.0.0.0:18000`, `server.grpc.addr: 0.0.0.0:19002`, container ports 18000/19002 and `IM_HTTP_URL=http://<release>-gateway:18080`.
 
 `GATEWAY_WS_ADDR` is derived in this order:
 
-1. `gateway.publicUrl`, verbatim (for example `wss://im.example.com/ws`).
-2. The first `gateway.ingress.hosts[].host`, using `wss://` when `gateway.ingress.tls` is non-empty and `ws://` otherwise. The path is `/ws`.
-3. The in-cluster Service DNS name `ws://<fullname>-gateway.<namespace>.svc.<clusterDomain>:8000/ws`. This is useful for SDK clients inside the cluster, not for browsers.
+1. `gateway.publicUrl`, verbatim (for example `wss://im.example.com/ws`);
+2. the first non-empty `gateway.ingress.hosts[].host`, using `wss://` when `gateway.ingress.tls` is non-empty and `ws://` otherwise;
+3. the in-cluster Service DNS name `ws://<fullname>-gateway.<namespace>.svc.<clusterDomain>:<gateway.service.port>/ws`.
 
-`GATEWAY_NODE_ID` is the pod name (`POD_NAME` through the downward API), `GATEWAY_GRPC_ADDR` is the pod IP plus port 9002, and `GATEWAY_WS_ADDR` is the shared public URL. `TRUST_PROXY_HEADERS=true` is added when the Ingress is enabled. The gRPC Service is headless (`clusterIP: None`) so each gateway pod is directly addressable; it is not exposed through the Ingress.
+Hostless ingress requires `gateway.publicUrl`; validation fails otherwise because the chart cannot derive a browser URL.
 
-msgworker and agent-worker dial `<fullname>-gateway-grpc:9002` by default. agent-worker calls the gateway HTTP Service at `http://<fullname>-gateway:8000`. Override `msgworker.gatewayGrpcAddr` or `agentWorker.gatewayGrpcAddr` / `agentWorker.imHttpUrl` if the Services are renamed or fronted by another proxy.
+## Scheduling, HPA and PDB
 
-## Probes, rollout and termination
+`global` provides scheduling defaults for every workload:
 
-All workloads use the same probe shape, with per-workload paths, periods, timeouts and failure thresholds in values:
+```yaml
+global:
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+```
 
-- `startupProbe` and `livenessProbe`: `GET /healthz`.
-- `readinessProbe`: `GET /readyz`.
-- Gateway probes use port `http` (8000); msgworker uses its single `metrics` port (18001); agent-worker and bot-worker use their `health` port.
-- Gateway readiness checks Redis only. It intentionally does not use connection count: a busy gateway must stay in the Service.
-- Worker readiness checks the consumer and storage dependencies implemented by each binary.
+NodeSelector maps are merged key by key; the component value wins on conflicting keys. For tolerations, affinity and topology spread, a non-empty component value replaces the global default. This makes it possible to set a lab-wide node selector and still give one workload a different affinity.
 
-Deployments use `RollingUpdate` with `maxUnavailable: 0`, `maxSurge: 1` and `minReadySeconds: 10`. `terminationGracePeriodSeconds` is 60. The gateway preStop hook sleeps 10 seconds before SIGTERM so the ingress controller can stop sending new connections while the process stops advertising itself and drains WebSockets. Workers sleep 5 seconds by default. Set `preStopSleepSeconds: 0` to disable a sleep.
+When HPA is enabled, the Deployment's `spec.replicas` is set to `hpa.minReplicas`, not the component `replicas`, so a Helm upgrade cannot reset the workload below the HPA floor. The PDB effective replica count is `max(replicas, hpa.minReplicas when hpa.enabled)`. A PDB is rendered only when that effective count is greater than 1, and validation rejects `pdb.enabled=true` when it is not.
 
-All containers run as non-root with a read-only root filesystem, no privilege escalation, all capabilities dropped and `seccompProfile: RuntimeDefault`. An `emptyDir` is mounted at `/tmp`; the rest of the root filesystem is read-only.
+`values-ha.yaml` enables HPA for all four workloads. Set `metrics` on an HPA to use arbitrary `autoscaling/v2` metrics; otherwise the chart targets CPU utilization. The default behavior scales up quickly and scales down slowly (300-second stabilization, at most one pod per 120 seconds); the lab profile shortens those windows.
+
+Topology spread constraints get a `labelSelector` for their workload unless one is supplied. `values-ha.yaml` uses `kubernetes.io/hostname` with `DoNotSchedule` and `minDomains: 2` for gateway and msgworker. `minDomains` is beta in Kubernetes 1.28 and enabled by default there; the chart template removes it when rendering for an older API server (`--kube-version <1.28`), so the overlay still renders on 1.27. On 1.28+ with `DoNotSchedule`, make sure the schedulable app node count is at least two or pods stay Pending.
+
+PDB example:
+
+```yaml
+gateway:
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+```
+
+## NetworkPolicy
+
+`networkPolicy.enabled=true` renders one policy per enabled component plus one policy for the migration Job.
+
+- Ingress is default-deny. Allowed ingress is:
+  - gateway HTTP from the ingress controller namespace when Ingress is enabled;
+  - gateway HTTP from `networkPolicy.gatewayPublicCIDRs` when Ingress is disabled and the gateway Service is NodePort/LoadBalancer;
+  - gateway HTTP/gRPC and worker health/metrics from `networkPolicy.ingressNamespace` (empty means the release namespace);
+  - worker health/metrics and gateway metrics from the monitoring namespace;
+  - probe traffic from `networkPolicy.probeCIDRs` to each component's health/metrics ports.
+- Egress is default-deny. Allowed egress is:
+  - DNS to `networkPolicy.egress.dnsNamespace` on UDP/TCP 53;
+  - all ports to `networkPolicy.egress.appNamespace` (empty means the release namespace), used for in-cluster application and data services;
+  - TCP to `networkPolicy.egress.dataCIDRs` on `networkPolicy.egress.dataPorts`;
+  - TCP to `networkPolicy.egress.httpsCIDRs` on `networkPolicy.egress.httpsPort` for provider APIs, MCP servers and HTTPS webhooks.
+- The migration policy selects `app.kubernetes.io/component=migrate` and allows DNS plus PostgreSQL (5432) egress to `appNamespace` and `dataCIDRs`.
+
+Ingress namespace and egress application namespace are deliberately separate. If callers and data services live in different namespaces, set both. The extended `dataPorts` default covers PostgreSQL 5432, Redis 6379/26379, Redis Cluster bus 16379, MongoDB 27017, Kafka 9092, OpenFGA 8080, OTLP 4317/4318 and Meilisearch 7700.
+
+`allowAllEgress: true` renders only the DNS rule and permits all other egress. Use it only when another layer enforces egress policy. `probeCIDRs` must be populated when the CNI enforces host-to-pod probe traffic; some CNIs treat kubelet probes differently.
+
+The kind-default CNI (`kindnet`) does not enforce NetworkPolicy. The objects still render and are useful with Calico or Cilium, but a plain single-node kind run does not prove isolation. `gatewayPublicCIDRs` is empty by default, so a NodePort/LoadBalancer gateway behind default-deny remains reachable only from the configured in-cluster namespaces until you add public CIDRs.
+
+## Ingress and Traefik
+
+The optional gateway Ingress supports any controller. Nginx WebSocket annotations are injected only when `gateway.ingress.className` contains `nginx`:
+
+- `proxy-read-timeout: 3600`
+- `proxy-send-timeout: 3600`
+- `proxy-buffering: off`
+- `proxy-request-buffering: off`
+- `proxy-body-size: 12m`
+
+Other controllers receive exactly `gateway.ingress.annotations` (plus `commonAnnotations`). TLS is configured with `gateway.ingress.tls`; the chart does not issue certificates.
+
+Hostless rules (`host: ""`) are supported, which is useful for a lab ingress that accepts any host. When Ingress is enabled and no rule has a non-empty host, `gateway.publicUrl` is required.
+
+Traefik v3 example:
+
+```yaml
+gateway:
+  publicUrl: ws://127.0.0.1:18000/ws
+  service:
+    type: ClusterIP
+    port: 8000
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: web
+    hosts:
+      - host: ""
+        paths:
+          - path: /
+            pathType: Prefix
+
+# When NetworkPolicy is enabled, allow Traefik's namespace instead of the
+# ingress-nginx default.
+networkPolicy:
+  ingressController:
+    namespace: traefik
+    podSelector: {}
+```
+
+Traefik handles WebSocket upgrades without the nginx annotations. For long-lived connections, check the entrypoint's transport timeouts (`respondingTimeouts.readTimeout` / `idleTimeout`) and raise them when your environment closes idle WebSockets. The HA lab exposes Traefik as NodePort 30080, mapped to host port 18000 by the kind cluster. For TLS, add a `gateway.ingress.tls` section and a cert-manager or pre-created Secret.
+
+No session affinity is configured. Each WebSocket connection stays on the gateway that accepted it; cross-node pushes go through Redis routing and the gRPC PushService. New connections may land on any gateway.
 
 ## Migration semantics
 
@@ -160,7 +312,9 @@ The migration Job is a Helm hook:
 - command: `/app/nonoka-migrate`
 - same image and security context as the workloads
 - the namespace `default` ServiceAccount with token automount disabled (pre-install hooks run before the chart ServiceAccount exists; the job only needs PostgreSQL)
-- `envFrom` the existing Secret and explicit `DB_MIGRATE=on`
+- `envFrom` the existing Secret, then `extraEnv`, then a forced `DB_MIGRATE=on` as the last explicit env entry
+
+Application Deployments force `DB_MIGRATE=off` after `extraEnv` and `envFrom`. `extraEnv` is validated to reject any `DB_MIGRATE` entry, so the migration switch cannot be overridden by accident.
 
 The hook runs before the new application pods are created. Use expand/contract migrations:
 
@@ -170,90 +324,91 @@ The hook runs before the new application pods are created. Use expand/contract m
 
 The migration runner has no automatic down migrations. A `helm rollback` only changes the application image/config; it does not reverse schema changes. Back up the database before a release with destructive DDL, and prefer separate review/approval for contract steps. Do not run migrations through a transaction-pooling PgBouncer; the runner needs session-level advisory locks. If the hook fails, fix the database or migration, then rerun `helm upgrade`; the Job is replaced on the next attempt.
 
-## PDB, HPA and topology spread
-
-- PDBs are rendered only when `<workload>.pdb.enabled` is true and the workload has more than one replica. `values-ha.yaml` enables `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow` for all four workloads.
-- HPA uses `autoscaling/v2`. When `<workload>.hpa.metrics` is empty, the chart targets CPU utilization. Set `metrics` to arbitrary `autoscaling/v2` metrics to use a custom gateway connection metric. The default behavior scales up quickly and scales down slowly (300-second stabilization, at most one pod per 120 seconds).
-
-  ```yaml
-  gateway:
-    hpa:
-      enabled: true
-      metrics:
-        - type: Pods
-          pods:
-            metric:
-              name: nonoka_gateway_active_connections
-            target:
-              type: AverageValue
-              averageValue: "5000"
-  ```
-
-- `values-ha.yaml` enables HPA for gateway (2-6) and msgworker (3-12). HPA is also available for agent-worker and bot-worker but disabled by default.
-- Every component accepts `topologySpreadConstraints`. The chart injects a `labelSelector` for that workload if one is omitted. `values-ha.yaml` uses `kubernetes.io/hostname` with `DoNotSchedule`; `values-kind.yaml` uses `ScheduleAnyway`.
-
-## NetworkPolicy
-
-`networkPolicy.enabled=true` renders one policy per workload with `policyTypes: [Ingress, Egress]`:
-
-- Ingress is default-deny. Allowed ingress is:
-  - gateway HTTP from the ingress controller namespace (only when Ingress is enabled);
-  - gateway HTTP/gRPC and worker health/metrics from the release namespace;
-  - worker health/metrics and gateway metrics from the monitoring namespace.
-- Egress is default-deny. Allowed egress is:
-  - DNS to `kube-system` on UDP/TCP 53;
-  - all ports to the release namespace (or `networkPolicy.egress.appNamespace`);
-  - TCP to `dataCIDRs` on `dataPorts` for external data services;
-  - TCP 443 to `httpsCIDRs` for provider APIs, MCP servers and HTTPS webhooks.
-
-Set `allowAllEgress: true` only when another layer enforces egress policy. Set `dataCIDRs` to your cluster/VPC or managed-service ranges. `values-ha.yaml` uses RFC1918 ranges as a starting point.
-
-The Kind-default CNI (`kindnet`) does not enforce NetworkPolicy. The objects are still rendered and are useful when the lab cluster uses Calico or Cilium, but they have no effect under plain kindnet. Also, some CNIs handle kubelet probe traffic (which originates on the node) differently; if probes fail after enabling policy, allow the node/host CIDR for the probe ports or verify the CNI's host-traffic behavior.
-
-## Ingress
-
-The optional gateway Ingress is nginx-compatible and includes WebSocket-safe defaults:
-
-- `proxy-read-timeout: 3600`
-- `proxy-send-timeout: 3600`
-- `proxy-buffering: off`
-- `proxy-request-buffering: off`
-- `proxy-body-size: 12m`
-
-No session affinity is configured. Each WebSocket connection is handled by the gateway that accepted it; cross-node pushes go through Redis routing and the gRPC PushService. New connections may land on any gateway. Override `gateway.ingress.annotations` if your controller uses different annotation names. TLS is configured with `gateway.ingress.tls`; the chart does not issue certificates.
+The migration Job is a hook, so it is not release-managed after execution; delete it manually if it remains.
 
 ## Observability
 
-Pod annotations are enabled by default: `prometheus.io/scrape=true`, `prometheus.io/path=/metrics`, and the workload's metrics port. `metrics.serviceMonitor.enabled=true` renders one ServiceMonitor per workload; this requires the Prometheus Operator CRDs and is disabled by default. Set `metrics.serviceMonitor.labels` to match your Prometheus selector. Probe endpoints (`/healthz`, `/readyz`) are not exposed as scrape targets.
+Pod annotations are enabled by default: `prometheus.io/scrape=true`, `prometheus.io/path=/metrics`, and the workload's metrics port. Gateway metrics share the HTTP listener.
 
-## HA values
+`metrics.serviceMonitor.enabled=true` renders one ServiceMonitor per enabled component (gateway plus whatever workers are enabled). This requires the Prometheus Operator CRDs and is disabled by default. Set `metrics.serviceMonitor.labels` to match your Prometheus selector and `metrics.serviceMonitor.namespaceSelector` when Prometheus does not select the release namespace by default:
 
-`values-ha.yaml` is an overlay, not a complete production environment:
+```yaml
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+    namespaceSelector:
+      matchNames:
+        - im
+```
 
+Probe endpoints (`/healthz`, `/readyz`) are not exposed as scrape targets. The chart does not install the Prometheus Operator or any dashboard.
+
+## Probes, rollout and termination
+
+All workloads use the same probe shape, with per-workload paths, periods, timeouts and failure thresholds in values:
+
+- `startupProbe` and `livenessProbe`: `GET /healthz`.
+- `readinessProbe`: `GET /readyz`.
+- Gateway probes use port `http`; msgworker uses its single `metrics` port; agent-worker and bot-worker use their `health` port.
+- Gateway readiness checks Redis only. It intentionally does not use connection count: a busy gateway must stay in the Service.
+- Worker readiness checks the consumer and storage dependencies implemented by each binary.
+
+Deployments use `RollingUpdate` with `maxUnavailable: 0`, `maxSurge: 1` and `minReadySeconds: 10`. `terminationGracePeriodSeconds` is 60 by default. The gateway preStop hook sleeps 10 seconds before SIGTERM so the ingress controller can stop sending new connections while the process stops advertising itself and drains WebSockets. Workers sleep 5 seconds. Set `preStopSleepSeconds: 0` to disable a sleep.
+
+All containers run as non-root with a read-only root filesystem, no privilege escalation, all capabilities dropped and `seccompProfile: RuntimeDefault`. An `emptyDir` is mounted at `/tmp`; the rest of the root filesystem is read-only.
+
+## HA profile
+
+`values-ha.yaml` is an overlay and a reference, not a complete production environment:
+
+- all four components enabled;
 - gateway 2 replicas, msgworker 3, agent-worker 2, bot-worker 2;
-- `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled; supply the pinned store/model IDs through the existing Secret or `--set openfga.storeId/modelId`;
+- HPA enabled for all four (gateway 2-6, msgworker 3-12, agent-worker 2-4, bot-worker 2-6);
 - PDBs enabled with `maxUnavailable: 1` and `AlwaysAllow`;
-- HPA for gateway (2-6) and msgworker (3-12), CPU based, slow scale-down;
-- NetworkPolicy enabled;
-- Ingress enabled with `nonoka.example.com` and `nonoka-im-tls` placeholders;
-- hostname topology spread with `DoNotSchedule`.
+- hostname topology spread with `DoNotSchedule`; gateway and msgworker use `minDomains: 2` on Kubernetes 1.28+;
+- NetworkPolicy enabled, with RFC1918 data CIDRs as a starting point;
+- ingress enabled with `nonoka.example.com` and `nonoka-im-tls` placeholders;
+- `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled.
 
-Replace the host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide the database endpoints through the Secret or `data.*`. If the data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs`. The `dataCIDRs` RFC1918 defaults are a starting point, not a guarantee for every managed service. With `DoNotSchedule`, pods stay Pending when there are fewer schedulable nodes than replicas; either size the node pool accordingly or relax the constraint to `ScheduleAnyway`.
+Replace the ingress host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide database endpoints through the Secret or `data.*`. If data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs` and set `networkPolicy.egress.appNamespace` correctly. With `DoNotSchedule`, pods stay Pending when there are fewer schedulable nodes than replicas; size the node pool or relax the constraint to `ScheduleAnyway`.
 
-## Kind / lab values
+## HA lab profile
 
-`values-kind.yaml` is tuned for a single-broker Kind lab:
+`values-ha-lab.yaml` targets a multi-node kind lab with one control-plane plus three workers. The control-plane hosts the lab dependencies and is also app-eligible; worker nodes are app-eligible. The lab script must:
+
+- label app nodes with `nonoka.io/app=true`;
+- install Traefik v3 and expose NodePort 30080 mapped to host 18000;
+- create `nonoka-im-secrets` and the OpenFGA store/model, then pass `openfga.storeId` and `openfga.modelId`;
+- install metrics-server if HPA behavior is being tested.
+
+The profile assumes:
+
+- Traefik ingress, hostless rule and `gateway.publicUrl=ws://127.0.0.1:18000/ws`;
+- gateway Service `ClusterIP` (traffic enters through the Ingress);
+- all four workloads, PDB + HPA + NetworkPolicy enabled;
+- hostname spread with `DoNotSchedule` and `minDomains: 2`;
+- `global.nodeSelector: nonoka.io/app: "true"`;
+- fake Agent runtime with a 150 ms delay;
+- search disabled;
+- low bcrypt cost and high auth limits for load generation;
+- fast drill knobs: short preStop sleeps, 30-second grace periods and aggressive HPA windows.
+
+This lab is a regression and HA-behavior lab on a single host. Its results are not production capacity claims.
+
+## Kind quick lab
+
+`values-kind.yaml` is tuned for a single-node kind lab:
 
 - image `nonoka-im:dev`, `IfNotPresent`;
-- gateway 2, msgworker 2, agent-worker 1, bot-worker 1;
-- gateway Service `NodePort` 30080; public URL `ws://127.0.0.1:18000/ws` (the cluster maps host 18000 to node port 30080);
-- Ingress, HPA and NetworkPolicy disabled;
+- all four workloads (gateway 2, msgworker 2, agent-worker 1, bot-worker 1);
+- gateway Service `NodePort` 30080; public URL `ws://127.0.0.1:18000/ws`;
+- ingress, HPA and NetworkPolicy disabled;
 - topology spread `ScheduleAnyway`;
-- in-cluster endpoints `postgres`, `redis`, `mongo`, `kafka`, `openfga` (ports 5432, 6379, 27017, 9092, 8080);
-- `NONOKA_ENV=production`, OpenFGA auto-bootstrap false; the script supplies the store/model ids;
-- search disabled and `AGENT_FAKE_RUNTIME=true`;
-- high auth rate limits, bcrypt cost 4, relaxed gateway admission limits;
-- `KAFKA_ENSURE_TOPICS=true`, `KAFKA_STRICT_PARTITIONS=false`, `KAFKA_REPLICATION_FACTOR=1` and the agent equivalent, suitable for one broker.
+- in-cluster endpoints `postgres`, `redis`, `mongo`, `kafka`, `openfga`;
+- `KAFKA_ENSURE_TOPICS=true`, `KAFKA_STRICT_PARTITIONS=false`, `KAFKA_REPLICATION_FACTOR=1` and the agent equivalent;
+- fake Agent runtime, search disabled, low bcrypt cost and relaxed admission limits.
 
 The lab script must create `nonoka-im-secrets`, create the OpenFGA store/model, and pass the ids:
 
@@ -264,7 +419,51 @@ helm upgrade --install nonoka deploy/helm/nonoka-im \
   --set-string openfga.modelId="$OPENFGA_MODEL_ID"
 ```
 
-The lab is intentionally permissive (fake model runtime, high rate limits, low bcrypt cost, NodePort, single-broker replication). Do not reuse it as a production overlay.
+## Validation and chart tests
+
+Run the chart assertion suite (Helm only; no cluster, Docker or kind):
+
+```bash
+make k8s-chart-test
+```
+
+`make k8s-lint` is an alias for the same suite so CI renders every profile and edge case.
+
+The script runs `helm lint` and `helm template` for defaults and all six profile files, then asserts:
+
+- expected Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor/Job counts per profile;
+- no agent/bot objects when the corresponding toggle is disabled, even if their PDB/HPA toggles remain set;
+- ConfigMap `server.http.addr` / `server.grpc.addr` follow `gateway.ports`, while `IM_HTTP_URL` follows `gateway.service.port`;
+- explicit `config.gateway.server.*.addr` overrides are preserved;
+- PDB renders from the HPA floor when `replicas=1` but `hpa.minReplicas>1`;
+- PDB-with-effective-replica-1, HPA range, gRPC-disabled, missing hostless publicUrl, production auto-bootstrap, topic conflicts, `DB_MIGRATE` extraEnv and schema violations fail with the expected messages;
+- NetworkPolicy probe CIDRs, gateway public CIDRs, ingress/egress namespace split, extended data ports and the migrate policy;
+- agent-events topic consistency across msgworker, agent-worker and bot-worker;
+- migration `DB_MIGRATE=on` and application `DB_MIGRATE=off` come after `extraEnv`;
+- ServiceMonitor per enabled component and `namespaceSelector`;
+- `minDomains` is stripped on Kubernetes 1.27 and rendered on 1.28+;
+- Traefik/hostless ingress has no nginx annotations; nginx class gets WebSocket annotations.
+
+Manual smoke render:
+
+```bash
+helm lint deploy/helm/nonoka-im
+for profile in values-im values-im-bot values-full values-ha values-ha-lab values-kind; do
+  helm lint deploy/helm/nonoka-im -f "deploy/helm/nonoka-im/$profile.yaml"
+  helm template nonoka deploy/helm/nonoka-im -n nonoka -f "deploy/helm/nonoka-im/$profile.yaml" >/dev/null
+done
+```
+
+## Caveats
+
+- The chart minimum Kubernetes version is 1.27. `minDomains` requires 1.28+ and is omitted automatically on older API servers.
+- The chart does not manage Kafka topics. `agentWorker.kafka.ensureTopics` owns `agent-events` creation; production should pre-create `im-messages`, `agent-events` and their DLQ/park topics with the right partition count and replication factor.
+- Kafka partitions bound worker parallelism. Agent-worker replicas above the `agent-events` partition count will sit idle; bot-worker shares the same topic but uses its own consumer group.
+- HPA needs metrics-server or a custom metrics adapter. Rendering an HPA does not make the cluster able to serve metrics.
+- `metrics.serviceMonitor.enabled=true` only renders CRs; the Prometheus Operator CRDs must exist.
+- The kind-default CNI does not enforce NetworkPolicy. Validate isolation with Calico or Cilium.
+- The chart does not create Secrets, TLS certificates, OpenFGA stores or model definitions.
+- The lab profiles are permissive and single-host. Do not present kind results as production HA or capacity evidence.
 
 ## Uninstall
 
@@ -272,30 +471,8 @@ The lab is intentionally permissive (fake model runtime, high rate limits, low b
 helm uninstall nonoka-im --namespace im
 ```
 
-The chart never creates the Secret or the external dependencies, so they are left in place. Hook Jobs are not release-managed after execution; delete the migration Job manually if it remains:
+The chart never creates the Secret or the external dependencies, so they are left in place. Delete a leftover migration Job manually:
 
 ```bash
 kubectl -n im delete job -l app.kubernetes.io/name=nonoka-im -l app.kubernetes.io/component=migrate
 ```
-
-## Validation
-
-The chart is expected to pass both Helm 3 and Helm 4:
-
-```bash
-helm lint deploy/helm/nonoka-im
-helm lint deploy/helm/nonoka-im -f deploy/helm/nonoka-im/values-ha.yaml
-helm lint deploy/helm/nonoka-im -f deploy/helm/nonoka-im/values-kind.yaml
-
-helm template nonoka deploy/helm/nonoka-im --set existingSecret=nonoka-im-secrets
-helm template nonoka deploy/helm/nonoka-im -f deploy/helm/nonoka-im/values-ha.yaml --set existingSecret=nonoka-im-secrets
-helm template nonoka deploy/helm/nonoka-im -f deploy/helm/nonoka-im/values-kind.yaml --set existingSecret=nonoka-im-secrets
-```
-
-## Caveats
-
-- The chart does not manage Kafka topics. Set `data.kafka.ensureTopics=true` only if the broker allows topic creation and the requested replication factor matches the cluster; otherwise pre-create `im-messages`, `agent-events` and their DLQ/park topics with the right partition count and replication factor.
-- Kafka partitions bound worker parallelism. `msgworker` can exceed the partition count only if its keyed dispatcher allows it; agent-worker replicas above the `agent-events` partition count will sit idle.
-- `values-kind.yaml` keeps `NONOKA_ENV=production`; therefore the Secret must contain strong values even though other lab settings are relaxed.
-- OpenFGA auto-bootstrap is disabled in both overlays. A missing store/model id is a startup failure, not a silent fallback.
-- The gateway readiness endpoint checks Redis availability only. A gateway can be ready while another dependency is degraded; use the HTTP 5xx rate, Kafka lag and worker readiness for broader alerting.

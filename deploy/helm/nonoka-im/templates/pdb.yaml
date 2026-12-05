@@ -6,7 +6,8 @@
 -}}
 {{- range $workloads }}
 {{- $pdb := .config.pdb }}
-{{- if and $pdb.enabled (gt (int .config.replicas) 1) }}
+{{- $effectiveReplicas := int (include "nonoka.pdbEffectiveReplicas" (dict "config" .config)) }}
+{{- if and .config.enabled $pdb.enabled (gt $effectiveReplicas 1) }}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" .component) | fromYaml }}
 {{- $labels := mergeOverwrite (dict) $.Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" .component) | fromYaml) }}
 ---

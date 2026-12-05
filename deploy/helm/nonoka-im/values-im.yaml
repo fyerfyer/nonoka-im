@@ -1,0 +1,19 @@
+# IM-only profile: gateway + msgworker. This is the chart default, written as
+# an explicit overlay so installs and upgrades cannot accidentally enable the
+# Agent and bot workers.
+#
+# The gateway still exposes the agent/bot APIs and still requires OpenFGA plus
+# a shared AGENT_SECRET_KEY (32+ bytes). BOT_SECRET_KEY falls back to
+# AGENT_SECRET_KEY. See README "Required Secret keys".
+
+gateway:
+  enabled: true
+
+msgworker:
+  enabled: true
+
+agentWorker:
+  enabled: false
+
+botWorker:
+  enabled: false

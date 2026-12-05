@@ -1,7 +1,8 @@
 # Default values for the nonoka-im Helm chart.
 #
-# Safe defaults: one replica per workload, autoscaling / disruption budgets /
-# network policies / ingress disabled, and a single shared image. External
+# Default profile: IM-only (gateway + msgworker); the Agent and bot workers are
+# disabled. Safe defaults: one replica per workload, autoscaling / disruption
+# budgets / network policies / ingress disabled, and a single shared image. External
 # dependencies (PostgreSQL, Redis, MongoDB, Kafka, OpenFGA) are never installed
 # by this chart. Provide their endpoints through the existing Secret or the
 # non-secret `data` values below.
@@ -11,6 +12,14 @@ fullnameOverride: ""
 # Used to build the in-cluster fallback GATEWAY_WS_ADDR when neither publicUrl
 # nor an Ingress host is configured.
 clusterDomain: cluster.local
+
+# Scheduling defaults applied to every workload. Per-component values win;
+# nodeSelector maps are merged key by key.
+global:
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
 
 image:
   # One image contains nonoka-im, msgworker, agent-worker, bot-worker and
@@ -136,24 +145,38 @@ metrics:
     interval: 30s
     scrapeTimeout: 10s
     labels: {}
+    # Select ServiceMonitor namespaces when the Prometheus Operator does not
+    # select the release namespace by default.
+    namespaceSelector: {}
     relabelings: []
     metricRelabelings: []
 
 networkPolicy:
   enabled: false
+  # Namespace allowed to reach gateway HTTP/gRPC and worker health/metrics.
+  # Empty means the release namespace. This is intentionally separate from
+  # egress.appNamespace below.
+  ingressNamespace: ""
   ingressController:
     namespace: ingress-nginx
     podSelector: {}
   monitoring:
     namespace: monitoring
     podSelector: {}
+  # Kubelet probes originate from the node. Populate these with the node or
+  # pod CIDR when your CNI enforces NetworkPolicy for probe traffic.
+  probeCIDRs: []
+  # CIDRs allowed to reach gateway HTTP when Ingress is disabled and the
+  # Service is NodePort or LoadBalancer.
+  gatewayPublicCIDRs: []
   egress:
     # When true, only the DNS allow rule is rendered; every other egress is
     # permitted. Intended for lab clusters or clusters with an external egress
     # gateway.
     allowAllEgress: false
     dnsNamespace: kube-system
-    # Empty means the release namespace.
+    # Empty means the release namespace. Used for application and data access
+    # egress; ingress rules use networkPolicy.ingressNamespace instead.
     appNamespace: ""
     # Additional CIDRs allowed to reach the shared data ports below. Populate
     # this when PostgreSQL/Redis/MongoDB/Kafka/OpenFGA live outside the release
@@ -162,14 +185,20 @@ networkPolicy:
     dataPorts:
       - 5432
       - 6379
+      - 26379
+      - 16379
       - 27017
       - 9092
       - 8080
+      - 4317
+      - 4318
+      - 7700
     httpsCIDRs:
       - 0.0.0.0/0
     httpsPort: 443
 
 gateway:
+  enabled: true
   replicas: 1
   podAnnotations: {}
   podLabels: {}
@@ -189,9 +218,11 @@ gateway:
   affinity: {}
   topologySpreadConstraints: []
   ports:
+    # Gateway metrics share the HTTP listener; there is no separate metrics
+    # port. server.http.addr/server.grpc.addr in the ConfigMap follow these
+    # values unless config.gateway explicitly sets an addr.
     http: 8000
     grpc: 9002
-    metrics: 8000
   service:
     type: ClusterIP
     port: 8000
@@ -278,6 +309,7 @@ gateway:
   extraEnvFrom: []
 
 msgworker:
+  enabled: true
   replicas: 1
   podAnnotations: {}
   podLabels: {}
@@ -353,6 +385,7 @@ msgworker:
   extraEnvFrom: []
 
 agentWorker:
+  enabled: false
   replicas: 1
   podAnnotations: {}
   podLabels: {}
@@ -380,7 +413,9 @@ agentWorker:
     enabled: false
     delay: 150ms
   kafka:
-    topic: agent-events
+    # Empty means data.kafka.agentEventsTopic. Set explicitly only if it
+    # matches that value; the chart rejects conflicting topics.
+    topic: ""
     consumerGroup: nonoka-agent-worker
     dlqTopic: agent-events-dlq
     partitions: 64
@@ -441,6 +476,7 @@ agentWorker:
   extraEnvFrom: []
 
 botWorker:
+  enabled: false
   replicas: 1
   podAnnotations: {}
   podLabels: {}
@@ -461,7 +497,9 @@ botWorker:
     health: 8092
     metrics: 8093
   events:
-    topic: agent-events
+    # Empty means data.kafka.agentEventsTopic. Set explicitly only if it
+    # matches that value; the chart rejects conflicting topics.
+    topic: ""
     consumerGroup: nonoka-bot-worker
     dlqTopic: agent-events-dlq
   deliveryWorkers: 8
