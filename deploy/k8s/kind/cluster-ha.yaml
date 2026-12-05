@@ -1,0 +1,34 @@
+# Multi-node kind cluster for the Nonoka IM app-HA lab.
+#
+# Topology: 1 control-plane + 3 workers. The control-plane hosts the single-node
+# lab dependencies (pinned with nonoka.io/pool=infra) and is also app-eligible so
+# draining a worker still leaves enough schedulable nodes for DoNotSchedule
+# topology spread. The kind default CNI is disabled because Calico is installed
+# by scripts/k8s-up.sh; 192.168.0.0/16 matches Calico's default IPPool.
+#
+# This is a developer/lab cluster only: one Docker host, no multi-AZ, no durable
+# storage. It proves application-level behaviour, not production capacity.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+  podSubnet: 192.168.0.0/16
+nodes:
+  - role: control-plane
+    labels:
+      nonoka.io/pool: infra
+      nonoka.io/app: "true"
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 18000
+        protocol: TCP
+  - role: worker
+    labels:
+      nonoka.io/app: "true"
+  - role: worker
+    labels:
+      nonoka.io/app: "true"
+  - role: worker
+    labels:
+      nonoka.io/app: "true"

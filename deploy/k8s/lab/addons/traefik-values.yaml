@@ -1,0 +1,42 @@
+# Traefik values for the kind HA lab.
+#
+# ingress-nginx is EOL, so the lab uses Traefik as a current ingress controller.
+# The NodePort is mapped to host 18000 by deploy/k8s/kind/cluster-ha.yaml.
+deployment:
+  replicas: 2
+  minReadySeconds: 5
+
+image:
+  repository: traefik
+  tag: v3.8.0
+  pullPolicy: IfNotPresent
+
+service:
+  spec:
+    type: NodePort
+
+ports:
+  web:
+    port: 8000
+    nodePort: 30080
+    expose:
+      default: true
+    exposedPort: 80
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
+        writeTimeout: 0s
+        idleTimeout: 0s
+  websecure:
+    enabled: false
+
+providers:
+  kubernetesIngress:
+    enabled: true
+
+ingressClass:
+  enabled: true
+  name: traefik
+
+log:
+  level: INFO

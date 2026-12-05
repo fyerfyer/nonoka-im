@@ -395,7 +395,9 @@ assert_contains "$TMP_DIR/values-ha-lab.yaml" 'bcrypt_cost: 4' "values-ha-lab lo
 assert_contains "$TMP_DIR/values-ha-lab.yaml" 'login_ip_per_minute: 100000' "values-ha-lab raises auth rate limits"
 assert_count "$TMP_DIR/values-ha-lab.yaml" '^      enabled: false$' 3 "values-ha-lab disables search for gateway/msgworker/agent-worker"
 assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: PodDisruptionBudget$' 4 "values-ha-lab renders four PDBs"
-assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: HorizontalPodAutoscaler$' 4 "values-ha-lab renders four HPAs"
+# The lab scales gateway/msgworker with HPA; agent/bot stay at fixed replicas
+# so the agent fault drills have a stable pair of workers to kill.
+assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: HorizontalPodAutoscaler$' 2 "values-ha-lab renders two HPAs"
 assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: NetworkPolicy$' 5 "values-ha-lab renders four component policies plus migrate"
 
 extract_doc "$TMP_DIR/values-kind.yaml" Service "$PREFIX-gateway" "$TMP_DIR/kind-gateway-service.yaml"

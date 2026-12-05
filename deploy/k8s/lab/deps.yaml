@@ -49,6 +49,10 @@ spec:
         app.kubernetes.io/name: postgres
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      # Keep the DEV/LAB dependency data on the control-plane so draining an app
+      # worker does not destroy the emptyDir-backed datastore.
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: postgres
           image: postgres:15-alpine
@@ -126,6 +130,8 @@ spec:
         app.kubernetes.io/name: redis
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: redis
           image: redis:7-alpine
@@ -214,6 +220,8 @@ spec:
         app.kubernetes.io/name: mongo
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: mongo
           image: mongo:7
@@ -278,6 +286,8 @@ spec:
         app.kubernetes.io/component: replica-set-init
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       restartPolicy: OnFailure
       containers:
         - name: init
@@ -355,6 +365,8 @@ spec:
         app.kubernetes.io/name: kafka
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: kafka
           image: apache/kafka:3.8.1
@@ -471,6 +483,8 @@ spec:
         app.kubernetes.io/name: openfga
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: openfga
           image: openfga/openfga:v1.8.0

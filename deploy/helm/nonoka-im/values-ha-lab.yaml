@@ -102,8 +102,8 @@ gateway:
           - type: Pods
             value: 1
             periodSeconds: 30
-  preStopSleepSeconds: 3
-  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 60
   resources:
     requests:
       cpu: 100m
@@ -114,7 +114,7 @@ gateway:
 
 msgworker:
   enabled: true
-  replicas: 2
+  replicas: 3
   topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname
@@ -126,8 +126,8 @@ msgworker:
     unhealthyPodEvictionPolicy: AlwaysAllow
   hpa:
     enabled: true
-    minReplicas: 2
-    maxReplicas: 4
+    minReplicas: 3
+    maxReplicas: 6
     targetCPUUtilizationPercentage: 60
     behavior:
       scaleUp:
@@ -144,8 +144,8 @@ msgworker:
           - type: Pods
             value: 1
             periodSeconds: 30
-  preStopSleepSeconds: 2
-  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
   resources:
     requests:
       cpu: 100m
@@ -164,7 +164,7 @@ agentWorker:
       minDomains: 2
   fakeRuntime:
     enabled: true
-    delay: 150ms
+    delay: 2s
   kafka:
     # topic defaults to data.kafka.agentEventsTopic; this worker owns broker
     # topic creation in the lab.
@@ -179,12 +179,16 @@ agentWorker:
     maxUnavailable: 1
     unhealthyPodEvictionPolicy: AlwaysAllow
   hpa:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 4
-    targetCPUUtilizationPercentage: 70
-  preStopSleepSeconds: 2
-  terminationGracePeriodSeconds: 30
+    enabled: false
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
+  extraEnv:
+    - name: AGENT_SHUTDOWN_GRACE
+      value: "10s"
+    - name: AGENT_TERMINAL_EVENT_RECONCILE_INTERVAL
+      value: "5s"
+    - name: AGENT_REPLY_RECONCILE_INTERVAL
+      value: "2s"
   resources:
     requests:
       cpu: 100m
@@ -209,12 +213,9 @@ botWorker:
     maxUnavailable: 1
     unhealthyPodEvictionPolicy: AlwaysAllow
   hpa:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 4
-    targetCPUUtilizationPercentage: 70
-  preStopSleepSeconds: 2
-  terminationGracePeriodSeconds: 30
+    enabled: false
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
   resources:
     requests:
       cpu: 50m
@@ -228,15 +229,19 @@ networkPolicy:
   ingressNamespace: ""
   ingressController:
     namespace: traefik
-    podSelector: {}
+    podSelector:
+      app.kubernetes.io/name: traefik
   monitoring:
     namespace: monitoring
     podSelector: {}
   # Kind's docker network and pod CIDR. Adjust when the lab host uses different
   # ranges or when the CNI enforces probe traffic.
   probeCIDRs:
-    - 172.18.0.0/16
-    - 10.244.0.0/16
+    # Kind host/docker network (172.16.0.0/12 covers the common 172.18-31
+    # ranges) and the pod network used by Calico in cluster-ha.yaml.
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 10.0.0.0/8
   gatewayPublicCIDRs: []
   egress:
     allowAllEgress: false
@@ -294,5 +299,12 @@ config:
     search:
       enabled: false
   agentWorker:
+    agent_worker:
+      run_timeout: 10s
+      lease: 15s
+      heartbeat: 3s
+      sweep_interval: 2s
+      queued_poll: 0.1s
+      max_attempts: 10
     search:
       enabled: false
