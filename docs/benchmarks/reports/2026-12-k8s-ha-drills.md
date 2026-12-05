@@ -127,7 +127,7 @@
 
 1. **NetworkPolicy `podSelector` 形状**：模板把 bare label map 直接放到 `NetworkPolicyPeer.podSelector`，API server 会静默丢弃成 `{}`，等于放行所有 Pod。chart 现在统一用 `nonoka.labelSelector` 包装成 `matchLabels`；chart assertion 增加 bare-map 用例外。
 2. **Kafka topic 并发创建**：多副本 msgworker 同时启动时可能看到 `topic ... is still missing after concurrent create` 并 FATAL。`internal/kafka` 现在在并发 create 后按 metadata propagation 重试最多约 9s，仍失败才报错。
-3. **partition reader 无界等待**：broker/CNI 黑洞时，kafka-go 的 `ApiVersions` / metadata / offset lookup 没有显式 deadline，partition reader 会永久卡在 `Read`，但 consumer-group heartbeat 仍让 group 保持 Stable。consumer 和 DLQ replayer 现在使用带默认 read deadline 的 Kafka dialer（`read_timeout`，默认 10s）；broker 恢复后会自动重连，不再需要重启 Pod。
+3. **partition reader 无界等待**：broker/CNI 黑洞时，kafka-go 的 `ApiVersions` / metadata / offset lookup 没有显式 deadline，partition reader 会永久卡在 `Read`，但 consumer-group heartbeat 仍让 group 保持 Stable。consumer 和 DLQ replayer 现在使用带默认 read deadline 的 Kafka dialer（`read_timeout`，默认 10s），socket 不会无限挂起；但**这不增加 broker/Mongo 的吞吐**。在默认 `group-100` / `agent-32` 的过载 run 中仍观察到 residual lag 和需要重启 msgworker 才能恢复，说明容量上限仍然存在，不能用 read deadline 当成容量修复。
 4. **Kafka lab 资源**：单 broker 的 old readiness probe 每 10s 启动一个 JVM 与 broker 抢 CPU，且 CPU limit 1 导致 broker 长时间 100% CPU，`kafka-consumer-groups` 都会超时。lab 现在使用 TCP readiness probe，CPU limit 2；这是 lab 修复，不是生产容量结论。
 5. **Fake Agent runtime 的 provider key**：`AGENT_FAKE_RUNTIME=1` 时 model catalog 仍会解析 `key_ref`；现在 fake runtime 允许缺失 key，lab Secret 不再需要占位 `DEEPSEEK_API_KEY`。真实 runtime 仍然 fail closed。
 6. **Gateway drill gate**：gateway 故障也必须要求 Kafka Stable/lag 0 和 DLQ delta 0；缺失/超时的 Kafka 查询会显示 `state=unknown` 并 fail，不再复用上一次的 lag。
