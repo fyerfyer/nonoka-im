@@ -207,6 +207,14 @@ else
   failed "SCENARIOS=all dry run exits 0" "rc=$LAST_RC
 $(cat "$ERR")"
 fi
+# Group mode must explicitly pass the WebSocket endpoint; -base-url only covers
+# HTTP login/setup, and the raw client otherwise defaults to localhost:8000.
+if awk '/^run_group_scenario\(\)/,/^}/' "$BENCH" | grep -F -- '-gateways "$WS_URL"' >/dev/null; then
+  pass "group scenario passes -gateways"
+else
+  failed "group scenario passes -gateways"
+fi
+
 for scenario in smoke p2p-300 group-100 group-1000 ack-50k reconnect-storm agent-32; do
   assert_contains "SCENARIOS=all includes $scenario" "$OUT" "$scenario"
 done

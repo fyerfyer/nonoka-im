@@ -271,10 +271,16 @@ networkPolicy:
     httpsPort: 443
 
 config:
+  # The lab Postgres uses the default 100-connection ceiling. Keep each app
+  # pool small; otherwise six msgworkers plus agent/bot idle pools exhaust
+  # Postgres and Agent runs fail with connection timeouts.
   gateway:
     data:
       kafka:
         partitions: 12
+      database:
+        max_open_conns: 50
+        max_idle_conns: 5
     search:
       enabled: false
     auth:
@@ -302,9 +308,16 @@ config:
     data:
       kafka:
         partitions: 12
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5
     search:
       enabled: false
   agentWorker:
+    data:
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5
     agent_worker:
       run_timeout: 10s
       lease: 15s
@@ -314,3 +327,8 @@ config:
       max_attempts: 10
     search:
       enabled: false
+  botWorker:
+    data:
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5

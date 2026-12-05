@@ -113,7 +113,7 @@ setup/                           token / group / agent setup 日志
 
 ## 6. 新增 curated report
 
-1. 先完成一次真实运行，确认 `summary.json` 没有 `fail`；如果只是 `incomplete`，在报告里逐条说明哪些 gate skipped、为什么。
+1. 先完成一次真实运行。`summary.json` 有 `fail` 时不要隐藏；先判断是应用回归还是 lab 容量上限，并在报告里给出独立复跑或可持续速率证据。只有 `incomplete` 时逐条说明哪些 gate skipped、为什么。
 2. 复制 `docs/benchmarks/reports/2026-12-k8s-benchmark.md` 模板，改成实际日期和 topic。
 3. 从运行目录摘录 **同一份** 环境、场景表、gate 和 percentile，附上原始目录/commit；不要手写未出现在报告里的数字。
 4. 在 [README.md](README.md) 的报告索引中登记，并写明 kind 单宿主限制。

@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Multi-node kind lab: 1 control-plane + 3 workers, Calico NetworkPolicy, metrics-server HPA, Traefik ingress, dependencies pinned to the control-plane, and `values-ha-lab.yaml` with PDB/HPA/fast Agent drill settings.
 - New HA drills: Eviction-API PDB, node drain, rollout, HPA scale up/down, ingress failover, NetworkPolicy connectivity, topology spread, and Agent graceful/SIGKILL/sweeper drills with DB/Mongo/Kafka gates.
 - New `scripts/k8s-bench.sh` K8s deployment regression harness (P2P/group/reconnect/agent) and opt-in `test/k8se2e`; kind remains a single-host lab, not a production capacity claim.
+- HA closure hardening: NetworkPolicy peers normalize bare `podSelector` maps to `matchLabels`; Kafka topic creation retries metadata propagation across replicas; Kafka readers apply a default `read_timeout` so a broker/CNI blackhole cannot hang a partition reader forever; fake Agent runtime resolves the catalog model without requiring a provider key; gateway fault drills also gate Kafka Stable/lag 0 and DLQ delta 0; rollout gates `availableReplicas >= desired` instead of treating a maxSurge Pending pod as a capacity loss; the lab Kafka readiness probe is TCP and its CPU limit is 2, and msgworker HPA uses a 200m request so idle polling cannot pin it at max.
+- The multi-node HA drill results are recorded in `docs/benchmarks/reports/2026-12-k8s-ha-drills.md`; the K8s bench results are in `docs/benchmarks/reports/2026-12-k8s-benchmark.md`.
 
 ### Release hardening (2026-12)
 

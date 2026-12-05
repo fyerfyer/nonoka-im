@@ -42,7 +42,7 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 | [reports/2026-12-agent-replica-matrix.md](reports/2026-12-agent-replica-matrix.md) | 干净的 2/4/8 agent-worker replica matrix；pre/post lag、queue-drain gate、counter-only delta、64 partitions。32 users @0.5 msg/s（16 offered/s）低于饱和，适合看延迟/隔离，不是容量上限。 |
 | [reports/2026-12-k8s-fault-drills.md](reports/2026-12-k8s-fault-drills.md) | kind 单节点 app-HA lab 的 gateway/msgworker Pod kill drill；ACK、Mongo 持久化、Kafka lag/DLQ 和浏览器重连证据，不是生产 HA 容量结论。 |
 | [reports/2026-12-k8s-ha-drills.md](reports/2026-12-k8s-ha-drills.md) | 1 CP + 3 workers kind lab 的 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent 演练；应用层 HA 行为，不是生产容量。 |
-| [reports/2026-12-k8s-benchmark.md](reports/2026-12-k8s-benchmark.md) | 模板，**尚未运行/没有结果**；真实 kind HA 运行后填写场景表、gate 和原始目录。方法见 [k8s-benchmark.md](k8s-benchmark.md)。 |
+| [reports/2026-12-k8s-benchmark.md](reports/2026-12-k8s-benchmark.md) | kind HA lab 的真实回归 run：smoke/p2p/reconnect 通过；默认 group-100 1.0 与 agent-32 0.5 超过单宿主容量，0.5 / 0.1 的可持续区间通过；不是生产容量。 |
 | `test/loadtest/reports/` | 原始 JSON/CSV、`summary.md`、metrics/profile snapshots。文件内嵌环境信息；比较前先读。 |
 | [../archive/performance-report-2026-06.md](../archive/performance-report-2026-06.md) | 2026-06 单节点 baseline；已被 2026-11 报告取代，只作历史背景。 |
 | [../archive/agent-concurrency-2026-12.md](../archive/agent-concurrency-2026-12.md) | 历史 Agent queue/concurrency probe notes。 |

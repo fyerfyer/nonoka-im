@@ -1,7 +1,6 @@
 # Lab addons (DEV/LAB ONLY)
 
-These manifests are installed by `scripts/k8s-up.sh` for the multi-node kind
-lab. They are not part of the production Helm chart.
+These manifests are installed by `scripts/k8s-up.sh` for the multi-node kind lab. They are not part of the production Helm chart.
 
 | File | Purpose | Notes |
 | --- | --- | --- |
@@ -21,6 +20,4 @@ traefik:v3.8.0
 nicolaka/netshoot:latest
 ```
 
-Do not use these lab manifests in production. Production should use a managed
-CNI or a supported operator, a production metrics pipeline, and a supported
-ingress/Gateway API controller.
+Do not use these lab manifests in production. Production should use a managed CNI or a supported operator, a production metrics pipeline, and a supported ingress/Gateway API controller.

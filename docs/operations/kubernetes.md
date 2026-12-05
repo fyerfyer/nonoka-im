@@ -339,8 +339,9 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 3. 约 30s 后，记录所有 gateway Pod 的 `/metrics` 快照，直接删除一个 gateway Pod；要求 Deployment 至少有 2 个 Ready 副本，否则脚本拒绝运行。
 4. 等待被删 Pod 消失、Deployment 回到期望副本数并全部 Ready；统计恢复耗时。
 5. 等 loadtest 完成，等待 Kafka consumer group Stable 且 lag 0，读取 Mongo 中自 load 开始时间后创建的 `messages` / `inboxes` / `mention_inboxes` 文档数。
-6. 解析 loadtest JSON，要求 `reconnects > 0`、`total_acked / total_sent >= 0.99`、Mongo 文档数 `>= total_acked`。
-7. 若 `/metrics` 可达，比较故障前后仍在运行的 gateway Pod 的 `nonoka_gateway_shutdown_timeout_total`；任何存活 Pod 的计数增长都失败。被删除 Pod 的 before 计数会随 Pod 消失，脚本不会伪造它的 after 值。
+6. 等 Kafka consumer group 回到 Stable/lag 0，要求 `im-messages-dlq` end-offset delta 为 0；gateway 故障也不允许把消息送进 DLQ。
+7. 解析 loadtest JSON，要求 `reconnects > 0`、`total_acked / total_sent >= 0.99`、Mongo 文档数 `>= total_acked`。
+8. 若 `/metrics` 可达，比较故障前后仍在运行的 gateway Pod 的 `nonoka_gateway_shutdown_timeout_total`；任何存活 Pod 的计数增长都失败。被删除 Pod 的 before 计数会随 Pod 消失，脚本不会伪造它的 after 值。
 
 期望证据和失败解释：
 
@@ -349,6 +350,8 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 | `reconnects > 0` | 被删 gateway 上的 SDK 连接确实断开并重连到另一个 Pod；为 0 说明故障没打中连接、Service 只有一个后端，或客户端没有自动重连。 |
 | ACK ratio ≥ 99% | 删除期间已接受的 publish 基本都收到了 Kafka ACK；比例低通常表示客户端在故障窗口写了已断开的 socket，或 gateway 在 close 前丢帧。 |
 | Mongo docs ≥ ACKed | 已 ACK 的消息最终持久化；低于 ACKed 说明 Kafka 消费/Mongo 写入或 lag 等待有问题。P2P 每个消息写两个 inbox 副本，所以 inbox 文档数通常是 ACKed 的约 2 倍。 |
+| Kafka Stable/lag 0 | gateway 故障不应让消费停摆；lag 不归零要查 msgworker，而不是只重启 gateway。 |
+| DLQ delta 0 | 已 ACK 的消息不应在消费侧变成 poison；DLQ 增长按失败处理。 |
 | shutdown_timeout 不增长 | 25s drain 足够；增长说明有连接/handler 超时，需要查客户端关闭、Redis 清理和长 handler。 |
 
 常见失败：`reconnects=0` 先确认 `kubectl get pods -l app.kubernetes.io/component=gateway` 有两个 Ready Pod，且 `WS_URL` 指向 Service NodePort 而不是某个 Pod；ACK 低但 Mongo 正常时看 loadtest.log 的 send/connect failures；Mongo 低但 lag 0 时看 msgworker 日志和 DLQ。
@@ -418,15 +421,15 @@ make k8s-ha-drill          # 全部
 ```
 
 | mode | 关键动作与门槛 |
-| --- | --- |
+| --- | --- | --- |
 | `pdb` | 用 Eviction API 驱逐第一个 gateway Pod；等 PDB `disruptionsAllowed=0` 后驱逐第二个，必须收到 429；恢复后 budget 回到 ≥1。 |
 | `drain` | SDK load 中 drain 一个 worker（依赖固定在 CP）；要求 drain 成功、gateway reconnects >0、ACK ≥99%、Mongo ≥ ACKed、Kafka lag 0、`shutdown_timeout_total` 不增长；uncordon 后所有 Deployment 恢复。 |
-| `rollout` | load 中 `kubectl rollout restart` gateway/msgworker/agent；每秒采样 `status.unavailableReplicas`，必须始终为 0；无 Failed Pod；load 门槛同上。 |
-| `hpa` | 先跑高用户 SDK load，`HPA_CPU_STRESS=1` 时在 gateway/msgworker Pod 内跑有限时长 CPU burner，确保 metrics-server 能触发 scale-up；停止后按 5s 采样 replica，要求每次最多 -1、不低于 `minReplicas`、最终回到 min。 |
+| `rollout` | 先把 gateway/msgworker HPA 冻结在当前副本数（避免 HPA scale-up 干扰），再在 load 中 `kubectl rollout restart` gateway/msgworker/agent；每秒采样 desired/available/ready/unavailable，要求 `availableReplicas` 始终不低于 desired（`maxSurge` 的 Pending Pod 会计入 `unavailableReplicas`，不能简单要求为 0），额外 unavailable ≤ maxSurge，无 Failed Pod；load 门槛同上；结束后恢复 HPA。 |
+| `hpa` | 先等待 gateway/msgworker 回到 `minReplicas`（否则前一个 drill 的残留副本会伪造 scale-up），再跑高用户 SDK load；`HPA_CPU_STRESS=1` 时在 gateway/msgworker Pod 内跑有限时长 CPU burner，确保 metrics-server 能触发 scale-up；停止后按 5s 采样 replica，要求每次最多 -1、不低于 `minReplicas`、最终回到 min。 |
 | `ingress` | 通过宿主 18000/Traefik 跑 SDK load，`rollout restart` Traefik；要求 reconnects >0、ACK ≥99%、Mongo ≥ ACKed、Kafka lag 0。 |
 | `netpol` | 在 `nonoka`、`default`、`monitoring` 和 `traefik` 创建 netshoot Pod；用 `nc -z -w 3` 验证 release namespace 和 monitoring 允许、default 拒绝、traefik namespace 中非 Traefik Pod 拒绝；同时要求 kubelet probes 仍健康。CNI 不是 Calico/Cilium 时直接失败。 |
 | `topology` | 统计 gateway/msgworker/agent/bot 在 `nonoka.io/app=true` 节点上的 Running Pod 数，要求 max-min ≤1；同时检查 Deployment 有 topologySpreadConstraints 且无 Pending Pod。 |
-| `agent` | 调用 `scripts/k8s-fault.sh agent` 跑 D1/D2，并保留 `fault/agent-d1|d2/summary.*`。 |
+| `agent` | 调用 `scripts/k8s-fault.sh agent` 跑 D1/D2，并保留 `fault/agent-d1 | d2/summary.\*`。 |
 
 HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s`、`HPA_BURN_SECONDS=75`。kind 是单 Docker host，CPU burner 只是为了让 HPA 控制器在有限时间内可观测，不是容量结论；设置 `HPA_CPU_STRESS=0` 可以只靠真实 load，但 CPU 不够时 scale-up gate 会失败，而不是伪造通过。
 
@@ -443,10 +446,10 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 - `k8s-up.sh` 在 kind 创建/镜像导入期间可能遇到 kube-controller-manager 因 liveness/leader 选举进入 CrashLoopBackOff；脚本会重建 static pod，必要时重启 control-plane kubelet，并在 Calico Pod 实际 Ready 后继续，而不是把 `rollout status` 超时当成失败。
 - 复用 dirty lab 时，脚本会先删除 `agent-quota-*` 的重复 `messages`/`inboxes`/`mention_inboxes` 文档；如果 Mongo 中已有不可修复的索引冲突，仍然建议 `make k8s-down` 后从空 Mongo 重建。
 - force-delete 的 Pod 可能留下半开 PostgreSQL 连接；lab 的 Postgres 设置 `idle_in_transaction_session_timeout=30s`、`idle_session_timeout=10min` 和 TCP keepalive 来回收。生产环境也应配置这些参数或连接池探活，否则 orphan session 可能长期持有 advisory lock。
-- Agent fake runtime 仍会解析 model KeyRef；lab Secret 因此注入一个占位 `DEEPSEEK_API_KEY`（fake runtime 不会发起 provider 请求）。这是 app 侧耦合，不是真实密钥。
+- Agent fake runtime 仍会校验 model catalog（enabled/curated/base URL），但不再要求 provider key；`AGENT_FAKE_RUNTIME=1` 时缺失的 `key_ref` 解析为空密钥，因此 lab Secret 不需要放置占位 `DEEPSEEK_API_KEY`。真实 runtime 仍然 fail closed。
 - 单宿主 kind lab 上，Agent D2 的 560 个 run 在 180s 默认 drain deadline 附近波动；本次一次默认运行在 180s 时还剩 14 个 run，约 20s 后全部完成。需要稳定门禁时可用 `AGENT_DRAIN_TIMEOUT=300 ./scripts/k8s-fault.sh agent d2`，脚本默认仍保持 180s。
-- msgworker drill 暴露了一个真实消费者停滞：某些 partition 的 consumer 在 fallback push receipt 到离线用户后不再推进 offset，Kafka lag 冻结；重启对应 msgworker Pod 后 lag 立即归零。drill 不会把这种失败当 pass，报告目录保留 `summary.json`/日志。
-- 多副本 msgworker 同时启动时曾出现 `kafka topic shape check failed ... still missing after concurrent create` 的 FATAL 并重启一次；这是 ensureTopics 并发创建竞态，建议应用侧用 leader/重试处理。
+- 单 broker lab 在旧配置下（CPU limit 1 + 每 10s 启动 JVM 的 exec readiness probe）会长时间打满 CPU，consumer group 命令超时，partition reader 卡在 kafka-go 无 deadline 的 metadata/offset 读取；drill 会以 `state=unknown lag=...` 失败。lab 现在改用 TCP probe 和 2 CPU limit；`internal/kafka` 同时给 Reader 的底层连接加默认 `read_timeout`，broker 恢复后 partition reader 会超时重试并自动恢复，不需要重启 msgworker Pod。
+- 多副本 msgworker 同时启动时曾出现 `kafka topic shape check failed ... still missing after concurrent create` 的 FATAL；`internal/kafka` 现在会在并发创建后重试 metadata 最多约 9s，仍失败的 topic 才进入 FATAL。若仍看到该错误，优先检查 broker metadata 传播和 `KAFKA_ENSURE_TOPICS` 的权限。
 - `scripts/k8s-fault.sh` 的 Mongo 持久化计数包含 `messages`、`inboxes` 和 `mention_inboxes`；P2P 的一次 send 通常产生多个文档，所以门槛是 `docs >= ACKed`，不是精确相等。
 - 删除 gateway Pod 后，旧 WebSocket 连接会收到 1001 close frame；客户端必须启用自动重连。当前 SDK loadtest 的 `reconnects` 统计包含自动重连和 forced reconnect storm。
 
@@ -467,6 +470,7 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 
 - 部署拓扑、Compose 和 secrets：[deployment.md](deployment.md)
 - Kubernetes 部署回归与 K8s bench：[k8s-benchmark.md](../benchmarks/k8s-benchmark.md)
+- 多节点 HA drill 结果：[2026-12-k8s-ha-drills.md](../benchmarks/reports/2026-12-k8s-ha-drills.md)
 - 探针、metrics、日志和告警：[observability.md](observability.md)
 - 启动/Kafka/Mongo/Agent 常见问题：[troubleshooting.md](troubleshooting.md)
 - Kafka HA / broker fault drill：[KAFKA_HA.md](../../deploy/compose/KAFKA_HA.md)

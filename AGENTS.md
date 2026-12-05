@@ -114,7 +114,7 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `make build` — 构建生产二进制到 `bin/`。
 - `make tools` — 构建开发/压测工具到 `bin/`。
 - `make docs-format` / `make docs-check` — 格式化/检查 Markdown。
-- `make k8s-lint` / `make k8s-chart-test` — 所有 profile 的 helm lint/template + 128 项 chart 断言；需要 Helm v3。
+- `make k8s-lint` / `make k8s-chart-test` — 所有 profile 的 helm lint/template + 131 项 chart 断言；需要 Helm v3。
 - `make k8s-up` / `make k8s-down` — 1 control-plane + 3 workers 的 kind HA lab（Calico + metrics-server + Traefik）；`make k8s-kind-up` 是单节点快速 lab 的别名。
 - `make k8s-fault-gateway` / `k8s-fault-msgworker` / `k8s-fault-agent` — SDK/Agent 负载下的 Pod kill、sweeper、持久化和重复回复 gate。
 - `make k8s-drill-pdb` / `drain` / `rollout` / `hpa` / `ingress` / `netpol` / `topology` / `k8s-ha-drill` — 多节点 HA 行为演练。

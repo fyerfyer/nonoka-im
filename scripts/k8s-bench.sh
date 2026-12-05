@@ -1525,6 +1525,7 @@ run_group_scenario() {
       -group-topic "$topic" \
       -tokens-file "$tokens" \
       -base-url "$BASE_URL" \
+      -gateways "$WS_URL" \
       -msg-rate "$SC_RATE" \
       -msg-size "$MSG_SIZE" \
       -duration "$SC_DURATION" \
