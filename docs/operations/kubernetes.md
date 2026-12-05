@@ -1,6 +1,6 @@
 # Kubernetes 与 HA lab
 
-本文描述 nonoka-im 的 Kubernetes/Helm 部署、kind app-HA lab、gateway/msgworker fault drill 和常用 runbook。目标是验证“应用层 HA”：多 gateway 连接排空、msgworker 扩缩容、Kafka consumer group 恢复、迁移顺序和探针语义。
+本文描述 nonoka-im 的 Kubernetes/Helm 部署、multi-node kind HA lab、gateway/msgworker/agent fault drill、PDB/drain/rollout/HPA/Ingress/NetworkPolicy/topology drill 和常用 runbook。目标是验证“应用层 HA”：多 gateway 连接排空、msgworker 扩缩容、Kafka consumer group 恢复、Agent lease/sweeper、迁移顺序和探针语义。
 
 本文**不**把 Kubernetes 变成生产平台方案。chart 只管理 nonoka-im 应用进程；PostgreSQL、Redis、MongoDB、Kafka、OpenFGA 由外部提供。kind lab 使用单节点、emptyDir、明文连接，只是开发/实验环境，不是高可用或持久化方案。
 
@@ -167,9 +167,55 @@ chart 支持 `networkPolicy.enabled`，默认关闭。开启后，模板允许�
 
 kind 的默认 CNI（kindnet）不实现 NetworkPolicy。把 `networkPolicy.enabled=true` apply 到 kind 只能验证 YAML 能渲染，不能证明规则真的阻断流量；要验证隔离，使用 Calico/Cilium 之类的 CNI。反过来，kind 里“能连通”也不能说明生产 NetworkPolicy 配置正确。
 
-## 8. kind lab 快速开始
+## 8. HA kind lab（1 control-plane + 3 workers）
 
-前置工具：Docker、kind、kubectl、Helm v3、Go、openssl、jq。全部在 PATH 中；`make k8s-kind-up` 会在缺工具时直接报错。
+多节点 HA lab 的入口是 `scripts/k8s-up.sh`，默认 `MODE=ha`、`PROFILE=full`：
+
+```bash
+make k8s-up
+# 等价于
+./scripts/k8s-up.sh
+```
+
+前置工具：Docker、kind、kubectl、Helm v3、Go、openssl、curl、jq、base64、awk。脚本会先检查工具和 Docker daemon，缺少任何一个都会直接报错。
+
+HA lab 执行：
+
+1. 按 `deploy/k8s/kind/cluster-ha.yaml` 创建 `nonoka-ha` kind cluster（1 control-plane + 3 workers，`disableDefaultCNI`，pod subnet `192.168.0.0/16`，NodePort 30080 映射宿主 18000）。如果同名集群的节点数不是 4，或使用 kindnet 而不是 Calico，脚本会失败并提示显式删除，不会静默复用。
+2. 去掉 control-plane 的 `NoSchedule` taint，让 CP 同时承载 lab 依赖和应用。
+3. 从宿主预加载 `nonoka-im:dev`、PostgreSQL/Redis/MongoDB/Kafka/OpenFGA、Calico、metrics-server、Traefik v3.8.0 和 netshoot 镜像。
+4. 在等待节点 Ready 之前安装 `deploy/k8s/lab/addons/calico.yaml`，等待 `calico-node`/`calico-kube-controllers`，再等待 4 个节点 Ready。
+5. 安装 metrics-server（Aliyun 镜像、`--kubelet-insecure-tls`），等待 `metrics.k8s.io` APIService 和 `kubectl top nodes`。
+6. 用 Helm 从 vendored `traefik-43.1.0.tgz` 安装 Traefik（2 副本，`traefik` ingressClass，NodePort 30080）。
+7. apply `deploy/k8s/lab/deps.yaml`，重建 `mongo-rs-init` Job，等待五个依赖 Deployment 和 Job。
+8. 创建/复用 `nonoka-im-secrets`，生成 `AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET`；DSN/Mongo/Redis/OpenFGA token 使用 lab 固定值。
+9. 对 `svc/openfga` 做临时 port-forward（默认宿主 18080），调用 `cmd/authz-migrate model`，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
+10. `helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka -f values-ha-lab.yaml`，显式传 `existingSecret`、OpenFGA ID/API URL、镜像和 `gateway.publicUrl`。脚本不强制 gateway 副本数，使用 `values-ha-lab.yaml` 的 2/3/2/2 和 HPA 下限。
+11. 等待所有应用 Deployment available，检查 PDB/HPA/Ingress/NetworkPolicy 数量和 gateway `/healthz`、`/readyz`。
+
+成功后：
+
+```bash
+curl -fsS http://127.0.0.1:18000/healthz
+curl -fsS http://127.0.0.1:18000/readyz
+kubectl --context kind-nonoka-ha -n nonoka get nodes,pods,svc,pdb,hpa
+```
+
+可用覆盖：`MODE=single` 使用旧单节点 `cluster.yaml`；`PROFILE=im|im-bot|full` 控制启用组件；`CLUSTER_NAME`、`NAMESPACE`、`RELEASE`、`HOST_PORT`、`OPENFGA_LOCAL_PORT` 可改；`SKIP_BUILD=1` 复用已构建镜像；`SKIP_ADDONS=1` 复用已有 CNI/metrics-server/Traefik；`SKIP_IMAGE_LOAD=1` 跳过 kind load。
+
+重复运行是幂等的：复用集群、Secret、OpenFGA store/model 和 Helm release；不会把 gateway 重置到 1 副本。清理：
+
+```bash
+make k8s-down
+./scripts/k8s-down.sh --keep-cluster
+./scripts/k8s-down.sh --keep-namespace
+```
+
+`--keep-cluster` 保留 kind 节点和 addons，只卸载 release/namespace；默认删除整个 `nonoka-ha` 集群，Calico/metrics-server/Traefik 一并清除。
+
+## 9. Single-node quick lab
+
+`make k8s-kind-up` 是 `MODE=single` 的别名，仍使用 `deploy/k8s/kind/cluster.yaml` 和 kindnet：
 
 ```bash
 make k8s-kind-up
@@ -177,13 +223,13 @@ make k8s-kind-up
 
 脚本执行：
 
-1. 检查工具和 Docker daemon；已有 `nonoka` kind cluster 时复用，否则按 `deploy/k8s/kind/cluster.yaml` 创建单节点集群。
-2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image nonoka-im:dev`；同时把 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 依赖镜像从宿主 `kind load` 到节点，避免 kind 节点无法访问 Docker Hub。
+1. 检查工具和 Docker daemon；已有 `nonoka-ha`（或 `CLUSTER_NAME`）kind cluster 且节点数为 1 时复用，否则按 `deploy/k8s/kind/cluster.yaml` 创建单节点集群。若同名集群有 4 个节点，脚本会拒绝复用，请设置 `CLUSTER_NAME=nonoka` 或先运行 `make k8s-down`。
+2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image` 把应用和 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 依赖镜像从宿主加载到节点，避免 kind 节点无法访问 Docker Hub。
 3. 创建 `nonoka` namespace，apply `deploy/k8s/lab/deps.yaml`，等待五个 Deployment available 和 `mongo-rs-init` Job 完成。
 4. 生成/复用 `nonoka-im-secrets`：`AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET` 使用 `openssl rand -hex 32`；PostgreSQL/MongoDB DSN 和 OpenFGA token 使用 lab 固定值。
 5. 对 `svc/openfga` 做临时 port-forward，等待 `/healthz`，调用 `cmd/authz-migrate model`（携带 `OPENFGA_API_TOKEN`）写入授权模型，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
 6. `helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka -f values-kind.yaml`，注入 `existingSecret`、OpenFGA ID、NodePort 30080、镜像和 `gateway.publicUrl`。
-7. 等第一个 gateway Ready 后，把 gateway Deployment scale 到 2，等待 rollout 完成。
+7. 等待所有应用 Deployment available，打印 nodes/pods/services/PDB/HPA；`values-kind.yaml` 默认 2 个 gateway，脚本不会把副本重置为 1。
 
 成功后：
 
@@ -206,7 +252,7 @@ kubectl -n nonoka describe pod -l app.kubernetes.io/component=gateway
 kubectl -n nonoka exec deploy/mongo -- mongosh --quiet --eval 'rs.status().ok'
 ```
 
-重复运行 `make k8s-kind-up` 会复用集群、Secret 和 OpenFGA ID；Helm upgrade 会把 gateway 副本重置为 1，脚本随后再 scale 到 2。清理：
+重复运行 `make k8s-kind-up` 会复用集群、Secret 和 OpenFGA ID，并通过 Helm upgrade 保持 `values-kind.yaml` 的副本数。清理：
 
 ```bash
 make k8s-kind-down
@@ -216,21 +262,26 @@ make k8s-kind-down
 
 `--keep-cluster` 保留 kind 节点但删除 namespace；`--keep-namespace` 保留 namespace 和依赖（emptyDir 数据仍在 Pod 生命周期内），适合反复跑 Helm。`make k8s-kind-down` 默认全部删除。
 
-## 9. Fault drills
+## 10. Fault drills
 
-### 9.1 命令与选择器
+### 10.1 命令与选择器
 
 ```bash
 make k8s-fault-gateway
 make k8s-fault-msgworker
+make k8s-fault-agent
 
 # 等价于直接调用；可用环境变量覆盖默认值
 ./scripts/k8s-fault.sh gateway
 ./scripts/k8s-fault.sh msgworker
+./scripts/k8s-fault.sh agent        # D1 graceful + D2 SIGKILL
+./scripts/k8s-fault.sh agent d2     # 只跑 SIGKILL
 ./scripts/k8s-fault.sh all
 ```
 
-脚本默认 `CLUSTER_NAME=nonoka`、`KUBE_CONTEXT=kind-nonoka`、`NAMESPACE=nonoka`、`RELEASE=nonoka`、`BASE_URL=http://127.0.0.1:18000`、`WS_URL=ws://127.0.0.1:18000/ws`、`USERS=40`、`RATE=1`、`DURATION=120s`、`COOLDOWN=10s`、`FAULT_DELAY=30`。`FAULT_DELAY` 必须小于 `DURATION`，否则 load 已经结束才注入故障。若 kind 集群或 namespace 改名，同时设置 `CLUSTER_NAME`/`KUBE_CONTEXT`/`NAMESPACE`/`RELEASE`。
+脚本默认 `CLUSTER_NAME=nonoka-ha`、`KUBE_CONTEXT=kind-nonoka-ha`、`NAMESPACE=nonoka`、`RELEASE=nonoka`、`BASE_URL=http://127.0.0.1:18000`、`WS_URL=ws://127.0.0.1:18000/ws`、`USERS=40`、`RATE=1`、`DURATION=120s`、`COOLDOWN=10s`、`FAULT_DELAY=30`。`FAULT_DELAY` 必须小于 `DURATION`，否则 load 已经结束才注入故障。若集群或 namespace 改名，同时设置 `CLUSTER_NAME`/`KUBE_CONTEXT`/`NAMESPACE`/`RELEASE`。
+
+> `total_acked` 是 gateway 的 publish acceptance（HTTP/WS send 已被接受进入 outbox），不是客户端 notify ACK。持久化门槛始终是 MongoDB 文档数 `>= total_acked`。
 
 chart 的 selector 是：
 
@@ -243,7 +294,7 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 
 脚本输出到 `test/loadtest/reports/k8s-fault-<timestamp>/`（已被 `.gitignore` 忽略）：`gateway.json` 或 `msgworker.json`、`loadtest.log`、`tokens-<users>.csv`、`metrics/`、`summary.json`、`summary.md`。token 文件模式由 loadtest 设置为 0600。`all` 会在 `<timestamp>/gateway/` 和 `<timestamp>/msgworker/` 下分别写一份报告。
 
-### 9.2 gateway drill
+### 10.2 gateway drill
 
 流程：
 
@@ -266,7 +317,7 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 
 常见失败：`reconnects=0` 先确认 `kubectl get pods -l app.kubernetes.io/component=gateway` 有两个 Ready Pod，且 `WS_URL` 指向 Service NodePort 而不是某个 Pod；ACK 低但 Mongo 正常时看 loadtest.log 的 send/connect failures；Mongo 低但 lag 0 时看 msgworker 日志和 DLQ。
 
-### 9.3 msgworker drill
+### 10.3 msgworker drill
 
 流程：
 
@@ -283,7 +334,23 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 - DLQ 增长：说明消息在 `max_retries` 后仍失败；查 `im-messages-dlq` 的消息和 msgworker 日志。不要把 DLQ 非零解释成“故障转移成功”。
 - Mongo 少：如果 lag 已 0 且 DLQ 0，可能是 loadtest ACK 计数包含尚未提交的窗口或 Mongo 写入异常；查 `nonoka_msgworker_messages_processed_total` 和 Mongo 连接。
 
-### 9.4 使用 3-broker Kafka lab
+### 10.4 agent drill（D1 graceful / D2 SIGKILL）
+
+`./scripts/k8s-fault.sh agent` 先用 `cmd/agent-load` 的 `-setup-only -state-file` 创建用户/agent，再以 `-state-file` 启动长 cooldown 的 Agent load。默认 `AGENT_USERS=8`、`AGENT_HOT_AGENTS=0`（每用户一个 agent，避免多个用户共享 agent 时打满 per-agent daily-run quota）、`AGENT_RATE=1` msg/s/user。lab values 已把 `run_timeout=10s`、`lease=15s`、`heartbeat=3s`、`sweep_interval=2s`、`max_attempts=10`，fake runtime delay 2s，便于在几十秒内观察 lease/sweeper。
+
+D1 在 load 中正常 `kubectl delete pod`，预期在 preStop + `AGENT_SHUTDOWN_GRACE=10s` 内完成或释放运行，不留下过期 lease。D2 用 `--grace-period=0 --force` SIGKILL，预期 survivor 在 lease 过期后由 sweeper 接管：`agent_runs.attempts` 增长、`attempt_id` 变化、`nonoka_agent_worker_stale_runs_requeued_total` 增长。
+
+两类目标都检查：
+
+- 本窗口内 `agent_runs` 全部离开 `queued/running`，没有 `running` 且 `lease_until < now()`；
+- 完成的 run 最终有 `reply_msg_id`，`agent_turns` 每个 run 至多一条，Mongo 没有重复 `client_msg_id` 回复；
+- Agent Kafka consumer group Stable/lag 0，`agent-events-dlq` end offsets 不变；
+- load 的 `send_errors / sent <= 1%` 且有 completed run；
+- 每个 agent Pod 的 `/metrics` 快照保留在 `metrics/`，survivor 的 `sweeps_total`/`stale_runs_requeued_total` delta 写入 summary。
+
+D1/D2 分别输出到 `agent-d1/`、`agent-d2/`；`agent d1|d2` 可只跑其中一个。
+
+### 10.5 使用 3-broker Kafka lab
 
 kind lab 的 Kafka 是单 broker、RF=1，只能验证 msgworker 进程故障，不能验证 broker 故障。Kafka broker kill 继续使用 Compose 的 3-broker lab：
 
@@ -299,31 +366,59 @@ METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metric
 
 Kubernetes 里的 3-broker Kafka 应由 operator/托管服务提供；本仓库的 chart 不包含它。当前 `scripts/fault-kafka.sh` 的故障注入目标是 Docker 容器，不是 K8s Pod；不要把它直接当作 K8s broker drill 的结果。需要 K8s broker drill 时，用 operator 的 Pod kill/chaos 工具，同时复用同样的 lag/DLQ gate 和 load generator。
 
-## 10. 限制
+## 11. HA drills
 
-- kind lab 是单节点、单 broker、单 Mongo、单 OpenFGA、单 Redis；没有 multi-AZ、节点故障、磁盘故障或网络分区证明。
-- 所有 lab 依赖使用 emptyDir；Pod 重建会丢失 PostgreSQL/Mongo/Kafka 数据，OpenFGA memory 会丢失 store/model。
+`scripts/k8s-ha-drill.sh` 复用 `scripts/lib/k8s.sh` 的发现、Eviction、Kafka/Mongo/Postgres、metrics 和 summary helper。每个 mode 都写 `<OUT_DIR>/<mode>/summary.json`、`summary.md` 和原始证据；缺失测量不会被当成 pass。
+
+```bash
+make k8s-drill-pdb
+make k8s-drill-drain
+make k8s-drill-rollout
+make k8s-drill-hpa
+make k8s-drill-ingress
+make k8s-drill-netpol
+make k8s-drill-topology
+make k8s-ha-drill          # 全部
+```
+
+| mode | 关键动作与门槛 |
+| --- | --- |
+| `pdb` | 用 Eviction API 驱逐第一个 gateway Pod；等 PDB `disruptionsAllowed=0` 后驱逐第二个，必须收到 429；恢复后 budget 回到 ≥1。 |
+| `drain` | SDK load 中 drain 一个 worker（依赖固定在 CP）；要求 drain 成功、gateway reconnects >0、ACK ≥99%、Mongo ≥ ACKed、Kafka lag 0、`shutdown_timeout_total` 不增长；uncordon 后所有 Deployment 恢复。 |
+| `rollout` | load 中 `kubectl rollout restart` gateway/msgworker/agent；每秒采样 `status.unavailableReplicas`，必须始终为 0；无 Failed Pod；load 门槛同上。 |
+| `hpa` | 先跑高用户 SDK load，`HPA_CPU_STRESS=1` 时在 gateway/msgworker Pod 内跑有限时长 CPU burner，确保 metrics-server 能触发 scale-up；停止后按 5s 采样 replica，要求每次最多 -1、不低于 `minReplicas`、最终回到 min。 |
+| `ingress` | 通过宿主 18000/Traefik 跑 SDK load，`rollout restart` Traefik；要求 reconnects >0、ACK ≥99%、Mongo ≥ ACKed、Kafka lag 0。 |
+| `netpol` | 在 `nonoka`、`default`、`monitoring` 和 `traefik` 创建 netshoot Pod；用 `nc -z -w 3` 验证 release namespace 和 monitoring 允许、default 拒绝、traefik namespace 中非 Traefik Pod 拒绝；同时要求 kubelet probes 仍健康。CNI 不是 Calico/Cilium 时直接失败。 |
+| `topology` | 统计 gateway/msgworker/agent/bot 在 `nonoka.io/app=true` 节点上的 Running Pod 数，要求 max-min ≤1；同时检查 Deployment 有 topologySpreadConstraints 且无 Pending Pod。 |
+| `agent` | 调用 `scripts/k8s-fault.sh agent` 跑 D1/D2，并保留 `fault/agent-d1|d2/summary.*`。 |
+
+HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s`、`HPA_BURN_SECONDS=75`。kind 是单 Docker host，CPU burner 只是为了让 HPA 控制器在有限时间内可观测，不是容量结论；设置 `HPA_CPU_STRESS=0` 可以只靠真实 load，但 CPU 不够时 scale-up gate 会失败，而不是伪造通过。
+
+## 12. 限制
+
+- HA lab 仍是单 Docker host：1 control-plane + 3 worker 只证明调度、PDB、drain、rollout、HPA、Ingress 和 NetworkPolicy 的应用行为；没有 multi-AZ、独立节点故障、磁盘故障或网络分区证明。
+- 所有 lab 依赖使用 emptyDir 并固定在 control-plane；Pod 重建或 CP 故障会丢失 PostgreSQL/Mongo/Kafka 数据，OpenFGA memory 会丢失 store/model。
 - Kafka/Redis 的 TLS/SASL 尚未在 lab 中配置；chart 只透传连接参数，生产必须由依赖侧提供认证和加密。
-- HPA 默认 CPU 70% 只是起点；gateway 连接数和 msgworker lag 更接近真实容量，得用 custom metrics 或 KEDA。
-- PDB 不能保护 Deployment rollout、HPA scale-down 或直接 `kubectl delete pod`；不要把它当成应用层无损发布的唯一保障。
-- kind 默认 CNI 不执行 NetworkPolicy；在 kind 里验证隔离需要换 Calico/Cilium。
+- HPA 默认 CPU 70% 只是起点；gateway 连接数和 msgworker lag 更接近真实容量，得用 custom metrics 或 KEDA。HA drill 的 CPU burner 只用于触发控制器行为，不是容量结论。
+- PDB 不能保护 Deployment rollout、HPA scale-down 或直接 `kubectl delete pod`；不要把它当成应用层无损发布的唯一保障。drill 里 PDB 只通过 Eviction API 验证。
+- single-node `MODE=single` 使用 kindnet，不执行 NetworkPolicy；只有 Calico 的 HA lab 才能验证隔离。
 - `scripts/k8s-fault.sh` 的 Mongo 持久化计数包含 `messages`、`inboxes` 和 `mention_inboxes`；P2P 的一次 send 通常产生多个文档，所以门槛是 `docs >= ACKed`，不是精确相等。
 - 删除 gateway Pod 后，旧 WebSocket 连接会收到 1001 close frame；客户端必须启用自动重连。当前 SDK loadtest 的 `reconnects` 统计包含自动重连和 forced reconnect storm。
 
-## 11. Runbook：常见失败
+## 13. Runbook：常见失败
 
 | 症状 | 优先检查 | 处理 |
 | --- | --- | --- |
-| `ImagePullBackOff` | `kubectl -n nonoka describe pod ...` 的 Events；镜像名/tag；kind 是否 load 了本地镜像 | `docker build -t nonoka-im:dev .`、`kind load docker-image nonoka-im:dev --name nonoka`；确认 `image.pullPolicy=IfNotPresent`、`image.repository/tag` 与加载的镜像一致。 |
+| `ImagePullBackOff` | `kubectl -n nonoka describe pod ...` 的 Events；镜像名/tag；kind 是否 load 了本地镜像 | `docker build -t nonoka-im:dev .`、`kind load docker-image nonoka-im:dev --name nonoka-ha`；确认 `image.pullPolicy=IfNotPresent`、`image.repository/tag` 与加载的镜像一致。 |
 | migration hook 失败 | `kubectl -n nonoka logs job/nonoka-nonoka-im-migrate`；PostgreSQL Pod/Service；`POSTGRES_DSN` | 等 PostgreSQL ready，修正 DSN/网络策略，再 `helm upgrade`；不要把 `migration.enabled=false` 当作修复，除非迁移由另一个流程负责。 |
 | gateway 一直 not ready | `kubectl -n nonoka exec <pod> -- wget -qO- http://127.0.0.1:8000/readyz`；Redis Service；Secret | 修 Redis 连接、`REDIS_ADDR`/密码和 NetworkPolicy；drain 中的 503 是预期，不是故障。 |
 | Kafka lag 不下降 | msgworker Pod/readyz；`kafka-consumer-groups.sh --describe --group msgworker-group`；topic partitions | 修 msgworker 的 Kafka/PostgreSQL/Mongo 依赖；确认没有多个 consumer group 抢同一个 group；检查资源 limit 和节点压力。 |
 | DLQ 非零 | `im-messages-dlq` 内容；msgworker 错误日志；最近 schema/工具变化 | 把 DLQ 当作失败处理；修复后按 `deploy/compose/README.md` / `KAFKA_HA.md` 的 replay 流程处理，不要直接删 topic。 |
-| OpenFGA store/model mismatch | Secret 中的 store/model；OpenFGA Pod 是否重建；`OPENFGA_API_TOKEN` | memory lab 重建后旧 ID 失效，重新跑 `make k8s-kind-up` 触发检测和 bootstrap；生产固定 store/model、关闭 auto bootstrap，并确认 token 一致。 |
-| NodePort 18000 不通 | kind `extraPortMappings`、Service type/nodePort、Pod Ready | 修改 `deploy/k8s/kind/cluster.yaml` 后重建 cluster；确认 Service 是 NodePort 30080，且 `gateway.service.nodePort` 未被 Helm 重置。 |
+| OpenFGA store/model mismatch | Secret 中的 store/model；OpenFGA Pod 是否重建；`OPENFGA_API_TOKEN` | memory lab 重建后旧 ID 失效，重新跑 `make k8s-up`（或 `make k8s-kind-up`）触发检测和 bootstrap；生产固定 store/model、关闭 auto bootstrap，并确认 token 一致。 |
+| NodePort 18000 不通 | kind `extraPortMappings`、Service type/nodePort、Pod Ready | HA lab 修改 `deploy/k8s/kind/cluster-ha.yaml`；single lab 修改 `cluster.yaml`。确认 Traefik/Service 的 NodePort 30080 与宿主 18000 映射一致。 |
 | Pod 长时间 `Terminating` | `terminationGracePeriodSeconds`、preStop、finalizer、客户端是否响应 close | 等过 grace（默认 60s）；查 gateway drain 日志和 `shutdown_timeout_total`；不要用 `--force` 掩盖慢关闭问题。 |
 
-## 12. 相关文档
+## 14. 相关文档
 
 - 部署拓扑、Compose 和 secrets：[deployment.md](deployment.md)
 - 探针、metrics、日志和告警：[observability.md](observability.md)

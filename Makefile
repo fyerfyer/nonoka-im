@@ -236,15 +236,25 @@ k8s-lint: k8s-chart-test
 k8s-chart-test:
 	@K8S_CHART=$(K8S_CHART) HELM=$(HELM) ./scripts/k8s-chart-test.sh
 
+.PHONY: k8s-up
+# create the multi-node kind HA lab (Calico/metrics-server/Traefik + app)
+k8s-up:
+	@./scripts/k8s-up.sh $(ARGS)
+
+.PHONY: k8s-down
+# delete the HA lab (ARGS="--keep-cluster" or "--keep-namespace")
+k8s-down:
+	@./scripts/k8s-down.sh $(ARGS)
+
 .PHONY: k8s-kind-up
 # build/load the image and install the Helm chart on a single-node kind lab
 k8s-kind-up:
-	@./scripts/k8s-kind-up.sh
+	@MODE=single ./scripts/k8s-up.sh $(ARGS)
 
 .PHONY: k8s-kind-down
-# uninstall the kind lab (ARGS="--keep-cluster" or "--keep-namespace")
+# uninstall the single-node kind lab (kept as an alias for older docs)
 k8s-kind-down:
-	@./scripts/k8s-kind-down.sh $(ARGS)
+	@./scripts/k8s-down.sh $(ARGS)
 
 .PHONY: k8s-fault-gateway
 # kill one gateway pod under SDK load and gate reconnects/ACK/Mongo persistence
@@ -255,6 +265,56 @@ k8s-fault-gateway:
 # kill one msgworker pod under load and gate Kafka lag, Mongo persistence and DLQ
 k8s-fault-msgworker:
 	@./scripts/k8s-fault.sh msgworker $(ARGS)
+
+.PHONY: k8s-fault-agent
+# agent D1 graceful + D2 SIGKILL under agent load; gate drains/retries/replies
+k8s-fault-agent:
+	@./scripts/k8s-fault.sh agent $(ARGS)
+
+.PHONY: k8s-drill-pdb
+# Eviction API drill: first gateway eviction allowed, second denied by PDB
+k8s-drill-pdb:
+	@./scripts/k8s-ha-drill.sh pdb
+
+.PHONY: k8s-drill-drain
+# drain a worker node under SDK load and gate PDB/evictions/ACK/Mongo/Kafka
+k8s-drill-drain:
+	@./scripts/k8s-ha-drill.sh drain
+
+.PHONY: k8s-drill-rollout
+# rolling restart gateway/msgworker/agent under load; unavailableReplicas must stay 0
+k8s-drill-rollout:
+	@./scripts/k8s-ha-drill.sh rollout
+
+.PHONY: k8s-drill-hpa
+# drive gateway/msgworker HPA scale-up and require one-at-a-time scale-down
+k8s-drill-hpa:
+	@./scripts/k8s-ha-drill.sh hpa
+
+.PHONY: k8s-drill-ingress
+# roll Traefik under load through the Ingress and require reconnects + ACK
+k8s-drill-ingress:
+	@./scripts/k8s-ha-drill.sh ingress
+
+.PHONY: k8s-drill-netpol
+# verify allowed/denied NetworkPolicy paths with netshoot clients
+k8s-drill-netpol:
+	@./scripts/k8s-ha-drill.sh netpol
+
+.PHONY: k8s-drill-topology
+# assert max pod skew <= 1 across app nodes
+k8s-drill-topology:
+	@./scripts/k8s-ha-drill.sh topology
+
+.PHONY: k8s-ha-drill
+# run every HA drill (pdb/drain/rollout/hpa/ingress/netpol/topology/agent)
+k8s-ha-drill:
+	@./scripts/k8s-ha-drill.sh all $(ARGS)
+
+.PHONY: k8s-bench
+# run the K8s benchmark scenarios (implemented by scripts/k8s-bench.sh)
+k8s-bench:
+	@./scripts/k8s-bench.sh $(ARGS)
 
 
 .PHONY: demo
