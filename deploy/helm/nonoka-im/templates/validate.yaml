@@ -1,0 +1,65 @@
+{{- if and .Values.msgworker.enabled (not .Values.gateway.enabled) -}}
+{{- fail "msgworker.enabled=true requires gateway.enabled=true (msgworker resolves the gateway-grpc Service and HTTP fallback)" -}}
+{{- end -}}
+
+{{- if and (or .Values.agentWorker.enabled .Values.botWorker.enabled) (not .Values.msgworker.enabled) -}}
+{{- fail "agentWorker.enabled or botWorker.enabled requires msgworker.enabled=true (the worker consumes agent-events produced through msgworker)" -}}
+{{- end -}}
+
+{{- if and (not .Values.gateway.grpcService.enabled) (or .Values.msgworker.enabled .Values.agentWorker.enabled) -}}
+{{- fail "gateway.grpcService.enabled=false is not supported while msgworker.enabled or agentWorker.enabled is true; both need the headless gateway-grpc Service" -}}
+{{- end -}}
+
+{{- $components := list
+  (dict "name" "gateway" "config" .Values.gateway)
+  (dict "name" "msgworker" "config" .Values.msgworker)
+  (dict "name" "agentWorker" "config" .Values.agentWorker)
+  (dict "name" "botWorker" "config" .Values.botWorker)
+-}}
+{{- range $components -}}
+{{- if and .config.enabled .config.pdb.enabled -}}
+{{- $effective := int (include "nonoka.pdbEffectiveReplicas" (dict "config" .config)) -}}
+{{- if le $effective 1 -}}
+{{- fail (printf "%s.pdb.enabled=true requires effective replicas > 1 (replicas=%d, hpa.enabled=%t, hpa.minReplicas=%d); set replicas > 1 or enable HPA with minReplicas > 1" .name (int .config.replicas) .config.hpa.enabled (int .config.hpa.minReplicas)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .config.enabled .config.hpa.enabled (lt (int .config.hpa.maxReplicas) (int .config.hpa.minReplicas)) -}}
+{{- fail (printf "%s.hpa.maxReplicas (%d) must be greater than or equal to minReplicas (%d)" .name (int .config.hpa.maxReplicas) (int .config.hpa.minReplicas)) -}}
+{{- end -}}
+{{- end -}}
+
+{{- if .Values.gateway.ingress.enabled -}}
+{{- $hasHost := false -}}
+{{- range .Values.gateway.ingress.hosts -}}
+{{- if .host -}}
+{{- $hasHost = true -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not .Values.gateway.publicUrl) (not $hasHost) -}}
+{{- fail "gateway.ingress.enabled=true with hostless rules requires gateway.publicUrl (for example ws://127.0.0.1:18000/ws) so clients know where to connect" -}}
+{{- end -}}
+{{- end -}}
+
+{{- if and (eq .Values.nonokaEnv "production") .Values.openfga.autoBootstrap -}}
+{{- fail "openfga.autoBootstrap=true is not allowed with nonokaEnv=production; pin openfga.storeId and openfga.modelId instead" -}}
+{{- end -}}
+
+{{- if and .Values.agentWorker.kafka.topic (ne .Values.agentWorker.kafka.topic .Values.data.kafka.agentEventsTopic) -}}
+{{- fail (printf "agentWorker.kafka.topic=%q conflicts with data.kafka.agentEventsTopic=%q; leave agentWorker.kafka.topic empty or make them equal" .Values.agentWorker.kafka.topic .Values.data.kafka.agentEventsTopic) -}}
+{{- end -}}
+
+{{- if and .Values.botWorker.events.topic (ne .Values.botWorker.events.topic .Values.data.kafka.agentEventsTopic) -}}
+{{- fail (printf "botWorker.events.topic=%q conflicts with data.kafka.agentEventsTopic=%q; leave botWorker.events.topic empty or make them equal" .Values.botWorker.events.topic .Values.data.kafka.agentEventsTopic) -}}
+{{- end -}}
+
+{{- $allEnv := list -}}
+{{- $allEnv = concat $allEnv (default (list) .Values.extraEnv) -}}
+{{- $allEnv = concat $allEnv (default (list) .Values.gateway.extraEnv) -}}
+{{- $allEnv = concat $allEnv (default (list) .Values.msgworker.extraEnv) -}}
+{{- $allEnv = concat $allEnv (default (list) .Values.agentWorker.extraEnv) -}}
+{{- $allEnv = concat $allEnv (default (list) .Values.botWorker.extraEnv) -}}
+{{- range $allEnv -}}
+{{- if eq (default "" .name) "DB_MIGRATE" -}}
+{{- fail "DB_MIGRATE must not be set through extraEnv; the chart forces DB_MIGRATE=on for the migration Job and DB_MIGRATE=off for application Deployments" -}}
+{{- end -}}
+{{- end -}}

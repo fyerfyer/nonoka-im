@@ -1,3 +1,4 @@
+{{- if .Values.gateway.enabled -}}
 {{- $component := "gateway" -}}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
 {{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" $component) | fromYaml) -}}
@@ -52,6 +53,8 @@ metadata:
 spec:
   type: ClusterIP
   clusterIP: None
+  # Workers dial this Service as a fallback before the gateway pods are Ready.
+  publishNotReadyAddresses: true
   ports:
     - name: grpc
       port: {{ .Values.gateway.ports.grpc }}
@@ -60,4 +63,5 @@ spec:
       appProtocol: grpc
   selector:
     {{- toYaml $selector | nindent 4 }}
+{{- end }}
 {{- end }}

@@ -1,0 +1,18 @@
+# IM + external bot profile: gateway + msgworker + bot-worker. The Agent worker
+# stays disabled; msgworker still publishes agent-events because the bot worker
+# consumes mention/DM events from the same topic.
+#
+# The gateway still requires OpenFGA and AGENT_SECRET_KEY. Prefer a dedicated
+# BOT_SECRET_KEY so bot token sealing is independent from agent credentials.
+
+gateway:
+  enabled: true
+
+msgworker:
+  enabled: true
+
+agentWorker:
+  enabled: false
+
+botWorker:
+  enabled: true

@@ -1,11 +1,19 @@
-# HA-oriented overlay. It assumes external, production-grade dependencies and
-# a pre-created Secret named nonoka-im-secrets. Endpoints are deliberately not
-# hard-coded: put POSTGRES_DSN/MONGODB_URI/REDIS_ADDR/KAFKA_BROKERS in the
-# Secret, or override the non-secret `data` values.
+# Production HA reference: all four workloads, multiple replicas, PDB, HPA,
+# hostname topology spread and NetworkPolicy. It assumes external,
+# production-grade dependencies and a pre-created Secret named
+# nonoka-im-secrets. Endpoints are deliberately not hard-coded: put
+# POSTGRES_DSN/MONGODB_URI/REDIS_ADDR/KAFKA_BROKERS in the Secret, or override
+# the non-secret `data` values.
 #
 # Replace the ingress host/TLS secret and provide the OpenFGA endpoint plus
 # pinned store/model ids through the existing Secret or explicit values before
-# applying this file to a real cluster.
+# applying this file to a real cluster. The ingress example uses ingress-nginx;
+# set gateway.ingress.className=traefik (and drop nginx annotations) for
+# Traefik. The chart only injects nginx annotations for nginx class names.
+#
+# minDomains requires Kubernetes 1.28+ (beta and enabled by default). The chart
+# renders minDomains only when the target API server is 1.28 or newer, so the
+# same overlay still renders on 1.27 where the field is dropped.
 
 nonokaEnv: production
 
@@ -24,11 +32,13 @@ data:
     replicationFactor: 3
 
 gateway:
+  enabled: true
   replicas: 2
   topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname
       whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
   service:
     type: ClusterIP
   ingress:
@@ -74,11 +84,13 @@ gateway:
   publicUrl: ""
 
 msgworker:
+  enabled: true
   replicas: 3
   topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname
       whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
   pdb:
     enabled: true
     maxUnavailable: 1
@@ -108,6 +120,7 @@ msgworker:
             periodSeconds: 120
 
 agentWorker:
+  enabled: true
   replicas: 2
   topologySpreadConstraints:
     - maxSkew: 1
@@ -117,8 +130,14 @@ agentWorker:
     enabled: true
     maxUnavailable: 1
     unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
 
 botWorker:
+  enabled: true
   replicas: 2
   topologySpreadConstraints:
     - maxSkew: 1
@@ -128,6 +147,11 @@ botWorker:
     enabled: true
     maxUnavailable: 1
     unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
 
 config:
   gateway:
@@ -139,15 +163,22 @@ config:
 
 networkPolicy:
   enabled: true
+  # In-cluster callers (workers, health checks) live in the release namespace.
+  ingressNamespace: ""
   ingressController:
     namespace: ingress-nginx
     podSelector: {}
   monitoring:
     namespace: monitoring
     podSelector: {}
+  # Add the node/pod CIDR when the CNI enforces probe traffic.
+  probeCIDRs: []
+  gatewayPublicCIDRs: []
   egress:
     allowAllEgress: false
     dnsNamespace: kube-system
+    # Data services deployed next to the release use this namespace. External
+    # services require dataCIDRs.
     appNamespace: ""
     # Private ranges cover typical cluster/VPC data services. Add the exact
     # managed-service CIDRs for external PostgreSQL/Redis/MongoDB/Kafka/OpenFGA.
@@ -158,9 +189,14 @@ networkPolicy:
     dataPorts:
       - 5432
       - 6379
+      - 26379
+      - 16379
       - 27017
       - 9092
       - 8080
+      - 4317
+      - 4318
+      - 7700
     httpsCIDRs:
       - 0.0.0.0/0
     httpsPort: 443

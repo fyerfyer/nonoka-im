@@ -56,6 +56,87 @@ helm.sh/chart: {{ include "nonoka.chart" .root }}
 {{- end -}}
 
 {{/*
+True when at least one application workload is enabled. Migration renders only
+for such releases.
+*/}}
+{{- define "nonoka.anyComponentEnabled" -}}
+{{- if or .Values.gateway.enabled .Values.msgworker.enabled .Values.agentWorker.enabled .Values.botWorker.enabled -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Deployment replica count. With HPA enabled the Deployment follows the HPA
+floor so a Helm upgrade cannot reset the workload below minReplicas.
+*/}}
+{{- define "nonoka.deploymentReplicas" -}}
+{{- $config := .config -}}
+{{- if $config.hpa.enabled -}}
+{{- int $config.hpa.minReplicas -}}
+{{- else -}}
+{{- int $config.replicas -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Effective PDB replica floor: max(replicas, hpa.minReplicas when enabled).
+*/}}
+{{- define "nonoka.pdbEffectiveReplicas" -}}
+{{- $config := .config -}}
+{{- $replicas := int $config.replicas -}}
+{{- if $config.hpa.enabled -}}
+{{- $minimum := int $config.hpa.minReplicas -}}
+{{- if gt $minimum $replicas -}}
+{{- $replicas = $minimum -}}
+{{- end -}}
+{{- end -}}
+{{- $replicas -}}
+{{- end -}}
+
+{{/*
+agent-events topic uses data.kafka.agentEventsTopic as the single source.
+The worker-specific value may be set explicitly but must match.
+*/}}
+{{- define "nonoka.agentEventsTopic" -}}
+{{- default .Values.data.kafka.agentEventsTopic .Values.agentWorker.kafka.topic -}}
+{{- end -}}
+
+{{- define "nonoka.botEventsTopic" -}}
+{{- default .Values.data.kafka.agentEventsTopic .Values.botWorker.events.topic -}}
+{{- end -}}
+
+{{/*
+Scheduling helpers merge global defaults with per-component values. Component
+values win; nodeSelector maps are merged key by key.
+*/}}
+{{- define "nonoka.nodeSelector" -}}
+{{- $merged := mergeOverwrite (deepCopy (default (dict) .root.Values.global.nodeSelector)) (default (dict) .component.nodeSelector) -}}
+{{- if $merged -}}
+{{- toYaml $merged -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "nonoka.tolerations" -}}
+{{- $value := .component.tolerations -}}
+{{- if not $value -}}
+{{- $value = .root.Values.global.tolerations -}}
+{{- end -}}
+{{- with $value -}}
+{{- toYaml . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "nonoka.affinity" -}}
+{{- $value := .component.affinity -}}
+{{- if not $value -}}
+{{- $value = .root.Values.global.affinity -}}
+{{- end -}}
+{{- with $value -}}
+{{- toYaml . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Gateway WebSocket URL advertised to clients and other nodes.
 Priority:
   1. gateway.publicUrl
@@ -95,8 +176,6 @@ BOT_SECRET_KEY, provider keys, passwords) comes from existingSecret envFrom.
   value: {{ $root.Values.nonokaEnv | quote }}
 - name: LOG_LEVEL
   value: {{ $root.Values.logLevel | quote }}
-- name: DB_MIGRATE
-  value: "off"
 {{- if $root.Values.observability.pprofDisabled }}
 - name: OBSERVABILITY_PPROF_DISABLED
   value: "1"
@@ -179,9 +258,32 @@ added unless the user supplied one explicitly.
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $root "component" $component) | fromYaml -}}
 {{- range .constraints -}}
 {{- $constraint := deepCopy . -}}
+{{- if and (hasKey $constraint "minDomains") (semverCompare "<1.28-0" $root.Capabilities.KubeVersion.Version) -}}
+{{- $constraint = omit $constraint "minDomains" -}}
+{{- end -}}
 {{- if not (hasKey $constraint "labelSelector") -}}
 {{- $_ := set $constraint "labelSelector" (dict "matchLabels" $selector) -}}
 {{- end -}}
 {{- toYaml (list $constraint) }}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Kubelet probes originate from the node, outside the pod network. Allow the
+configured probe CIDRs on the component's probe/metrics ports.
+*/}}
+{{- define "nonoka.networkPolicyProbeIngress" -}}
+{{- $root := .root -}}
+{{- with $root.Values.networkPolicy.probeCIDRs }}
+- from:
+    {{- range . }}
+    - ipBlock:
+        cidr: {{ . | quote }}
+    {{- end }}
+  ports:
+    {{- range $.ports }}
+    - protocol: TCP
+      port: {{ . }}
+    {{- end }}
+{{- end }}
 {{- end -}}

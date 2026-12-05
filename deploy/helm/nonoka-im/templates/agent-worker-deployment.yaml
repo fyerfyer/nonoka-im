@@ -1,3 +1,4 @@
+{{- if .Values.agentWorker.enabled -}}
 {{- $component := "agent-worker" -}}
 {{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
@@ -21,7 +22,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  replicas: {{ .Values.agentWorker.replicas }}
+  replicas: {{ include "nonoka.deploymentReplicas" (dict "config" .Values.agentWorker) }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   minReadySeconds: 10
   progressDeadlineSeconds: 600
@@ -49,19 +50,26 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.agentWorker.terminationGracePeriodSeconds }}
-      {{- with .Values.agentWorker.nodeSelector }}
+      {{- $nodeSelector := include "nonoka.nodeSelector" (dict "root" $ "component" .Values.agentWorker) }}
+      {{- with $nodeSelector }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.agentWorker.tolerations }}
+      {{- $tolerations := include "nonoka.tolerations" (dict "root" $ "component" .Values.agentWorker) }}
+      {{- with $tolerations }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.agentWorker.affinity }}
+      {{- $affinity := include "nonoka.affinity" (dict "root" $ "component" .Values.agentWorker) }}
+      {{- with $affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.agentWorker.topologySpreadConstraints }}
+      {{- $constraints := .Values.agentWorker.topologySpreadConstraints }}
+      {{- if not $constraints }}
+      {{- $constraints = .Values.global.topologySpreadConstraints }}
+      {{- end }}
+      {{- with $constraints }}
       topologySpreadConstraints:
         {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
       {{- end }}
@@ -90,7 +98,7 @@ spec:
               {{- if .Values.agentWorker.imHttpUrl }}
               value: {{ .Values.agentWorker.imHttpUrl | quote }}
               {{- else }}
-              value: {{ printf "http://%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway")) .Values.gateway.ports.http | quote }}
+              value: {{ printf "http://%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway")) .Values.gateway.service.port | quote }}
               {{- end }}
             - name: GATEWAY_GRPC_ADDR
               {{- if .Values.agentWorker.gatewayGrpcAddr }}
@@ -99,7 +107,7 @@ spec:
               value: {{ printf "%s:%v" (include "nonoka.componentName" (dict "root" $ "component" "gateway-grpc")) .Values.gateway.ports.grpc | quote }}
               {{- end }}
             - name: AGENT_EVENTS_TOPIC
-              value: {{ .Values.agentWorker.kafka.topic | quote }}
+              value: {{ include "nonoka.agentEventsTopic" . | quote }}
             - name: AGENT_EVENTS_GROUP
               value: {{ .Values.agentWorker.kafka.consumerGroup | quote }}
             {{- with .Values.agentWorker.kafka.dlqTopic }}
@@ -124,6 +132,9 @@ spec:
             {{- with .Values.agentWorker.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            # Forced last so extraEnv/envFrom cannot switch on migrations.
+            - name: DB_MIGRATE
+              value: "off"
           {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.agentWorker.extraEnvFrom }}
           envFrom:
             {{- with .Values.existingSecret }}
@@ -184,3 +195,4 @@ spec:
             name: {{ include "nonoka.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+{{- end }}

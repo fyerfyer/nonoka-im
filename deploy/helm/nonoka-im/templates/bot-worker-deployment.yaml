@@ -1,3 +1,4 @@
+{{- if .Values.botWorker.enabled -}}
 {{- $component := "bot-worker" -}}
 {{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
@@ -21,7 +22,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  replicas: {{ .Values.botWorker.replicas }}
+  replicas: {{ include "nonoka.deploymentReplicas" (dict "config" .Values.botWorker) }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   minReadySeconds: 10
   progressDeadlineSeconds: 600
@@ -49,19 +50,26 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.botWorker.terminationGracePeriodSeconds }}
-      {{- with .Values.botWorker.nodeSelector }}
+      {{- $nodeSelector := include "nonoka.nodeSelector" (dict "root" $ "component" .Values.botWorker) }}
+      {{- with $nodeSelector }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.botWorker.tolerations }}
+      {{- $tolerations := include "nonoka.tolerations" (dict "root" $ "component" .Values.botWorker) }}
+      {{- with $tolerations }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.botWorker.affinity }}
+      {{- $affinity := include "nonoka.affinity" (dict "root" $ "component" .Values.botWorker) }}
+      {{- with $affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.botWorker.topologySpreadConstraints }}
+      {{- $constraints := .Values.botWorker.topologySpreadConstraints }}
+      {{- if not $constraints }}
+      {{- $constraints = .Values.global.topologySpreadConstraints }}
+      {{- end }}
+      {{- with $constraints }}
       topologySpreadConstraints:
         {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
       {{- end }}
@@ -87,7 +95,7 @@ spec:
             - name: BOT_METRICS_ADDR
               value: ":{{ .Values.botWorker.ports.metrics }}"
             - name: BOT_EVENTS_TOPIC
-              value: {{ .Values.botWorker.events.topic | quote }}
+              value: {{ include "nonoka.botEventsTopic" . | quote }}
             - name: BOT_EVENTS_GROUP
               value: {{ .Values.botWorker.events.consumerGroup | quote }}
             {{- with .Values.botWorker.events.dlqTopic }}
@@ -106,6 +114,9 @@ spec:
             {{- with .Values.botWorker.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            # Forced last so extraEnv/envFrom cannot switch on migrations.
+            - name: DB_MIGRATE
+              value: "off"
           {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.botWorker.extraEnvFrom }}
           envFrom:
             {{- with .Values.existingSecret }}
@@ -166,3 +177,4 @@ spec:
             name: {{ include "nonoka.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+{{- end }}

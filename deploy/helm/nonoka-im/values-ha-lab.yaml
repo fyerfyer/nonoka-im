@@ -1,0 +1,298 @@
+# Multi-node kind HA lab: one control-plane + three workers. All four
+# workloads run with fake Agent runtime, Traefik ingress, PDB, HPA and
+# NetworkPolicy. The lab script installs the dependencies and Traefik, labels
+# app-eligible nodes with nonoka.io/app=true, creates nonoka-im-secrets, and
+# passes the OpenFGA store/model ids.
+#
+# External URL: http://127.0.0.1:18000 (HTTP) and ws://127.0.0.1:18000/ws.
+# Traefik is exposed through NodePort 30080 mapped to host 18000. The gateway
+# Service is ClusterIP because traffic enters through the Ingress.
+#
+# This is a lab overlay, not a production capacity claim: single host, fake
+# model runtime, low bcrypt cost, permissive auth limits and single-broker
+# Kafka replication.
+
+image:
+  repository: nonoka-im
+  tag: dev
+  pullPolicy: IfNotPresent
+
+nonokaEnv: production
+
+global:
+  nodeSelector:
+    nonoka.io/app: "true"
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+openfga:
+  apiUrl: "http://openfga:8080"
+  autoBootstrap: false
+  # Filled in by the lab script.
+  storeId: ""
+  modelId: ""
+
+data:
+  postgres:
+    dsn: ""
+  mongodb:
+    uri: ""
+    database: nonoka_im
+  redis:
+    mode: single
+    addr: "redis:6379"
+  kafka:
+    brokers: "kafka:9092"
+    topic: im-messages
+    consumerGroup: msgworker-group
+    ensureTopics: true
+    strictPartitions: false
+    replicationFactor: 1
+    agentEventsTopic: agent-events
+
+gateway:
+  enabled: true
+  replicas: 2
+  service:
+    type: ClusterIP
+    port: 8000
+  publicUrl: "ws://127.0.0.1:18000/ws"
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: web
+    hosts:
+      - host: ""
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+      # matchLabelKeys keeps rollouts balanced across nodes (Kubernetes 1.27+).
+      matchLabelKeys:
+        - pod-template-hash
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 60
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 30
+      scaleDown:
+        stabilizationWindowSeconds: 60
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 30
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+msgworker:
+  enabled: true
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 60
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 30
+      scaleDown:
+        stabilizationWindowSeconds: 60
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 30
+  preStopSleepSeconds: 2
+  terminationGracePeriodSeconds: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+agentWorker:
+  enabled: true
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  fakeRuntime:
+    enabled: true
+    delay: 150ms
+  kafka:
+    # topic defaults to data.kafka.agentEventsTopic; this worker owns broker
+    # topic creation in the lab.
+    consumerGroup: nonoka-agent-worker
+    dlqTopic: agent-events-dlq
+    partitions: 12
+    workerCount: 16
+    ensureTopics: true
+    strictPartitions: false
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  preStopSleepSeconds: 2
+  terminationGracePeriodSeconds: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+botWorker:
+  enabled: true
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  webhook:
+    allowPrivate: true
+    allowInsecureHTTP: true
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  preStopSleepSeconds: 2
+  terminationGracePeriodSeconds: 30
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ""
+  ingressController:
+    namespace: traefik
+    podSelector: {}
+  monitoring:
+    namespace: monitoring
+    podSelector: {}
+  # Kind's docker network and pod CIDR. Adjust when the lab host uses different
+  # ranges or when the CNI enforces probe traffic.
+  probeCIDRs:
+    - 172.18.0.0/16
+    - 10.244.0.0/16
+  gatewayPublicCIDRs: []
+  egress:
+    allowAllEgress: false
+    dnsNamespace: kube-system
+    # Dependencies run in the release namespace and are reachable on all ports.
+    appNamespace: ""
+    dataCIDRs: []
+    dataPorts:
+      - 5432
+      - 6379
+      - 26379
+      - 16379
+      - 27017
+      - 9092
+      - 8080
+      - 4317
+      - 4318
+      - 7700
+    httpsCIDRs:
+      - 0.0.0.0/0
+    httpsPort: 443
+
+config:
+  gateway:
+    data:
+      kafka:
+        partitions: 12
+    search:
+      enabled: false
+    auth:
+      # Load-test setup registers/logs in many users from one source IP and
+      # deliberately lowers bcrypt cost.
+      bcrypt_cost: 4
+      rate_limit:
+        login_ip_per_minute: 100000
+        login_user_per_minute: 100000
+        register_ip_per_minute: 100000
+        refresh_ip_per_minute: 100000
+        http_send_user_per_minute: 100000
+    gateway:
+      allowed_origins:
+        - "*"
+      cors_origins:
+        - "*"
+      max_connections: 20000
+      max_devices_per_user: 16
+      auth_timeout: 30s
+      ack_rate_limit:
+        msg_per_sec: 1000
+        burst: 10000
+  msgworker:
+    data:
+      kafka:
+        partitions: 12
+    search:
+      enabled: false
+  agentWorker:
+    search:
+      enabled: false

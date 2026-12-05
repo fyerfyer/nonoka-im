@@ -1,3 +1,4 @@
+{{- if .Values.gateway.enabled -}}
 {{- $component := "gateway" -}}
 {{- $name := include "nonoka.componentName" (dict "root" $ "component" $component) -}}
 {{- $selector := include "nonoka.selectorLabels" (dict "root" $ "component" $component) | fromYaml -}}
@@ -8,7 +9,7 @@
 {{- if and .Values.metrics.enabled .Values.metrics.annotations -}}
 {{- $_ := set $annotations "prometheus.io/scrape" "true" -}}
 {{- $_ := set $annotations "prometheus.io/path" .Values.metrics.path -}}
-{{- $_ := set $annotations "prometheus.io/port" (toString .Values.gateway.ports.metrics) -}}
+{{- $_ := set $annotations "prometheus.io/port" (toString .Values.gateway.ports.http) -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -21,7 +22,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  replicas: {{ .Values.gateway.replicas }}
+  replicas: {{ include "nonoka.deploymentReplicas" (dict "config" .Values.gateway) }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   minReadySeconds: 10
   progressDeadlineSeconds: 600
@@ -49,19 +50,26 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.gateway.terminationGracePeriodSeconds }}
-      {{- with .Values.gateway.nodeSelector }}
+      {{- $nodeSelector := include "nonoka.nodeSelector" (dict "root" $ "component" .Values.gateway) }}
+      {{- with $nodeSelector }}
       nodeSelector:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.gateway.tolerations }}
+      {{- $tolerations := include "nonoka.tolerations" (dict "root" $ "component" .Values.gateway) }}
+      {{- with $tolerations }}
       tolerations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.gateway.affinity }}
+      {{- $affinity := include "nonoka.affinity" (dict "root" $ "component" .Values.gateway) }}
+      {{- with $affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
-      {{- with .Values.gateway.topologySpreadConstraints }}
+      {{- $constraints := .Values.gateway.topologySpreadConstraints }}
+      {{- if not $constraints }}
+      {{- $constraints = .Values.global.topologySpreadConstraints }}
+      {{- end }}
+      {{- with $constraints }}
       topologySpreadConstraints:
         {{- include "nonoka.topologySpreadConstraints" (dict "root" $ "component" $component "constraints" .) | nindent 8 }}
       {{- end }}
@@ -117,6 +125,9 @@ spec:
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            # Forced last so extraEnv/envFrom cannot switch on migrations.
+            - name: DB_MIGRATE
+              value: "off"
           {{- if or .Values.existingSecret .Values.extraEnvFrom .Values.gateway.extraEnvFrom }}
           envFrom:
             {{- with .Values.existingSecret }}
@@ -177,3 +188,4 @@ spec:
             name: {{ include "nonoka.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+{{- end }}

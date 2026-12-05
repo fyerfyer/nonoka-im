@@ -6,7 +6,7 @@
 -}}
 {{- range $workloads }}
 {{- $hpa := .config.hpa }}
-{{- if $hpa.enabled }}
+{{- if and .config.enabled $hpa.enabled }}
 {{- $name := include "nonoka.componentName" (dict "root" $ "component" .component) }}
 {{- $labels := mergeOverwrite (dict) $.Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" .component) | fromYaml) }}
 ---
