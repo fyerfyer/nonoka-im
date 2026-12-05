@@ -16,6 +16,8 @@ tokens := sdk.NewPasswordTokenSource(
 )
 
 rt := sdk.DefaultRealtimeConfig()
+// Optional static override. Leave empty to use GET /v1/dispatch/gateway
+// auto-discovery (gatewayUrl + gatewayUrls).
 rt.GatewayURLs = []string{"ws://localhost:8000/ws"}
 rt.DeviceID = "my-device"
 
@@ -229,9 +231,11 @@ client.Realtime.ResetStats()
 
 ## Reconnect and gap recovery
 
-### Gateway rotation
+### Gateway discovery and rotation
 
-When `RealtimeConfig.GatewayURLs` (or the dispatch response) lists more than one gateway, each connect/reconnect attempt starts at the next URL in round-robin order and still falls through the remaining URLs if the preferred one fails. The first connect starts at index 0; after a disconnect the next attempt starts one further along, so a gateway that died is not retried first forever. Single-URL configurations are unchanged.
+By default the SDK calls `GET /v1/dispatch/gateway` on every connect/reconnect and uses the returned `gatewayUrls` list (with `gatewayUrl` as the preferred entry). Setting `RealtimeConfig.GatewayURLs` to a non-empty list disables discovery and pins the client to that static list; this is useful for fixed deployments or local debugging.
+
+When the active list has more than one gateway, each connect/reconnect attempt starts at the next URL in round-robin order and still falls through the remaining URLs if the preferred one fails. The first connect starts at index 0; after a disconnect the next attempt starts one further along, so a gateway that died is not retried first forever. Single-URL configurations are unchanged.
 
 ### Gap events
 

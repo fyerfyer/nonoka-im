@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestDispatch_SingleNode_Heartbeat(t *testing.T) {
 	dispatchConf := &conf.Dispatch{
 		Strategy: "consistent_hash",
 	}
-	svc := gateway.NewDispatchService(ts.redis, dispatchConf, testLogger)
+	svc := gateway.NewDispatchService(ts.redis, dispatchConf, "gateway-test", testLogger)
 
 	// Dispatch should return the registered node
 	resp, err := svc.Gateway(ctx, &v1.GetGatewayRequest{})
@@ -102,7 +103,7 @@ func TestDispatch_MultipleNodes_ConsistentHash(t *testing.T) {
 	dispatchConf := &conf.Dispatch{
 		Strategy: "consistent_hash",
 	}
-	svc := gateway.NewDispatchService(ts.redis, dispatchConf, testLogger)
+	svc := gateway.NewDispatchService(ts.redis, dispatchConf, "gateway-test", testLogger)
 
 	// Same user_id should always get the same gateway
 	var firstURL string
@@ -124,12 +125,20 @@ func TestDispatch_MultipleNodes_ConsistentHash(t *testing.T) {
 	t.Logf("user_id=999 -> %s", resp2.GatewayUrl)
 }
 
-// TestDispatch_HTTP_Endpoint verifies the /v1/dispatch/gateway HTTP endpoint.
+// TestDispatch_HTTP_Endpoint verifies the /v1/dispatch/gateway HTTP endpoint
+// and the static fallback path when Redis has no live gateway heartbeats.
 func TestDispatch_HTTP_Endpoint(t *testing.T) {
 	ts := setupTestServer(t, false)
 	defer ts.stop()
 
-	// Call the dispatch endpoint via HTTP
+	// setupTestServer configures dispatch.gateways with a duplicate URL. With
+	// no heartbeats, dispatch must return the deduped static list and put the
+	// local node URL first.
+	ctx := context.Background()
+	if err := ts.redis.FlushDB(ctx).Err(); err != nil {
+		t.Fatalf("flush redis: %v", err)
+	}
+
 	resp := httpGet(t, testBaseURL+"/v1/dispatch/gateway", "")
 	assertStatusCode(t, resp, 200)
 
@@ -137,8 +146,12 @@ func TestDispatch_HTTP_Endpoint(t *testing.T) {
 	decodeProtoJSON(t, resp.Body, &reply)
 	resp.Body.Close()
 
-	if reply.GatewayUrl == "" {
-		t.Fatalf("expected non-empty gateway URL in HTTP response")
+	if reply.GatewayUrl != testWSURL {
+		t.Fatalf("gateway URL = %q, want local static URL %q", reply.GatewayUrl, testWSURL)
 	}
-	t.Logf("HTTP dispatch returned: %s", reply.GatewayUrl)
+	wantURLs := []string{testWSURL, "ws://127.0.0.1:18002/ws"}
+	if !reflect.DeepEqual(reply.GatewayUrls, wantURLs) {
+		t.Fatalf("gateway URLs = %v, want deduped static list %v", reply.GatewayUrls, wantURLs)
+	}
+	t.Logf("HTTP dispatch returned static fallback: %v", reply.GatewayUrls)
 }
