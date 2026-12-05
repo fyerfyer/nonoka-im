@@ -140,7 +140,9 @@ wait_job_complete() {
 # selected by $selector report Ready.
 wait_ready_pods() {
   local selector="$1" desired="$2" timeout_seconds="${3:-300}"
-  local deadline=$((SECONDS + timeout_seconds)) ready
+  local deadline
+  deadline=$((SECONDS + timeout_seconds))
+  local ready
   while :; do
     ready="$(ready_pod_count "$selector" 2>/dev/null || echo 0)"
     if [[ "$ready" =~ ^[0-9]+$ ]] && (( ready >= desired )); then
@@ -157,7 +159,9 @@ wait_ready_pods() {
 # wait_all_app_deployments waits until every Deployment labelled
 # app.kubernetes.io/name=nonoka-im has availableReplicas >= spec.replicas.
 wait_all_app_deployments() {
-  local timeout_seconds="${1:-300}" deadline=$((SECONDS + timeout_seconds)) names name
+  local timeout_seconds="${1:-300}" names name
+  local deadline
+  deadline=$((SECONDS + timeout_seconds))
   while :; do
     names="$(kcn get deployment -l 'app.kubernetes.io/name=nonoka-im' \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)"
@@ -602,6 +606,14 @@ summary_reset() {
 # summary_gate <name> <pass|fail|skip> <detail>
 summary_gate() {
   local name="$1" status="$2" detail="${3:-}"
+  # Gate records are TSV rows consumed by summary_write; keep every field on
+  # one line so a JSON/multiline detail cannot bleed into the name/status.
+  name="${name//$'\n'/ }"
+  name="${name//$'\t'/ }"
+  status="${status//$'\n'/ }"
+  status="${status//$'\t'/ }"
+  detail="${detail//$'\n'/ }"
+  detail="${detail//$'\t'/ }"
   SUMMARY_GATES+=("${name}"$'\t'"${status}"$'\t'"${detail}")
   if [[ "$status" == "fail" ]]; then
     SUMMARY_FAILURES+=("${name}: ${detail}")

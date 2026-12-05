@@ -230,7 +230,11 @@ networkPolicy:
   ingressController:
     namespace: traefik
     podSelector:
-      app.kubernetes.io/name: traefik
+      # NetworkPolicyPeer.podSelector is a LabelSelector, not a bare map.
+      # The chart template renders this value as-is; using matchLabels keeps the
+      # policy scoped to Traefik pods instead of silently becoming {} (all pods).
+      matchLabels:
+        app.kubernetes.io/name: traefik
   monitoring:
     namespace: monitoring
     podSelector: {}

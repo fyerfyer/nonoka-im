@@ -79,4 +79,5 @@ test/loadtest/reports/manual-*/
 test/loadtest/reports/perf-gates-*/
 test/loadtest/reports/k8s-fault-*/
 test/loadtest/reports/k8s-ha-drill-*/
+test/loadtest/reports/k8s-ha-agent-*/
 test/loadtest/reports/k8s-bench-*/

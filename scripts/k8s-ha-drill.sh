@@ -160,6 +160,8 @@ ensure_sdk_tokens() {
 
 snapshot_gateway_metrics() {
   local phase="$1" dir="$OUT_DIR/metrics/gateway-$1" file pod value
+  rm -rf "$dir"
+  mkdir -p "$dir"
   if capture_component_metrics gateway "$dir"; then
     for file in "$dir"/*.prom; do
       [[ -f "$file" ]] || continue
@@ -771,6 +773,7 @@ cleanup_netpol() {
 
 run_topology() {
   local -a nodes=()
+  mkdir -p "$OUT_DIR"
   mapfile -t nodes < <(app_nodes)
   (( ${#nodes[@]} >= 2 )) || fail "topology drill needs at least two app nodes"
   kcn get deployment -o json >"$OUT_DIR/deployments.json"

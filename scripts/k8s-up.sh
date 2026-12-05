@@ -66,6 +66,11 @@ OPENFGA_API_TOKEN_VALUE="${OPENFGA_API_TOKEN_VALUE:-nonoka-openfga-dev-key}"
 POSTGRES_DSN_VALUE="${POSTGRES_DSN_VALUE:-host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable}"
 MONGODB_URI_VALUE="${MONGODB_URI_VALUE:-mongodb://mongo:27017/nonoka_im?replicaSet=rs0}"
 REDIS_ADDR_VALUE="${REDIS_ADDR_VALUE:-redis:6379}"
+# The lab uses the fake Agent runtime, so no provider call is made. The model
+# catalog seed still requires a non-empty KeyRef value during agent config
+# resolution (an app-side coupling that should eventually skip key lookup when
+# AGENT_FAKE_RUNTIME is on), so the lab Secret carries a placeholder.
+DEEPSEEK_API_KEY_VALUE="${DEEPSEEK_API_KEY_VALUE:-nonoka-lab-fake-provider-key}"
 
 OPENFGA_STORE_ID=""
 OPENFGA_MODEL_ID=""
@@ -193,15 +198,22 @@ ensure_cluster() {
 }
 
 remove_control_plane_taint() {
-  local cp_node
+  local cp_node key
   cp_node="$(kc get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   if [[ -z "$cp_node" ]]; then
     warn "no control-plane node found; skipping taint removal"
     return 0
   fi
-  # The CP hosts the lab dependencies and is app-eligible in this lab.
-  if kc taint node "$cp_node" node-role.kubernetes.io/control-plane- node-role.kubernetes.io/master- >/dev/null 2>&1; then
-    info "removed control-plane NoSchedule taint from $cp_node"
+  # The CP hosts the lab dependencies and is app-eligible in this lab. Remove
+  # each taint separately: a single kubectl taint call fails atomically when
+  # one of the keys does not exist (kind uses control-plane, not master).
+  for key in node-role.kubernetes.io/control-plane node-role.kubernetes.io/master; do
+    kc taint node "$cp_node" "${key}-" --overwrite >/dev/null 2>&1 || true
+  done
+  if kc get node "$cp_node" -o json | jq -e '.spec.taints // [] | map(select(.key | startswith("node-role.kubernetes.io/"))) | length == 0' >/dev/null; then
+    info "control-plane $cp_node is untainted and app-eligible"
+  else
+    warn "control-plane $cp_node still has a node-role NoSchedule taint; lab dependencies may stay Pending"
   fi
 }
 
@@ -263,12 +275,79 @@ preload_images() {
 }
 
 install_calico() {
+  local calico_timeout="${CALICO_TIMEOUT:-600s}"
   info "installing Calico CNI"
   kc apply -f "$ROOT/deploy/k8s/lab/addons/calico.yaml" >/dev/null
-  kc -n kube-system rollout status daemonset/calico-node --timeout="$WAIT_TIMEOUT"
-  kc -n kube-system rollout status deployment/calico-kube-controllers --timeout="$WAIT_TIMEOUT"
+
+  # A controller-manager that was restarted under image-import I/O can sit in
+  # CrashLoopBackOff and stop updating DaemonSet status even though the Calico
+  # pods themselves are Ready. Recover the control-plane components first.
+  recover_control_plane_components
+
+  if ! kc -n kube-system rollout status daemonset/calico-node --timeout="$calico_timeout"; then
+    warn "calico-node rollout status timed out; checking the actual node/pod state"
+  fi
+  if ! kc -n kube-system rollout status deployment/calico-kube-controllers --timeout="$calico_timeout"; then
+    warn "calico-kube-controllers rollout status timed out; checking the actual pod state"
+  fi
+
   info "waiting for all nodes to become Ready"
-  wait_nodes_ready "$WAIT_TIMEOUT"
+  wait_nodes_ready "$calico_timeout" || fail "nodes did not become Ready"
+
+  # Treat a fully Ready Calico pod set as success even when the DaemonSet
+  # controller's status lags; otherwise a transient controller restart would
+  # abort the whole lab setup.
+  local deadline=$((SECONDS + 120)) calico_pods total ready
+  while :; do
+    calico_pods="$(kc -n kube-system get pods -l k8s-app=calico-node -o json 2>/dev/null | jq '.items | length')"
+    ready="$(kc -n kube-system get pods -l k8s-app=calico-node -o json 2>/dev/null |
+      jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length')"
+    if [[ "$calico_pods" =~ ^[0-9]+$ && "$calico_pods" -ge 4 && "$ready" == "$calico_pods" ]]; then
+      info "Calico is Ready on $ready/$calico_pods nodes"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      kc -n kube-system get pods -l k8s-app=calico-node -o wide >&2 || true
+      fail "Calico did not become Ready on all nodes ($ready/$calico_pods)"
+    fi
+    sleep 2
+  done
+}
+
+recover_control_plane_components() {
+  local component pod ready waiting
+  for component in kube-controller-manager kube-scheduler; do
+    pod="$(kc -n kube-system get pods -l "component=$component" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    [[ -n "$pod" ]] || continue
+    ready="$(kc -n kube-system get pod "$pod" -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}' 2>/dev/null |
+      awk -F= '$1=="Ready" {print $2}')"
+    waiting="$(kc -n kube-system get pod "$pod" -o json 2>/dev/null |
+      jq -r '[.status.containerStatuses[]?.state.waiting.reason // empty] | join(",")')"
+    if [[ "$ready" != "True" || "$waiting" == *CrashLoopBackOff* || "$waiting" == *Error* ]]; then
+      warn "$component is not Ready (waiting=${waiting:-none}); recreating its static pod to reset backoff"
+      kc -n kube-system delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+      local deadline=$((SECONDS + 90))
+      while (( SECONDS < deadline )); do
+        if kc -n kube-system wait --for=condition=Ready pod -l "component=$component" --timeout=10s >/dev/null 2>&1; then
+          break
+        fi
+        sleep 2
+      done
+      if ! kc -n kube-system wait --for=condition=Ready pod -l "component=$component" --timeout=10s >/dev/null 2>&1; then
+        warn "$component still not Ready; restarting kubelet on the control-plane to clear CrashLoop backoff"
+        docker exec "${CLUSTER_NAME}-control-plane" systemctl restart kubelet || true
+        deadline=$((SECONDS + 120))
+        while (( SECONDS < deadline )); do
+          if kc -n kube-system wait --for=condition=Ready pod -l "component=$component" --timeout=10s >/dev/null 2>&1; then
+            break
+          fi
+          sleep 2
+        done
+      fi
+      kc -n kube-system wait --for=condition=Ready pod -l "component=$component" --timeout=30s || \
+        fail "$component did not become Ready"
+    fi
+  done
 }
 
 install_metrics_server() {
@@ -334,6 +413,11 @@ install_addons() {
   fi
 }
 
+ensure_namespace() {
+  info "ensuring namespace '$NAMESPACE'"
+  kc create namespace "$NAMESPACE" --dry-run=client -o yaml | kc apply -f - >/dev/null
+}
+
 apply_dependencies() {
   info "applying lab dependencies (DEV/LAB ONLY: single replica, emptyDir)"
   # A completed Job is not re-run by apply. The Mongo replica-set config lives
@@ -367,8 +451,56 @@ secret_value() {
   fi
 }
 
+cleanup_dirty_lab_data() {
+  local pod removed
+  pod="$(discover_mongo_pod 2>/dev/null || true)"
+  if [[ -z "$pod" ]]; then
+    warn "no MongoDB pod discovered; skipping dirty-lab cleanup"
+    return 0
+  fi
+  info "removing duplicate agent-quota inbox/message docs from a reused lab (if any)"
+  removed="$(kcn exec -i "$pod" -- mongosh nonoka_im --quiet 2>/dev/null <<'JS' | tail -n 1 | tr -d '[:space:]'
+const d = db.getSiblingDB('nonoka_im');
+function dedupe(name, fields) {
+  const coll = d.getCollection(name);
+  const group = {_id: {}, ids: {$push: '$_id'}, n: {$sum: 1}};
+  for (const f of fields) group._id[f] = '$' + f;
+  const groups = coll.aggregate([
+    {$match: {client_msg_id: {$regex: '^agent-quota-'}}},
+    {$group: group},
+    {$match: {n: {$gt: 1}}}
+  ]).toArray();
+  let removed = 0;
+  for (const g of groups) {
+    g.ids.shift();
+    removed += coll.deleteMany({_id: {$in: g.ids}}).deletedCount;
+  }
+  return removed;
+}
+print(
+  dedupe('messages', ['topic', 'sender_id', 'client_msg_id']) +
+  dedupe('inboxes', ['user_id', 'topic', 'client_msg_id']) +
+  dedupe('mention_inboxes', ['user_id', 'topic', 'client_msg_id'])
+);
+JS
+)"
+  if [[ "$removed" =~ ^[0-9]+$ ]] && (( removed > 0 )); then
+    warn "removed $removed duplicate lab document(s); restarting app pods so the unique IM indexes can build"
+    local component deployment
+    for component in gateway msgworker agent-worker bot-worker; do
+      deployment="$(discover_deployment "$component" 2>/dev/null || true)"
+      [[ -n "$deployment" ]] || continue
+      kcn rollout restart "deployment/$deployment" >/dev/null
+      kcn rollout status "deployment/$deployment" --timeout="$WAIT_TIMEOUT" || \
+        warn "deployment/$deployment did not become Ready after dirty-lab cleanup"
+    done
+  else
+    info "no duplicate agent-quota lab docs found"
+  fi
+}
+
 ensure_secret() {
-  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret
+  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret deepseek_api_key
 
   OPENFGA_STORE_ID="$(secret_value OPENFGA_STORE_ID)"
   OPENFGA_MODEL_ID="$(secret_value OPENFGA_MODEL_ID)"
@@ -378,6 +510,7 @@ ensure_secret() {
   agent_secret="$(secret_value AGENT_SECRET_KEY)"
   bot_secret="$(secret_value BOT_SECRET_KEY)"
   media_url_secret="$(secret_value MEDIA_URL_SECRET)"
+  deepseek_api_key="$(secret_value DEEPSEEK_API_KEY)"
 
   [[ -n "$auth_jwt_secret" ]] || auth_jwt_secret="$(openssl rand -hex 32)"
   [[ -n "$internal_push_token" ]] || internal_push_token="$(openssl rand -hex 32)"
@@ -385,6 +518,7 @@ ensure_secret() {
   [[ -n "$agent_secret" ]] || agent_secret="$(openssl rand -hex 32)"
   [[ -n "$bot_secret" ]] || bot_secret="$(openssl rand -hex 32)"
   [[ -n "$media_url_secret" ]] || media_url_secret="$(openssl rand -hex 32)"
+  [[ -n "$deepseek_api_key" ]] || deepseek_api_key="$DEEPSEEK_API_KEY_VALUE"
 
   info "creating/updating Secret '$SECRET_NAME' (values are not printed)"
   local -a secret_args=(
@@ -397,6 +531,7 @@ ensure_secret() {
     --from-literal=AGENT_SECRET_KEY="$agent_secret"
     --from-literal=BOT_SECRET_KEY="$bot_secret"
     --from-literal=MEDIA_URL_SECRET="$media_url_secret"
+    --from-literal=DEEPSEEK_API_KEY="$deepseek_api_key"
     --from-literal=OPENFGA_API_TOKEN="$OPENFGA_API_TOKEN_VALUE"
   )
   [[ -z "$OPENFGA_STORE_ID" ]] || secret_args+=(--from-literal=OPENFGA_STORE_ID="$OPENFGA_STORE_ID")
@@ -628,6 +763,7 @@ main() {
   install_addons
   ensure_namespace
   apply_dependencies
+  cleanup_dirty_lab_data
   ensure_secret
   bootstrap_openfga
   helm_install

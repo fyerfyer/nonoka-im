@@ -288,6 +288,8 @@ sync_dlq_offsets() {
 
 capture_gateway_metrics() {
   local phase="$1" dir="$OUT_DIR/metrics/gateway-$1" value
+  rm -rf "$dir"
+  mkdir -p "$dir"
   if capture_component_metrics gateway "$dir"; then
     local file pod
     for file in "$dir"/*.prom; do
@@ -310,6 +312,8 @@ capture_gateway_metrics() {
 
 capture_msgworker_metrics() {
   local phase="$1" dir="$OUT_DIR/metrics/msgworker-$1" value
+  rm -rf "$dir"
+  mkdir -p "$dir"
   if capture_component_metrics msgworker "$dir"; then
     local file pod
     for file in "$dir"/*.prom; do
@@ -599,8 +603,9 @@ parse_agent_tuple() {
 }
 
 wait_agent_drained() {
-  local baseline="$1" timeout_seconds="$2" deadline=$((SECONDS + timeout_seconds))
-  local tuple
+  local baseline="$1" timeout_seconds="$2" tuple
+  local deadline
+  deadline=$((SECONDS + timeout_seconds))
   info "waiting for all agent runs created after id ${baseline} to leave queued/running"
   while :; do
     tuple="$(agent_db_tuple "$baseline" 2>/dev/null || true)"
@@ -620,8 +625,9 @@ wait_agent_drained() {
 }
 
 wait_agent_replies_reconciled() {
-  local baseline="$1" timeout_seconds="$2" deadline=$((SECONDS + timeout_seconds))
-  local tuple
+  local baseline="$1" timeout_seconds="$2" tuple
+  local deadline
+  deadline=$((SECONDS + timeout_seconds))
   info "waiting for completed agent runs to have reply_msg_id resolved"
   while :; do
     tuple="$(agent_db_tuple "$baseline" 2>/dev/null || true)"
@@ -642,6 +648,10 @@ wait_agent_replies_reconciled() {
 
 agent_metric_snapshot() {
   local phase="$1" dir="$OUT_DIR/metrics/agent-$1" file pod value
+  # Clear the phase directory: a previous run in the same report root can leave
+  # a killed pod's .prom file behind, which would look like a negative delta.
+  rm -rf "$dir"
+  mkdir -p "$dir"
   if capture_component_metrics agent-worker "$dir"; then
     for file in "$dir"/*.prom; do
       [[ -f "$file" ]] || continue
@@ -671,10 +681,15 @@ agent_metric_snapshot() {
 report_agent_sweeper_deltas() {
   local pod before after requeued_before requeued_after delta sweeps_delta
   local -a rows=()
-  for pod in "${!AGENT_SWEEPS_BEFORE[@]}"; do
-    before="${AGENT_SWEEPS_BEFORE[$pod]}"
+  local -A seen=()
+  # Include pods that only exist after the kill (the replacement that may take
+  # over sweeper leadership). Their counters started at zero.
+  for pod in "${!AGENT_SWEEPS_BEFORE[@]}" "${!AGENT_SWEEPS_AFTER[@]}"; do
+    [[ -n "${seen[$pod]:-}" ]] && continue
+    seen["$pod"]=1
     after="${AGENT_SWEEPS_AFTER[$pod]:-}"
-    [[ -n "$after" ]] || continue
+    [[ -n "$after" ]] || continue # killed pod that did not come back under the same name
+    before="${AGENT_SWEEPS_BEFORE[$pod]:-0}"
     sweeps_delta=$((after - before))
     requeued_before="${AGENT_REQUEUED_BEFORE[$pod]:-0}"
     requeued_after="${AGENT_REQUEUED_AFTER[$pod]:-}"
