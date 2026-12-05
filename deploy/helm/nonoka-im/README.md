@@ -221,6 +221,8 @@ When HPA is enabled, the Deployment's `spec.replicas` is set to `hpa.minReplicas
 
 `values-ha.yaml` enables HPA for all four workloads. Set `metrics` on an HPA to use arbitrary `autoscaling/v2` metrics; otherwise the chart targets CPU utilization. The default behavior scales up quickly and scales down slowly (300-second stabilization, at most one pod per 120 seconds); the lab profile shortens those windows.
 
+CPU utilization is measured against the container request, not the limit. Size the request so idle usage is comfortably below the target; otherwise the HPA will keep the workload scaled up even with no traffic. In the lab, msgworker Kafka polling idles around 80m; a 100m request made that ~60% of request and pinned the 60% HPA at max. `values-ha-lab.yaml` uses a 200m request for msgworker so idle is ~30–40% and scale-down works. Gateway/agent/bot idle usage is much lower and can stay at 100m.
+
 Topology spread constraints get a `labelSelector` for their workload unless one is supplied. `values-ha.yaml` uses `kubernetes.io/hostname` with `DoNotSchedule` and `minDomains: 2` for gateway and msgworker. `minDomains` is beta in Kubernetes 1.28 and enabled by default there; the chart template removes it when rendering for an older API server (`--kube-version <1.28`), so the overlay still renders on 1.27. On 1.28+ with `DoNotSchedule`, make sure the schedulable app node count is at least two or pods stay Pending.
 
 PDB example:

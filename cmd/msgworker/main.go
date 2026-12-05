@@ -361,6 +361,7 @@ func main() {
 			ParkTopic:   bc.Data.Kafka.GetDlqParkTopic(),
 			MaxReplays:  int(bc.Data.Kafka.GetDlqMaxReplays()),
 			Interval:    durationOrZeroKafka(bc.Data.Kafka.DlqReplayInterval),
+			ReadTimeout: durationOrZeroKafka(bc.Data.Kafka.GetReadTimeout()),
 			Metrics:     m,
 		}, logger)
 	}
@@ -520,6 +521,9 @@ func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 	}
 	if kc.GetMaxWait() != nil {
 		cfg.MaxWait = kc.GetMaxWait().AsDuration()
+	}
+	if kc.GetReadTimeout() != nil {
+		cfg.ReadTimeout = kc.GetReadTimeout().AsDuration()
 	}
 	if kc.GetCommitInterval() != nil {
 		cfg.CommitInterval = kc.GetCommitInterval().AsDuration()

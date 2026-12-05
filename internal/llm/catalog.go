@@ -502,6 +502,9 @@ func (s *Service) resolveKey(ref string) (string, error) {
 	}
 	value, ok := s.Keys.Resolve(ref)
 	if !ok || strings.TrimSpace(value) == "" {
+		if s.Config.AllowMissingKey {
+			return "", nil
+		}
 		return "", fmt.Errorf("%w: %s", ErrKeyMissing, ref)
 	}
 	return value, nil

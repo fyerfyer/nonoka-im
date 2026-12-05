@@ -78,6 +78,7 @@ type DLQReplayerConfig struct {
 	GroupID     string        // defaults to "nonoka-dlq-replayer-" + SourceTopic
 	MaxReplays  int           // 0 uses the default (3); negative means unlimited
 	Interval    time.Duration // minimum pace between replays; 0 uses 1s
+	ReadTimeout time.Duration // bounds protocol reads; 0 uses the default
 	Metrics     *metrics.Metrics
 }
 
@@ -94,6 +95,7 @@ func NewDLQReplayer(cfg DLQReplayerConfig, logger log.Logger) *DLQReplayer {
 		MaxWait:        500 * time.Millisecond,
 		CommitInterval: 0, // manual commit: never lose a message whose replay failed
 		StartOffset:    kafka.FirstOffset,
+		Dialer:         newKafkaDialer(cfg.ReadTimeout),
 	})
 	sourceWriter := newReplayWriter(cfg.Brokers, cfg.SourceTopic)
 	parkWriter := newReplayWriter(cfg.Brokers, cfg.ParkTopic)

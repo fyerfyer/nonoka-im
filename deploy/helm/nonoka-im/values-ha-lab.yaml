@@ -147,8 +147,11 @@ msgworker:
   preStopSleepSeconds: 3
   terminationGracePeriodSeconds: 60
   resources:
+    # Kafka consumer polling has a non-trivial idle floor. A 100m request made
+    # idle usage ~60% of request, so the 60% CPU HPA never scaled back to min.
+    # Keep the 60% target and raise the request so idle is ~30%.
     requests:
-      cpu: 100m
+      cpu: 200m
       memory: 128Mi
     limits:
       cpu: 500m

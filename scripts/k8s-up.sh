@@ -66,11 +66,9 @@ OPENFGA_API_TOKEN_VALUE="${OPENFGA_API_TOKEN_VALUE:-nonoka-openfga-dev-key}"
 POSTGRES_DSN_VALUE="${POSTGRES_DSN_VALUE:-host=postgres user=nonoka password=nonoka dbname=nonoka port=5432 sslmode=disable}"
 MONGODB_URI_VALUE="${MONGODB_URI_VALUE:-mongodb://mongo:27017/nonoka_im?replicaSet=rs0}"
 REDIS_ADDR_VALUE="${REDIS_ADDR_VALUE:-redis:6379}"
-# The lab uses the fake Agent runtime, so no provider call is made. The model
-# catalog seed still requires a non-empty KeyRef value during agent config
-# resolution (an app-side coupling that should eventually skip key lookup when
-# AGENT_FAKE_RUNTIME is on), so the lab Secret carries a placeholder.
-DEEPSEEK_API_KEY_VALUE="${DEEPSEEK_API_KEY_VALUE:-nonoka-lab-fake-provider-key}"
+# The lab uses AGENT_FAKE_RUNTIME, so it deliberately does not carry a provider
+# key. The app skips key lookup for the fake runtime; real model calls still
+# require DEEPSEEK_API_KEY in the Secret.
 
 OPENFGA_STORE_ID=""
 OPENFGA_MODEL_ID=""
@@ -500,7 +498,7 @@ JS
 }
 
 ensure_secret() {
-  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret deepseek_api_key
+  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret
 
   OPENFGA_STORE_ID="$(secret_value OPENFGA_STORE_ID)"
   OPENFGA_MODEL_ID="$(secret_value OPENFGA_MODEL_ID)"
@@ -510,7 +508,6 @@ ensure_secret() {
   agent_secret="$(secret_value AGENT_SECRET_KEY)"
   bot_secret="$(secret_value BOT_SECRET_KEY)"
   media_url_secret="$(secret_value MEDIA_URL_SECRET)"
-  deepseek_api_key="$(secret_value DEEPSEEK_API_KEY)"
 
   [[ -n "$auth_jwt_secret" ]] || auth_jwt_secret="$(openssl rand -hex 32)"
   [[ -n "$internal_push_token" ]] || internal_push_token="$(openssl rand -hex 32)"
@@ -518,7 +515,6 @@ ensure_secret() {
   [[ -n "$agent_secret" ]] || agent_secret="$(openssl rand -hex 32)"
   [[ -n "$bot_secret" ]] || bot_secret="$(openssl rand -hex 32)"
   [[ -n "$media_url_secret" ]] || media_url_secret="$(openssl rand -hex 32)"
-  [[ -n "$deepseek_api_key" ]] || deepseek_api_key="$DEEPSEEK_API_KEY_VALUE"
 
   info "creating/updating Secret '$SECRET_NAME' (values are not printed)"
   local -a secret_args=(
@@ -531,7 +527,6 @@ ensure_secret() {
     --from-literal=AGENT_SECRET_KEY="$agent_secret"
     --from-literal=BOT_SECRET_KEY="$bot_secret"
     --from-literal=MEDIA_URL_SECRET="$media_url_secret"
-    --from-literal=DEEPSEEK_API_KEY="$deepseek_api_key"
     --from-literal=OPENFGA_API_TOKEN="$OPENFGA_API_TOKEN_VALUE"
   )
   [[ -z "$OPENFGA_STORE_ID" ]] || secret_args+=(--from-literal=OPENFGA_STORE_ID="$OPENFGA_STORE_ID")

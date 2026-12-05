@@ -496,6 +496,11 @@ wait_kafka_group_stable() {
         KAFKA_LAG_AFTER="$lag"
         return 0
       fi
+    else
+      # Do not reuse a stale lag from an earlier poll when the broker did not
+      # answer: "unknown" is the honest state and the caller must fail.
+      state="unknown"
+      lag="unknown"
     fi
     if (( SECONDS >= deadline )); then
       KAFKA_STATE_AFTER="$state"

@@ -173,6 +173,9 @@ func main() {
 		panic("AGENT_SECRET_KEY must contain at least 32 bytes")
 	}
 	llmCfg := llm.ConfigFromEnv()
+	// The fake runtime never calls a provider, so a lab deployment should not
+	// need a real provider secret just to resolve the catalog endpoint.
+	llmCfg.AllowMissingKey = envBool("AGENT_FAKE_RUNTIME", false)
 	if preferred := strings.TrimSpace(aw.BootstrapModel); preferred != "" && preferred != llmCfg.Seed.ModelKey {
 		llmCfg.Seed.ModelKey = preferred
 		if strings.TrimSpace(os.Getenv("LLM_BOOTSTRAP_DISPLAY_NAME")) == "" {

@@ -128,6 +128,7 @@ type ConsumerConfig struct {
 	MinBytes            int
 	MaxBytes            int
 	MaxWait             time.Duration
+	ReadTimeout         time.Duration // bounds protocol reads; 0 uses the default
 	CommitInterval      time.Duration // 0 means manual commit
 	StartOffset         int64         // kafka.FirstOffset or kafka.LastOffset
 	WorkerCount         int           // number of keyed workers; independent of partitions
@@ -192,6 +193,9 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		cfg.CommitFlushInterval = defaultCommitInterval
 	}
 
+	if cfg.ReadTimeout <= 0 {
+		cfg.ReadTimeout = defaultKafkaReadTimeout
+	}
 	readerCfg := kafka.ReaderConfig{
 		Brokers:        cfg.Brokers,
 		Topic:          cfg.Topic,
@@ -200,6 +204,7 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		MaxBytes:       cfg.MaxBytes,
 		MaxWait:        cfg.MaxWait,
 		CommitInterval: 0, // manual commit
+		Dialer:         newKafkaDialer(cfg.ReadTimeout),
 	}
 	if cfg.StartOffset != 0 {
 		readerCfg.StartOffset = cfg.StartOffset

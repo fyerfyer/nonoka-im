@@ -5,8 +5,8 @@
 #
 # Targets:
 #   gateway    kill one gateway pod under SDK load; gate replacement readiness,
-#              SDK reconnects, ACK ratio, Mongo persistence and surviving
-#              gateway shutdown-timeout counters.
+#              SDK reconnects, ACK ratio, Mongo persistence, Kafka Stable/lag 0,
+#              DLQ delta 0 and surviving gateway shutdown-timeout counters.
 #   msgworker  kill one msgworker pod under SDK load; gate replacement
 #              readiness, Kafka group Stable/lag 0, Mongo persistence, DLQ end
 #              offsets and the labeled msgworker DLQ counter.
@@ -450,11 +450,7 @@ run_component_drill() {
   fi
 
   if ! wait_kafka_group_stable "$KAFKA_GROUP" "$LAG_TIMEOUT"; then
-    if [[ "$component" == "msgworker" ]]; then
-      add_failure "Kafka group did not reach Stable/lag 0 within ${LAG_TIMEOUT}s (state=$KAFKA_STATE_AFTER lag=$KAFKA_LAG_AFTER)"
-    else
-      warn "Kafka group did not reach Stable/lag 0 after the gateway drill (state=$KAFKA_STATE_AFTER lag=$KAFKA_LAG_AFTER)"
-    fi
+    add_failure "Kafka group did not reach Stable/lag 0 within ${LAG_TIMEOUT}s (state=$KAFKA_STATE_AFTER lag=$KAFKA_LAG_AFTER)"
   fi
 
   sync_dlq_offsets after
@@ -473,22 +469,20 @@ run_component_drill() {
   if ! awk -v p="$ack_pct" 'BEGIN { exit !(p >= 99.0) }'; then
     add_failure "ACK ratio is ${ack_pct}% (want >= 99%)"
   fi
+  summary_gate "replacement ready" pass "${FAULT_READY_SECONDS}s"
   if [[ "$component" == "gateway" ]]; then
     if ! [[ "$reconnects" =~ ^[0-9]+$ ]] || (( reconnects <= 0 )); then
       add_failure "loadtest reconnects is $reconnects (want > 0)"
     fi
-    summary_gate "replacement ready" pass "${FAULT_READY_SECONDS}s"
     summary_gate "SDK reconnects > 0" \
       "$( (( reconnects > 0 )) && echo pass || echo fail )" "reconnects=$reconnects"
-  else
-    summary_gate "replacement ready" pass "${FAULT_READY_SECONDS}s"
-    summary_gate "Kafka Stable + lag 0" \
-      "$( [[ "$KAFKA_STATE_AFTER" == "Stable" && "$KAFKA_LAG_AFTER" == "0" ]] && echo pass || echo fail )" \
-      "state=$KAFKA_STATE_AFTER lag=$KAFKA_LAG_AFTER"
-    summary_gate "DLQ unchanged" \
-      "$( [[ "$DLQ_DELTA" == "0" ]] && echo pass || echo fail )" \
-      "before=$DLQ_BEFORE after=$DLQ_AFTER delta=$DLQ_DELTA"
   fi
+  summary_gate "Kafka Stable + lag 0" \
+    "$( [[ "$KAFKA_STATE_AFTER" == "Stable" && "$KAFKA_LAG_AFTER" == "0" ]] && echo pass || echo fail )" \
+    "state=$KAFKA_STATE_AFTER lag=$KAFKA_LAG_AFTER"
+  summary_gate "DLQ unchanged" \
+    "$( [[ "$DLQ_DELTA" == "0" ]] && echo pass || echo fail )" \
+    "before=$DLQ_BEFORE after=$DLQ_AFTER delta=$DLQ_DELTA"
   summary_gate "ACK ratio >= 99%" \
     "$(awk -v p="$ack_pct" 'BEGIN { print (p >= 99.0 ? "pass" : "fail") }')" \
     "sent=$total_sent acked=$total_acked pct=$ack_pct"
@@ -499,6 +493,15 @@ run_component_drill() {
   summary_gate "Mongo docs >= ACKed sends" "$( (( MONGO_OK == 1 )) && echo pass || echo fail )" \
     "mongo=$MONGO_COUNT acked=$total_acked"
 
+  if [[ "$KAFKA_LAG_AFTER" != "0" ]]; then
+    add_failure "Kafka group lag after recovery is $KAFKA_LAG_AFTER (want 0)"
+  fi
+  if [[ "$KAFKA_STATE_AFTER" != "Stable" ]]; then
+    add_failure "Kafka group state after recovery is $KAFKA_STATE_AFTER (want Stable)"
+  fi
+  if [[ "$DLQ_DELTA" != "0" ]]; then
+    add_failure "DLQ end-offset delta is $DLQ_DELTA (want 0)"
+  fi
   if [[ "$component" == "gateway" ]]; then
     capture_gateway_metrics after || true
     evaluate_gateway_metrics
@@ -507,15 +510,6 @@ run_component_drill() {
   else
     capture_msgworker_metrics after || true
     evaluate_msgworker_metrics
-    if [[ "$KAFKA_LAG_AFTER" != "0" ]]; then
-      add_failure "Kafka group lag after recovery is $KAFKA_LAG_AFTER (want 0)"
-    fi
-    if [[ "$KAFKA_STATE_AFTER" != "Stable" ]]; then
-      add_failure "Kafka group state after recovery is $KAFKA_STATE_AFTER (want Stable)"
-    fi
-    if [[ "$DLQ_DELTA" != "0" ]]; then
-      add_failure "DLQ end-offset delta is $DLQ_DELTA (want 0)"
-    fi
     summary_gate "msgworker DLQ metric unchanged" "$( (( MW_METRICS_CHECKED == 1 )) && echo pass || echo skip )" \
       "metrics_checked=$MW_METRICS_CHECKED"
   fi

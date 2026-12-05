@@ -460,6 +460,39 @@ run_drain() {
 # rollout
 # ---------------------------------------------------------------------------
 
+ROLLOUT_FROZEN_HPAS=()
+
+freeze_rollout_hpas() {
+  local component hpa deployment current file
+  for component in gateway msgworker; do
+    hpa="$(hpa_name_for "$component")"
+    [[ -n "$hpa" ]] || continue
+    deployment="$(discover_deployment "$component")" || continue
+    current="$(kcn get deployment "$deployment" -o jsonpath='{.spec.replicas}' 2>/dev/null)"
+    [[ "$current" =~ ^[0-9]+$ ]] || continue
+    file="$OUT_DIR/hpa-${component}-before.json"
+    kcn get hpa "$hpa" -o json >"$file"
+    kcn patch hpa "$hpa" --type merge \
+      -p "{\"spec\":{\"minReplicas\":$current,\"maxReplicas\":$current}}" >/dev/null
+    ROLLOUT_FROZEN_HPAS+=("$component")
+    info "froze HPA $hpa at current replicas=$current for the rollout drill"
+  done
+}
+
+restore_rollout_hpas() {
+  local component hpa file
+  for component in "${ROLLOUT_FROZEN_HPAS[@]:-}"; do
+    [[ -n "$component" ]] || continue
+    hpa="$(hpa_name_for "$component")"
+    file="$OUT_DIR/hpa-${component}-before.json"
+    [[ -n "$hpa" && -f "$file" ]] || continue
+    kcn patch hpa "$hpa" --type merge \
+      -p "$(jq -c '{spec:{minReplicas:.spec.minReplicas,maxReplicas:.spec.maxReplicas}}' "$file")" >/dev/null
+    info "restored HPA $hpa after the rollout drill"
+  done
+  ROLLOUT_FROZEN_HPAS=()
+}
+
 deployment_names_for_rollout() {
   local component name
   for component in gateway msgworker agent-worker; do
@@ -469,13 +502,20 @@ deployment_names_for_rollout() {
 }
 
 sample_unavailable() {
-  local stop_file="$1" names_file="$2" out="$3" name value
+  local stop_file="$1" names_file="$2" out="$3" name json desired available ready unavailable
   while [[ ! -f "$stop_file" ]]; do
     while IFS= read -r name; do
       [[ -n "$name" ]] || continue
-      value="$(kcn get deployment "$name" -o jsonpath='{.status.unavailableReplicas}' 2>/dev/null || true)"
-      [[ -n "$value" ]] || value=0
-      printf '%s\t%s\t%s\n' "$(date +%s)" "$name" "$value" >>"$out"
+      json="$(kcn get deployment "$name" -o json 2>/dev/null || true)"
+      desired="$(jq -r '.spec.replicas // 0' <<<"$json" 2>/dev/null || echo 0)"
+      available="$(jq -r '.status.availableReplicas // 0' <<<"$json" 2>/dev/null || echo 0)"
+      ready="$(jq -r '.status.readyReplicas // 0' <<<"$json" 2>/dev/null || echo 0)"
+      unavailable="$(jq -r '.status.unavailableReplicas // 0' <<<"$json" 2>/dev/null || echo 0)"
+      # unavailableReplicas counts a maxSurge pod that is not Ready yet even
+      # when every desired replica is still available. The capacity gate is
+      # therefore available < desired, not unavailable > 0.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$(date +%s)" "$name" "$desired" "$available" "$ready" "$unavailable" >>"$out"
     done <"$names_file"
     sleep 1
   done
@@ -491,6 +531,11 @@ run_rollout() {
 
   ensure_loadtest
   prepare_tokens_for "$USERS" "$SDK_TOKENS_FILE" "$OUT_DIR/token-setup.log"
+  # A concurrent HPA scale-up adds unavailable pods that are not caused by the
+  # rollout. Freeze the autoscalers at the current replica count so this drill
+  # measures the Deployment strategy; the dedicated hpa mode tests scaling.
+  ROLLOUT_FROZEN_HPAS=()
+  freeze_rollout_hpas
   run_load_and_wait sdk "$USERS" "$RATE" "$DURATION" "$WARMUP" "$COOLDOWN"
   sleep "$ROLLOUT_DELAY"
   if ! kill -0 "$LOAD_PID" 2>/dev/null; then
@@ -519,10 +564,17 @@ run_rollout() {
   SAMPLER_PID=""
 
   summary_gate "rollout completed" "$( (( rollout_rc == 0 )) && echo pass || echo fail )" "deployments=${names[*]}"
-  local max_unavailable
-  max_unavailable="$(awk -F'\t' '{ if ($3 > max) max = $3 } END { print max + 0 }' "$OUT_DIR/unavailable.tsv")"
-  summary_gate "unavailableReplicas stayed 0" "$( (( max_unavailable == 0 )) && echo pass || echo fail )" \
-    "max_unavailable=$max_unavailable samples=$(wc -l <"$OUT_DIR/unavailable.tsv")"
+  local max_unavailable availability_breaches samples
+  read -r max_unavailable availability_breaches samples < <(awk -F'\t' '
+    { if ($6 > max) max = $6; if ($3 > 0 && $4 < $3) breaches++; n++ }
+    END { printf "%d %d %d\n", max + 0, breaches + 0, n + 0 }
+  ' "$OUT_DIR/unavailable.tsv")
+  summary_gate "availableReplicas never below desired" \
+    "$( (( availability_breaches == 0 )) && echo pass || echo fail )" \
+    "breaches=$availability_breaches samples=$samples"
+  summary_gate "extra unavailable within maxSurge" \
+    "$( (( max_unavailable <= 1 )) && echo pass || echo fail )" \
+    "max_unavailable=$max_unavailable"
 
   local bad_pods
   bad_pods="$(kcn get pods -l 'app.kubernetes.io/name=nonoka-im' -o json |
@@ -530,6 +582,7 @@ run_rollout() {
   summary_gate "no failed app pods" "$( (( bad_pods == 0 )) && echo pass || echo fail )" "failed_pods=$bad_pods"
 
   finish_load || true
+  restore_rollout_hpas
   wait_kafka_gate || true
   evaluate_load_gates 1
   wait_mongo_at_least_acked || true
@@ -540,9 +593,12 @@ run_rollout() {
   extra="$(jq -n \
     --argjson load "$(sdk_load_summary)" \
     --argjson max_unavailable "$max_unavailable" \
+    --argjson availability_breaches "$availability_breaches" \
+    --argjson samples "$samples" \
     --arg load_report "$LOAD_REPORT" \
     --arg deployments "${names[*]}" \
     '{deployments:($deployments|split(" ")),max_unavailable_replicas:$max_unavailable,
+      availability_breaches:$availability_breaches,samples:$samples,
       loadtest:$load,evidence:{load_report:$load_report,unavailable_samples:"unavailable.tsv"}}')"
   finish_mode "k8s-ha-drill-rollout" "$extra"
 }
@@ -852,6 +908,20 @@ start_cpu_burner() {
 
 CPU_BURNER_PIDS=()
 
+wait_for_hpa_min() {
+  local hpa_gw="$1" hpa_mw="$2" min_gw="$3" min_mw="$4"
+  local deadline=$((SECONDS + HPA_SCALE_DOWN_TIMEOUT)) gw mw
+  while (( SECONDS < deadline )); do
+    gw="$(replicas_for_component gateway)"
+    mw="$(replicas_for_component msgworker)"
+    if [[ "$gw" == "$min_gw" && "$mw" == "$min_mw" ]]; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
 run_hpa() {
   local hpa_gw hpa_mw min_gw min_mw max_gw max_mw
   mkdir -p "$OUT_DIR"
@@ -866,17 +936,20 @@ run_hpa() {
   min_mw="$(kcn get hpa "$hpa_mw" -o jsonpath='{.spec.minReplicas}')"
   max_mw="$(kcn get hpa "$hpa_mw" -o jsonpath='{.spec.maxReplicas}')"
   info "HPA gateway $min_gw..$max_gw msgworker $min_mw..$max_mw"
+  info "waiting for HPA to return to minReplicas before measuring scale-up"
+  if ! wait_for_hpa_min "$hpa_gw" "$hpa_mw" "$min_gw" "$min_mw"; then
+    fail "gateway/msgworker HPA did not return to minReplicas (gateway=$min_gw msgworker=$min_mw)"
+  fi
+  local start_gw start_mw
+  start_gw="$(replicas_for_component gateway)"
+  start_mw="$(replicas_for_component msgworker)"
+  info "HPA start replicas: gateway=$start_gw msgworker=$start_mw"
 
   ensure_loadtest
   local hpa_tokens="$BASE_OUT_DIR/tokens-hpa-${HPA_USERS}.csv"
   prepare_tokens_for "$HPA_USERS" "$hpa_tokens" "$OUT_DIR/token-setup.log"
   run_load_and_wait sdk-hpa "$HPA_USERS" "$HPA_RATE" "$HPA_DURATION" "$WARMUP" "$COOLDOWN"
   sleep 20
-
-  local start_gw start_mw
-  start_gw="$(replicas_for_component gateway)"
-  start_mw="$(replicas_for_component msgworker)"
-  info "HPA initial replicas: gateway=$start_gw msgworker=$start_mw"
   local stress_used=0
   if (( HPA_CPU_STRESS == 1 )); then
     stress_used=1
@@ -1035,6 +1108,7 @@ run_all() {
 cleanup() {
   local rc=$?
   trap - EXIT INT TERM
+  restore_rollout_hpas || true
   stop_load
   cleanup_netpol
   if [[ -n "$SAMPLER_PID" ]] && kill -0 "$SAMPLER_PID" 2>/dev/null; then

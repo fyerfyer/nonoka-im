@@ -46,6 +46,12 @@ type Config struct {
 	// sending them to an arbitrary endpoint. Empty uses
 	// DefaultAllowedKeyRefs.
 	AllowedKeyRefs []string
+	// AllowMissingKey resolves an endpoint with an empty credential instead of
+	// failing when key_ref is not configured. It exists for the fake Agent
+	// runtime used by load tests and the K8s lab, where no model call is made.
+	// Production must leave it false so a missing provider secret fails closed
+	// before a run starts.
+	AllowMissingKey bool
 }
 
 // ProbeModel is one model returned by a provider's GET /v1/models endpoint.

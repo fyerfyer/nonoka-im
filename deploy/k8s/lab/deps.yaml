@@ -442,15 +442,15 @@ spec:
               containerPort: 9092
             - name: controller
               containerPort: 9093
+          # A TCP probe avoids starting a second JVM every 10s on the same
+          # 1-CPU budget as the broker. The old exec probe competed with the
+          # broker for CPU and made consumer group commands time out.
           readinessProbe:
-            exec:
-              command:
-                - /opt/kafka/bin/kafka-broker-api-versions.sh
-                - --bootstrap-server
-                - localhost:9092
-            initialDelaySeconds: 10
-            periodSeconds: 10
-            timeoutSeconds: 10
+            tcpSocket:
+              port: kafka
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
             failureThreshold: 12
           livenessProbe:
             tcpSocket:
@@ -461,10 +461,10 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 250m
+              cpu: 500m
               memory: 512Mi
             limits:
-              cpu: "1"
+              cpu: "2"
               memory: 1Gi
           volumeMounts:
             - name: data
