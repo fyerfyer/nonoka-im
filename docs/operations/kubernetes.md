@@ -167,6 +167,8 @@ chart 支持 `networkPolicy.enabled`，默认关闭。开启后，模板允许�
 
 kind 的默认 CNI（kindnet）不实现 NetworkPolicy。把 `networkPolicy.enabled=true` apply 到 kind 只能验证 YAML 能渲染，不能证明规则真的阻断流量；要验证隔离，使用 Calico/Cilium 之类的 CNI。反过来，kind 里“能连通”也不能说明生产 NetworkPolicy 配置正确。
 
+`values-ha-lab.yaml` 的 `networkPolicy.ingressController.podSelector` 使用 `matchLabels` 形式（`{matchLabels: {app.kubernetes.io/name: traefik}}`），因为 chart 模板会把该值原样放到 `NetworkPolicyPeer.podSelector`。如果写成 bare map，API server 会把未知的 `app.kubernetes.io/name` 字段丢掉，最终生成 `podSelector: {}` 并允许该 namespace 的所有 Pod；chart owner 后续应修正模板或 schema。
+
 ## 8. HA kind lab（1 control-plane + 3 workers）
 
 多节点 HA lab 的入口是 `scripts/k8s-up.sh`，默认 `MODE=ha`、`PROFILE=full`：
@@ -402,6 +404,13 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 - HPA 默认 CPU 70% 只是起点；gateway 连接数和 msgworker lag 更接近真实容量，得用 custom metrics 或 KEDA。HA drill 的 CPU burner 只用于触发控制器行为，不是容量结论。
 - PDB 不能保护 Deployment rollout、HPA scale-down 或直接 `kubectl delete pod`；不要把它当成应用层无损发布的唯一保障。drill 里 PDB 只通过 Eviction API 验证。
 - single-node `MODE=single` 使用 kindnet，不执行 NetworkPolicy；只有 Calico 的 HA lab 才能验证隔离。
+- `k8s-up.sh` 在 kind 创建/镜像导入期间可能遇到 kube-controller-manager 因 liveness/leader 选举进入 CrashLoopBackOff；脚本会重建 static pod，必要时重启 control-plane kubelet，并在 Calico Pod 实际 Ready 后继续，而不是把 `rollout status` 超时当成失败。
+- 复用 dirty lab 时，脚本会先删除 `agent-quota-*` 的重复 `messages`/`inboxes`/`mention_inboxes` 文档；如果 Mongo 中已有不可修复的索引冲突，仍然建议 `make k8s-down` 后从空 Mongo 重建。
+- force-delete 的 Pod 可能留下半开 PostgreSQL 连接；lab 的 Postgres 设置 `idle_in_transaction_session_timeout=30s`、`idle_session_timeout=10min` 和 TCP keepalive 来回收。生产环境也应配置这些参数或连接池探活，否则 orphan session 可能长期持有 advisory lock。
+- Agent fake runtime 仍会解析 model KeyRef；lab Secret 因此注入一个占位 `DEEPSEEK_API_KEY`（fake runtime 不会发起 provider 请求）。这是 app 侧耦合，不是真实密钥。
+- 单宿主 kind lab 上，Agent D2 的 560 个 run 在 180s 默认 drain deadline 附近波动；本次一次默认运行在 180s 时还剩 14 个 run，约 20s 后全部完成。需要稳定门禁时可用 `AGENT_DRAIN_TIMEOUT=300 ./scripts/k8s-fault.sh agent d2`，脚本默认仍保持 180s。
+- msgworker drill 暴露了一个真实消费者停滞：某些 partition 的 consumer 在 fallback push receipt 到离线用户后不再推进 offset，Kafka lag 冻结；重启对应 msgworker Pod 后 lag 立即归零。drill 不会把这种失败当 pass，报告目录保留 `summary.json`/日志。
+- 多副本 msgworker 同时启动时曾出现 `kafka topic shape check failed ... still missing after concurrent create` 的 FATAL 并重启一次；这是 ensureTopics 并发创建竞态，建议应用侧用 leader/重试处理。
 - `scripts/k8s-fault.sh` 的 Mongo 持久化计数包含 `messages`、`inboxes` 和 `mention_inboxes`；P2P 的一次 send 通常产生多个文档，所以门槛是 `docs >= ACKed`，不是精确相等。
 - 删除 gateway Pod 后，旧 WebSocket 连接会收到 1001 close frame；客户端必须启用自动重连。当前 SDK loadtest 的 `reconnects` 统计包含自动重连和 forced reconnect storm。
 
