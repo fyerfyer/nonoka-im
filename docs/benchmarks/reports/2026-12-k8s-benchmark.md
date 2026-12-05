@@ -1,6 +1,6 @@
 # Kubernetes 部署回归压测 — 2026-12
 
-> Status: report。代码 commit `2b1b29c` + lab bench 配置 `80a32ba`。2026-12-06 在 `nonoka-ha` kind 多节点 lab 上运行。Host: 12 vCPU / 15 GiB / 单 Docker host。**这是一次部署回归和容量边界探测，不是生产容量、SLA 或 multi-AZ 结论。** 方法见 [../k8s-benchmark.md](../k8s-benchmark.md)。
+> Status: report。代码 commit `2b1b29c`；lab/bench 配置在同一 `feat/k8s-ha-closure` 分支。2026-12-06 在 `nonoka-ha` kind 多节点 lab 上运行。Host: 12 vCPU / 15 GiB / 单 Docker host。**这是一次部署回归和容量边界探测，不是生产容量、SLA 或 multi-AZ 结论。** 方法见 [../k8s-benchmark.md](../k8s-benchmark.md)。
 
 ## 1. 问题
 
@@ -15,7 +15,7 @@
 | 项 | 值 |
 | --- | --- |
 | 日期 | 2026-12-06 |
-| Commit | `2b1b29c` + `80a32ba`（`k8s-bench` group gateway / lab DB pool 修复） |
+| Commit | `2b1b29c`（代码）+ 同分支 lab/bench 配置 |
 | 宿主 | 12 vCPU、15 GiB RAM、单 Docker host；kind 节点共享 CPU/IO/网络 |
 | kind / Kubernetes | kind v0.33.0；Kubernetes v1.37.0 |
 | 集群 | `nonoka-ha`：1 control-plane + 3 workers；Calico；Traefik NodePort → 宿主 `18000` |

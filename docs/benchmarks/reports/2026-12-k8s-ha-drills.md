@@ -1,6 +1,6 @@
 # Kubernetes 多节点 HA drills — 2026-12
 
-> Status: report。代码 commit: `2b1b29c`，文档/bench 配置 commit: `80a32ba`。Host: 12 vCPU / 15 GiB / 单 Docker host。这是一次性 lab 快照，不是生产 HA、容量或 SLA 结论。Runbook 见 [../../operations/kubernetes.md](../../operations/kubernetes.md)，部署回归压测见 [2026-12-k8s-benchmark.md](2026-12-k8s-benchmark.md)。
+> Status: report。代码 commit: `2b1b29c`；lab/bench 配置在同一 `feat/k8s-ha-closure` 分支。Host: 12 vCPU / 15 GiB / 单 Docker host。这是一次性 lab 快照，不是生产 HA、容量或 SLA 结论。Runbook 见 [../../operations/kubernetes.md](../../operations/kubernetes.md)，部署回归压测见 [2026-12-k8s-benchmark.md](2026-12-k8s-benchmark.md)。
 
 ## 1. 问题
 
@@ -19,7 +19,7 @@
 | 项 | 值 |
 | --- | --- |
 | 日期 | 2026-12-06 |
-| Commit | `2b1b29c`（代码）+ `80a32ba`（文档/bench 配置） |
+| Commit | `2b1b29c`（代码）+ 同分支 lab/bench 配置 |
 | 宿主 | 12 vCPU、15 GiB RAM、单 Docker host；kind 节点共享 CPU/IO/网络 |
 | kind / Kubernetes | kind v0.33.0；Kubernetes v1.37.0 |
 | 集群 | `nonoka-ha`：1 control-plane + 3 workers；context `kind-nonoka-ha` |
