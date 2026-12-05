@@ -1,6 +1,8 @@
 # Kubernetes 与 HA lab
 
-本文描述 nonoka-im 的 Kubernetes/Helm 部署、kind app-HA lab、gateway/msgworker fault drill 和常用 runbook。目标是验证“应用层 HA”：多 gateway 连接排空、msgworker 扩缩容、Kafka consumer group 恢复、迁移顺序和探针语义。
+本文描述 nonoka-im 的 Kubernetes/Helm 部署、chart 组件 profile、单节点 kind 快速 lab 和常用 runbook。目标是验证“应用层 HA”：多 gateway 连接排空、msgworker 扩缩容、Kafka consumer group 恢复、迁移顺序和探针语义。
+
+> 多节点 HA lab（1 control-plane + 3 workers、Calico、metrics-server、Traefik、PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills）见 [kubernetes-ha-lab.md](kubernetes-ha-lab.md)。本文的 kind 章节仍是单节点快速 lab；不要把单节点结果当作生产 HA 或容量结论。
 
 本文**不**把 Kubernetes 变成生产平台方案。chart 只管理 nonoka-im 应用进程；PostgreSQL、Redis、MongoDB、Kafka、OpenFGA 由外部提供。kind lab 使用单节点、emptyDir、明文连接，只是开发/实验环境，不是高可用或持久化方案。
 
@@ -11,9 +13,11 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 
 | 文件 | 作用 |
 | --- | --- |
 | `Chart.yaml` | chart 元数据和 `appVersion`（未设置 `image.tag` 时作为镜像 tag）。 |
-| `values.yaml` | 安全默认值：每个 workload 1 副本；HPA、PDB、NetworkPolicy、Ingress 默认关闭。 |
-| `values-ha.yaml` | 多副本 gateway/msgworker、PDB/拓扑分布等 HA 参考值。 |
-| `values-kind.yaml` | kind 专用值：NodePort 30080、低资源、自动建 topic 和 lab 镜像 tag 等。 |
+| `values.yaml` | 安全默认值：IM-only（gateway + msgworker）；Agent/Bot worker 默认关闭；HPA、PDB、NetworkPolicy、Ingress 默认关闭。 |
+| `values-im.yaml` / `values-im-bot.yaml` / `values-full.yaml` | 显式组件 profile：IM-only、IM + 外部 Bot、完整 Agent 平台。 |
+| `values-ha.yaml` | 生产 HA 参考：四个 workload 多副本、PDB/HPA/拓扑分布/NetworkPolicy。 |
+| `values-ha-lab.yaml` | 多节点 kind lab：Traefik、PDB/HPA、NetworkPolicy、fake Agent runtime 和快速 drill 参数。 |
+| `values-kind.yaml` | 单节点 kind 快速 lab：NodePort 30080、低资源、自动建 topic 和 lab 镜像 tag 等。 |
 | `files/{gateway,msgworker,agent-worker,bot-worker}.yaml` | 基础 YAML 配置，渲染进 ConfigMap；`config.<component>` 做深度覆盖。 |
 | `templates/` | Deployment、Service、ConfigMap、迁移 Job、PDB、HPA、ServiceMonitor 等资源。 |
 
@@ -26,7 +30,9 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 
 | `nonokaEnv` | 映射为 `NONOKA_ENV`；生产默认 `production`，会拒绝 demo/弱 secret。 |
 | `openfga.apiUrl` / `openfga.storeId` / `openfga.modelId` / `openfga.autoBootstrap` | OpenFGA 端点和固定 store/model；生产关闭 auto bootstrap。 |
 | `data.postgres.dsn` / `data.mongodb.uri` / `data.redis.*` / `data.kafka.*` | 非 secret 端点；空值时可以改由 `existingSecret` 的 envFrom 提供。 |
-| `gateway.replicas` / `msgworker.replicas` / `agentWorker.replicas` / `botWorker.replicas` | 各 workload 副本数。 |
+| `gateway.enabled` / `msgworker.enabled` / `agentWorker.enabled` / `botWorker.enabled` | 组件开关；`msgworker` 依赖 `gateway`，`agentWorker`/`botWorker` 依赖 `msgworker`。 |
+| `global.nodeSelector` / `global.tolerations` / `global.affinity` / `global.topologySpreadConstraints` | 全局调度默认值；组件级配置覆盖。 |
+| `gateway.replicas` / `msgworker.replicas` / `agentWorker.replicas` / `botWorker.replicas` | 各 workload 副本数；HPA 开启时 Deployment 以 `hpa.minReplicas` 为下限。 |
 | `gateway.publicUrl` | 客户端拿到的公共 WebSocket URL，例如 `wss://im.example.com/ws`。 |
 | `gateway.service.type` / `gateway.service.port` / `gateway.service.nodePort` | 公共 HTTP/WS Service；kind 使用 `NodePort` + 30080。 |
 | `gateway.grpcService.enabled` | 创建 headless `gateway-grpc` Service，供 msgworker/agent-worker 按 pod 发现。 |
@@ -60,7 +66,26 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 
 
 ## 2. 安装与迁移
 
-生产安装示例：
+组件 profile 示例：
+
+```bash
+# IM-only（chart 默认）
+helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-im.yaml \
+  --set existingSecret=nonoka-im-secrets --wait
+
+# IM + 外部 Bot
+helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-im-bot.yaml \
+  --set existingSecret=nonoka-im-secrets --wait
+
+# 完整 Agent 平台
+helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-full.yaml \
+  --set existingSecret=nonoka-im-secrets --wait
+```
+
+生产 HA 安装示例：
 
 ```bash
 kubectl create namespace nonoka
@@ -72,8 +97,10 @@ helm upgrade --install nonoka deploy/helm/nonoka-im \
   --set openfga.storeId=YOUR_STORE_ID \
   --set openfga.modelId=YOUR_MODEL_ID \
   --set gateway.publicUrl=wss://im.example.com/ws \
-  --wait --timeout 10m
+  --wait --timeout 15m
 ```
+
+IM-only 仍需要 OpenFGA 和一个 32+ 字节的 `AGENT_SECRET_KEY`；`BOT_SECRET_KEY` 未设置时回退到它。`values-im.yaml` 只控制是否启动 Agent/Bot worker，不会隐藏 gateway 的 Agent/Bot HTTP API。
 
 `nonoka.env` 至少包含上一节的 required keys；不要把它提交到仓库。`helm upgrade --install` 是幂等的，但每次 upgrade 都会按 values 重置 Deployment 副本数；如果副本由 HPA 管理，不要让 values 的 replicas 与 HPA 的 `minReplicas` 冲突。
 
@@ -118,15 +145,19 @@ readiness 503 只表示“不要把新流量发给我”，不保证旧连接立
 | HPA scale-down | HPA 直接改 Deployment 的 replicas | 否；需要 `behavior.scaleDown` stabilization 和足够的 `minReplicas`。 |
 | `kubectl delete pod` / fault drill | 直接删除 Pod | 否；这是故意绕过 PDB 的故障注入。 |
 
-chart 的 PDB 只在 `pdb.enabled=true` 且 `replicas>1` 时渲染。gateway 的 HA 参考值通常设置 `maxUnavailable: 1`，保证节点 drain 时至少保留一个 gateway；`unhealthyPodEvictionPolicy: AlwaysAllow` 避免不健康 Pod 阻塞节点维护。PDB 不阻止 Deployment 在滚动更新时按 strategy 删除 Pod，所以 gateway 必须使用 `maxUnavailable: 0`，让新 Pod Ready 后再终止旧 Pod。
+chart 的 PDB 在 `pdb.enabled=true` 且**有效副本数** `max(replicas, hpa.minReplicas)` 大于 1 时渲染，所以 `replicas=1 + hpa.minReplicas=2` 不会漏掉 PDB。gateway 的 HA 参考值通常设置 `maxUnavailable: 1`，保证节点 drain 时至少保留一个 gateway；`unhealthyPodEvictionPolicy: AlwaysAllow` 避免不健康 Pod 阻塞节点维护。PDB 不阻止 Deployment 在滚动更新时按 strategy 删除 Pod，所以 gateway 必须使用 `maxUnavailable: 0`，让新 Pod Ready 后再终止旧 Pod。
 
-HPA 默认用 CPU 70%，并设置 300s scale-down stabilization、每 120s 最多缩 1 个 Pod。CPU 只是起点：gateway 的连接数和 msgworker 的 Kafka lag 更接近真实容量信号，生产应优先用自定义 metrics；msgworker 的 lag 扩缩容用 KEDA 的 Kafka scaler 通常比 CPU HPA 更合适。gateway `minReplicas` 不要低于 2，否则 PDB、rollout 和单 Pod 故障都会让公共 WS 不可用。
+HPA 开启时 Deployment 的 `spec.replicas` 使用 `hpa.minReplicas`，避免一次 `helm upgrade` 把 HPA 已扩的副本数打回 values。HPA 默认用 CPU 70%，并设置 300s scale-down stabilization、每 120s 最多缩 1 个 Pod。CPU 只是起点：gateway 的连接数和 msgworker 的 Kafka lag 更接近真实容量信号，生产应优先用自定义 metrics；msgworker 的 lag 扩缩容用 KEDA 的 Kafka scaler 通常比 CPU HPA 更合适。gateway `minReplicas` 不要低于 2，否则 PDB、rollout 和单 Pod 故障都会让公共 WS 不可用。
+
+`values-ha.yaml` 的 hostname topology spread 使用 `minDomains: 2`（Kubernetes 1.28+；chart 在 1.27 自动去掉该字段），确保至少两个可调度域；仅有 `maxSkew: 1` 时，单节点仍可能合宿全部副本。`values-ha-lab.yaml` 让 control-plane 也可调度应用，保证 drain 一个 worker 后仍有足够节点。
 
 ## 5. Ingress 与多 gateway
 
 公共 WebSocket 只暴露一个 URL，例如 `wss://im.example.com/ws`，由 Ingress/Service 把新连接分到任意 gateway。客户端不应拿到每个 Pod 的地址；`gateway.publicUrl` 就是所有客户端看到的公共 URL。
 
-ingress-nginx 参考 annotations：
+ingress-nginx 已于 2026-03 EOL，新部署推荐 Traefik（WebSocket 原生支持）或 Gateway API 实现。chart 只在 `ingress.className` 包含 `nginx` 时注入 nginx annotations；Traefik 不需要这些注解。
+
+ingress-nginx 参考 annotations（仅 nginx）：
 
 ```yaml
 nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
@@ -134,7 +165,7 @@ nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 nginx.ingress.kubernetes.io/proxy-buffering: "off"
 ```
 
-读/写超时必须大于 gateway heartbeat timeout（默认 90s）和客户端空闲间隔；3600s 给长连接留足余量。`proxy-buffering: off` 避免流式帧被缓冲。TLS 终止在 Ingress 时，`gateway.publicUrl` 使用 `wss://`，chart 在 ingress 打开时注入 `TRUST_PROXY_HEADERS=true`。
+Traefik lab 值使用 hostless Ingress + `gateway.publicUrl`；生产可以用 host/TLS，chart 从第一个 host 和 TLS 配置推导 WS URL。读/写超时必须大于 gateway heartbeat timeout（默认 90s）和客户端空闲间隔；3600s 给长连接留足余量。TLS 终止在 Ingress 时，`gateway.publicUrl` 使用 `wss://`，chart 在 ingress 打开时注入 `TRUST_PROXY_HEADERS=true`。
 
 不需要 sticky session。gateway 把会话、路由和设备索引放在 Redis；客户端重连到任一 gateway 后可以恢复订阅和 run stream。不要配置 `upstream-hash-by: $remote_addr` 之类的会话黏性，它会在 Pod 故障时把用户固定到不可用节点并造成负载倾斜。
 
@@ -156,18 +187,23 @@ chart 永远不创建 PostgreSQL、Redis、MongoDB、Kafka 或 OpenFGA。这样�
 
 ## 7. NetworkPolicy 与 kind CNI
 
-chart 支持 `networkPolicy.enabled`，默认关闭。开启后，模板允许：
+chart 支持 `networkPolicy.enabled`，默认关闭，并且只为已启用的组件渲染策略。开启后，模板允许：
 
-- ingress-nginx 和 monitoring namespace 访问 gateway/worker 端口；
+- Ingress controller 和 monitoring namespace 访问 gateway/worker 端口；
+- 应用 namespace（`networkPolicy.ingressNamespace`，默认 release namespace）访问 gateway HTTP/gRPC 和 worker health/metrics；
 - 应用访问 DNS；
-- 应用访问 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 的 data ports；
+- 应用访问 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 的 data ports（含 Sentinel 26379、Redis Cluster bus 16379、OTLP 4317/4318、Meilisearch 7700）；
 - 应用访问 HTTPS 出口（provider API、对象存储等）。
 
-如果依赖在 release namespace 之外，需要把它们的 CIDR 放进 `networkPolicy.egress.dataCIDRs`；只填端口不会自动放行外部地址。需要访问公网 HTTP（不是 HTTPS）时，应显式增加 `80` 端口规则，而不要打开 `allowAllEgress`。
+`networkPolicy.egress.appNamespace` 只控制应用 egress，不再同时控制 ingress；比如依赖在独立 namespace 时，不会切断同 release namespace 的 worker→gateway 流量。如果依赖在 release namespace 之外，需要把它们加入 `networkPolicy.egress.dataCIDRs`；只填端口不会自动放行外部地址。需要访问公网 HTTP（不是 HTTPS）时，应显式增加 `80` 端口规则，而不要打开 `allowAllEgress`。
 
-kind 的默认 CNI（kindnet）不实现 NetworkPolicy。把 `networkPolicy.enabled=true` apply 到 kind 只能验证 YAML 能渲染，不能证明规则真的阻断流量；要验证隔离，使用 Calico/Cilium 之类的 CNI。反过来，kind 里“能连通”也不能说明生产 NetworkPolicy 配置正确。
+kubelet probe 从 node IP 发起；在 Calico/Cilium 下把节点网段放进 `networkPolicy.probeCIDRs`，否则 Probe 可能被策略阻断。NodePort/LoadBalancer 且未启用 Ingress 时，把入口 CIDR 放进 `networkPolicy.gatewayPublicCIDRs`。migration Job 也有独立的 NetworkPolicy，允许访问 PostgreSQL。
 
-## 8. kind lab 快速开始
+kind 的默认 CNI（kindnet）不实现 NetworkPolicy。把 `networkPolicy.enabled=true` apply 到 kind 只能验证 YAML 能渲染，不能证明规则真的阻断流量；要验证隔离，使用 Calico/Cilium 之类的 CNI。多节点 lab 使用 Calico，见 [kubernetes-ha-lab.md](kubernetes-ha-lab.md)。
+
+## 8. 单节点 kind 快速 lab
+
+> 本节是单节点快速 lab，用于功能 smoke 和单 Pod 故障注入；不能验证节点 drain、PDB 跨节点、topology spread、HPA 或 Ingress。多节点 HA lab 见 [kubernetes-ha-lab.md](kubernetes-ha-lab.md)。
 
 前置工具：Docker、kind、kubectl、Helm v3、Go、openssl、jq。全部在 PATH 中；`make k8s-kind-up` 会在缺工具时直接报错。
 
@@ -216,7 +252,9 @@ make k8s-kind-down
 
 `--keep-cluster` 保留 kind 节点但删除 namespace；`--keep-namespace` 保留 namespace 和依赖（emptyDir 数据仍在 Pod 生命周期内），适合反复跑 Helm。`make k8s-kind-down` 默认全部删除。
 
-## 9. Fault drills
+## 9. 单节点 fault drills
+
+> 多节点 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills 见 [kubernetes-ha-lab.md](kubernetes-ha-lab.md)。本节命令仍针对单节点 `values-kind.yaml` lab。
 
 ### 9.1 命令与选择器
 
@@ -301,8 +339,8 @@ Kubernetes 里的 3-broker Kafka 应由 operator/托管服务提供；本仓库�
 
 ## 10. 限制
 
-- kind lab 是单节点、单 broker、单 Mongo、单 OpenFGA、单 Redis；没有 multi-AZ、节点故障、磁盘故障或网络分区证明。
-- 所有 lab 依赖使用 emptyDir；Pod 重建会丢失 PostgreSQL/Mongo/Kafka 数据，OpenFGA memory 会丢失 store/model。
+- 本文的单节点 kind lab 是单节点、单 broker、单 Mongo、单 OpenFGA、单 Redis；没有 multi-AZ、节点故障、磁盘故障或网络分区证明。多节点 lab 见 [kubernetes-ha-lab.md](kubernetes-ha-lab.md)，它仍然只证明应用层行为，不是生产容量。
+- 所有 lab 依赖使用 emptyDir；Pod 重建会丢失 PostgreSQL/Mongo/Kafka 数据，OpenFGA memory 会丢失 store/model。多节点 lab 把依赖固定在 control-plane，避免 worker drain 时丢数据。
 - Kafka/Redis 的 TLS/SASL 尚未在 lab 中配置；chart 只透传连接参数，生产必须由依赖侧提供认证和加密。
 - HPA 默认 CPU 70% 只是起点；gateway 连接数和 msgworker lag 更接近真实容量，得用 custom metrics 或 KEDA。
 - PDB 不能保护 Deployment rollout、HPA scale-down 或直接 `kubectl delete pod`；不要把它当成应用层无损发布的唯一保障。
@@ -326,6 +364,7 @@ Kubernetes 里的 3-broker Kafka 应由 operator/托管服务提供；本仓库�
 ## 12. 相关文档
 
 - 部署拓扑、Compose 和 secrets：[deployment.md](deployment.md)
+- 多节点 HA lab 与 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills：[kubernetes-ha-lab.md](kubernetes-ha-lab.md)
 - 探针、metrics、日志和告警：[observability.md](observability.md)
 - 启动/Kafka/Mongo/Agent 常见问题：[troubleshooting.md](troubleshooting.md)
 - Kafka HA / broker fault drill：[KAFKA_HA.md](../../deploy/compose/KAFKA_HA.md)
