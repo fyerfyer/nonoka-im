@@ -241,11 +241,10 @@ networkPolicy:
   # Kind's docker network and pod CIDR. Adjust when the lab host uses different
   # ranges or when the CNI enforces probe traffic.
   probeCIDRs:
-    # Kind host/docker network (172.16.0.0/12 covers the common 172.18-31
-    # ranges) and the pod network used by Calico in cluster-ha.yaml.
+    # Kubelet probes originate from the node (kind's docker network), not from
+    # pod IPs. Do NOT add the pod CIDR or 10.0.0.0/8 here: an ipBlock covering
+    # pod addresses would allow every namespace and defeat the namespace rules.
     - 172.16.0.0/12
-    - 192.168.0.0/16
-    - 10.0.0.0/8
   gatewayPublicCIDRs: []
   egress:
     allowAllEgress: false

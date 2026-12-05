@@ -612,8 +612,8 @@ run_ingress() {
 # ---------------------------------------------------------------------------
 
 namespace_service() {
-  local component="$1" field="$2"
-  kcn get service -l "app.kubernetes.io/component=$component" -o jsonpath="{.items[0].$field}" 2>/dev/null
+  local component="$1"
+  kcn get service -l "app.kubernetes.io/component=$component" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
 }
 
 create_netpol_client() {
@@ -660,8 +660,8 @@ run_netpol() {
     kc create namespace monitoring >/dev/null
     NETPOL_CREATED_MONITORING=1
   fi
-  gw_svc="$(namespace_service gateway '{.metadata.name}')"
-  mw_svc="$(namespace_service msgworker '{.metadata.name}')"
+  gw_svc="$(namespace_service gateway)"
+  mw_svc="$(namespace_service msgworker)"
   [[ -n "$gw_svc" && -n "$mw_svc" ]] || fail "gateway/msgworker Services not found"
   gw_fqdn="${gw_svc}.${NAMESPACE}.svc.cluster.local"
   mw_fqdn="${mw_svc}.${NAMESPACE}.svc.cluster.local"
