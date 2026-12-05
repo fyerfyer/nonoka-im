@@ -84,7 +84,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressController.namespace | quote }}
           podSelector:
-            {{- toYaml $ingressSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $ingressSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.gateway.ports.http }}
@@ -112,7 +112,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.gateway.ports.http }}
@@ -154,7 +154,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.msgworker.ports.metrics }}
@@ -198,7 +198,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.agentWorker.ports.health }}
@@ -244,7 +244,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.botWorker.ports.health }}

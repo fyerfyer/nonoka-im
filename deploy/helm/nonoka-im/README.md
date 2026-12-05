@@ -252,7 +252,7 @@ gateway:
 
 Ingress namespace and egress application namespace are deliberately separate. If callers and data services live in different namespaces, set both. The extended `dataPorts` default covers PostgreSQL 5432, Redis 6379/26379, Redis Cluster bus 16379, MongoDB 27017, Kafka 9092, OpenFGA 8080, OTLP 4317/4318 and Meilisearch 7700.
 
-`allowAllEgress: true` renders only the DNS rule and permits all other egress. Use it only when another layer enforces egress policy. `probeCIDRs` must be populated when the CNI enforces host-to-pod probe traffic; some CNIs treat kubelet probes differently.
+`allowAllEgress: true` renders `egress: [{}]`, i.e. it permits all egress. Use it only when another layer enforces egress policy. `probeCIDRs` must be populated when the CNI enforces host-to-pod probe traffic; some CNIs treat kubelet probes differently. `networkPolicy.ingressController.podSelector` and `networkPolicy.monitoring.podSelector` accept a full LabelSelector or a bare label map; the chart wraps bare maps in `matchLabels`. A probe `ipBlock` cannot distinguish node IPs from pod IPs, so do not include the whole pod CIDR (for example `10.0.0.0/8`); that would allow every namespace and defeat the isolation rules.
 
 The kind-default CNI (`kindnet`) does not enforce NetworkPolicy. The objects still render and are useful with Calico or Cilium, but a plain single-node kind run does not prove isolation. `gatewayPublicCIDRs` is empty by default, so a NodePort/LoadBalancer gateway behind default-deny remains reachable only from the configured in-cluster namespaces until you add public CIDRs.
 
@@ -372,7 +372,7 @@ All containers run as non-root with a read-only root filesystem, no privilege es
 - ingress enabled with `nonoka.example.com` and `nonoka-im-tls` placeholders;
 - `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled.
 
-Replace the ingress host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide database endpoints through the Secret or `data.*`. If data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs` and set `networkPolicy.egress.appNamespace` correctly. With `DoNotSchedule`, pods stay Pending when there are fewer schedulable nodes than replicas; size the node pool or relax the constraint to `ScheduleAnyway`.
+Replace the ingress host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide database endpoints through the Secret or `data.*`. If data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs` and set `networkPolicy.egress.appNamespace` correctly. With `DoNotSchedule`, `minDomains: 2` requires at least two schedulable node domains; `maxSkew: 1` alone does not prevent co-location on a single node. Size the node pool accordingly or relax the constraint to `ScheduleAnyway`.
 
 ## HA lab profile
 

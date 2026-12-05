@@ -316,6 +316,15 @@ k8s-ha-drill:
 k8s-bench:
 	@./scripts/k8s-bench.sh $(ARGS)
 
+.PHONY: k8s-plan k8s-plan-test
+# validate a node/replica/PDB/topology plan and print the Helm command
+k8s-plan:
+	@./scripts/k8s-plan.sh $(ARGS)
+
+# cluster-free self-test for scripts/k8s-plan.sh
+k8s-plan-test:
+	@./scripts/k8s-plan-test.sh
+
 
 .PHONY: demo
 # start the full demo stack (postgres / redis / mongo / kafka / openfga /

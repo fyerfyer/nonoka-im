@@ -269,6 +269,26 @@ added unless the user supplied one explicitly.
 {{- end -}}
 
 {{/*
+Render a NetworkPolicyPeer podSelector. Kubernetes expects a LabelSelector
+(matchLabels/matchExpressions). Accept both the full selector shape and the
+common bare label map, wrapping bare labels in matchLabels so they are not
+silently dropped by the API server.
+*/}}
+{{- define "nonoka.labelSelector" -}}
+{{- $selector := .selector -}}
+{{- if not $selector -}}
+{}
+{{- else if not (kindIs "map" $selector) -}}
+{}
+{{- else if or (hasKey $selector "matchLabels") (hasKey $selector "matchExpressions") -}}
+{{- toYaml $selector -}}
+{{- else -}}
+matchLabels:
+{{- toYaml $selector | nindent 2 }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Kubelet probes originate from the node, outside the pod network. Allow the
 configured probe CIDRs on the component's probe/metrics ports.
 */}}

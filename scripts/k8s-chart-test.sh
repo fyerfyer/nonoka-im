@@ -321,6 +321,19 @@ assert_contains "$TMP_DIR/migrate-netpol.yaml" 'port: 5432' "migration policy al
 render_ok networkpolicy-no-migration --set networkPolicy.enabled=true --set migration.enabled=false
 assert_count "$TMP_DIR/networkpolicy-no-migration.yaml" '^kind: NetworkPolicy$' 2 "migration-disabled release renders no migrate policy"
 
+# NetworkPolicyPeer.podSelector must be a LabelSelector. The chart accepts a
+# bare label map and wraps it in matchLabels; a bare map would otherwise be
+# silently dropped by the API server and allow every pod in the namespace.
+render_ok networkpolicy-bare-selector \
+  --set networkPolicy.enabled=true \
+  --set-json 'networkPolicy.monitoring.podSelector={"app.kubernetes.io/name":"prometheus"}'
+if grep -A1 -F 'podSelector:' "$TMP_DIR/networkpolicy-bare-selector.yaml" | grep -q 'matchLabels:'; then
+  pass
+else
+  fail "bare NetworkPolicy podSelector was not wrapped in matchLabels"
+fi
+assert_contains "$TMP_DIR/networkpolicy-bare-selector.yaml" 'app.kubernetes.io/name: prometheus' "bare NetworkPolicy selector keeps its labels"
+
 # agent-events single source and explicit conflict validation.
 render_ok topics \
   --set data.kafka.agentEventsTopic=im-agent-events \
