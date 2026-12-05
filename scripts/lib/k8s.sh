@@ -841,7 +841,7 @@ sdk_load_summary() {
   jq -n \
     --argjson total_sent "$(num_or_zero "$total_sent")" \
     --argjson total_acked "$(num_or_zero "$total_acked")" \
-    --argjson ack_ratio_pct "$(num_or_zero "$ack_pct")" \
+    --argjson ack_ratio_pct "$ack_pct" \
     --argjson reconnects "$(num_or_zero "$reconnects")" \
     --argjson send_failures "$(num_or_zero "$send_failures")" \
     '{total_sent:$total_sent,total_acked:$total_acked,
