@@ -169,6 +169,8 @@ kind 的默认 CNI（kindnet）不实现 NetworkPolicy。把 `networkPolicy.enab
 
 `values-ha-lab.yaml` 的 `networkPolicy.ingressController.podSelector` 使用 `matchLabels` 形式（`{matchLabels: {app.kubernetes.io/name: traefik}}`），因为 chart 模板会把该值原样放到 `NetworkPolicyPeer.podSelector`。如果写成 bare map，API server 会把未知的 `app.kubernetes.io/name` 字段丢掉，最终生成 `podSelector: {}` 并允许该 namespace 的所有 Pod；chart owner 后续应修正模板或 schema。
 
+`probeCIDRs` 只应包含 kubelet/节点来源（kind 下是 docker 网络 `172.16.0.0/12`），**不要**把 `192.168.0.0/16` 或 `10.0.0.0/8` 整个 Pod CIDR 加进去；NetworkPolicy 的 `ipBlock` 无法区分节点和 Pod，否则所有 namespace 的 Pod 都会被当成 probe 放行。
+
 ## 8. HA kind lab（1 control-plane + 3 workers）
 
 多节点 HA lab 的入口是 `scripts/k8s-up.sh`，默认 `MODE=ha`、`PROFILE=full`：
