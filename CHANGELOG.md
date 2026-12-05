@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Kubernetes HA closure (2026-12)
+
+- Helm chart now has component flags and explicit profiles: IM-only (default), IM + external Bot, full Agent platform, production HA, multi-node kind HA lab and single-node quick lab. Disabled components render no dangling Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor.
+- Chart correctness: gateway listen ports follow values; PDB depends on `max(replicas, hpa.minReplicas)`; HPA-enabled Deployments use the HPA floor; NetworkPolicy separates ingress/egress namespaces and supports probe/public CIDRs, extended data ports and migration egress; `agent-events` topic has one source; migration `DB_MIGRATE` cannot be overridden by `extraEnv`; headless gateway-grpc publishes not-ready addresses.
+- Gateway dispatch resolves one node ID from `-node-id`/`GATEWAY_NODE_ID` and uses `dispatch.gateways` as the Redis-unavailable fallback; `/v1/dispatch/gateway` returns deduped URLs.
+- Web client uses `gatewayUrls` for reconnect failover and supports `NEXT_PUBLIC_GATEWAY_ORIGINS` in CSP; the Go SDK discovery/rotation behavior is documented.
+- Multi-node kind lab: 1 control-plane + 3 workers, Calico NetworkPolicy, metrics-server HPA, Traefik ingress, dependencies pinned to the control-plane, and `values-ha-lab.yaml` with PDB/HPA/fast Agent drill settings.
+- New HA drills: Eviction-API PDB, node drain, rollout, HPA scale up/down, ingress failover, NetworkPolicy connectivity, topology spread, and Agent graceful/SIGKILL/sweeper drills with DB/Mongo/Kafka gates.
+- New `scripts/k8s-bench.sh` K8s deployment regression harness (P2P/group/reconnect/agent) and opt-in `test/k8se2e`; kind remains a single-host lab, not a production capacity claim.
+
 ### Release hardening (2026-12)
 
 - Snowflake message IDs are now strings end-to-end in Web/Agent JSON; Web no longer converts them through `Number()`, Go SDK accepts both strings and numbers, and P2P/system ACKs resolve canonical messages by `topic_seq` instead of trusting a client-supplied 64-bit `msg_id`.

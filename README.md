@@ -118,15 +118,22 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
 
 更详细的本地开发、配置和故障排查见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/development.md](docs/development.md)。
 
-Kubernetes app-HA lab 使用单节点 kind + Helm chart：
+Kubernetes 部署使用 dependency-free Helm chart，组件 profile 可选：
 
 ```bash
-make k8s-kind-up       # kind + 单节点依赖 + 2 个 gateway
-make k8s-fault-gateway # SDK 负载中删除一个 gateway Pod 并跑 gate
+# 多节点 HA lab：1 control-plane + 3 workers，Calico + metrics-server + Traefik
+make k8s-up
+make k8s-ha-drill      # PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills
+make k8s-bench         # K8s 部署回归压测（需要 lab 已启动）
+make k8s-down
+
+# 单节点快速 lab
+make k8s-kind-up
+make k8s-fault-gateway
 make k8s-kind-down
 ```
 
-完整说明见 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
+Chart profile：`values-im.yaml`（IM-only，默认）、`values-im-bot.yaml`（IM+Bot）、`values-full.yaml`（完整 Agent 平台）、`values-ha.yaml`（生产 HA 参考）、`values-ha-lab.yaml`（多节点 lab）。完整说明见 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
 
 ## 项目结构
 
@@ -165,7 +172,7 @@ make k8s-kind-down
 ├── web/app                    # 官方 Web 客户端（Next.js App Router）
 ├── deploy/compose             # Compose 拓扑（demo/scale/cluster/test）与部署参考
 ├── deploy/helm/nonoka-im      # Kubernetes Helm chart（应用进程；不含数据库/Kafka）
-├── deploy/k8s                 # kind cluster 与 DEV/LAB ONLY 单节点依赖
+├── deploy/k8s                 # kind cluster（单节点/多节点）、Calico/metrics-server/Traefik addons、DEV/LAB ONLY 依赖
 ├── configs                    # 运行配置
 ├── docs                       # 当前设计/运维文档；历史文档在 docs/archive/
 ├── test/integration           # 真实基础设施集成测试
@@ -187,7 +194,7 @@ make k8s-kind-down
 | HTTP / WebSocket / Bot 协议 | [docs/reference/http-api.md](docs/reference/http-api.md)、[docs/reference/websocket.md](docs/reference/websocket.md)、[docs/reference/bot-protocol.md](docs/reference/bot-protocol.md) |
 | 配置 | [docs/reference/configuration.md](docs/reference/configuration.md) |
 | 部署 / 观测 / 容量 / 保留期 | [docs/operations/](docs/operations/) |
-| Kubernetes / HA lab | [docs/operations/kubernetes.md](docs/operations/kubernetes.md) |
+| Kubernetes / HA lab / K8s bench | [docs/operations/kubernetes.md](docs/operations/kubernetes.md)、[docs/benchmarks/k8s-benchmark.md](docs/benchmarks/k8s-benchmark.md) |
 | 压测与报告 | [docs/benchmarks/README.md](docs/benchmarks/README.md) |
 | 历史方案 | [docs/archive/README.md](docs/archive/README.md) |
 

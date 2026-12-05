@@ -114,9 +114,12 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `make build` — 构建生产二进制到 `bin/`。
 - `make tools` — 构建开发/压测工具到 `bin/`。
 - `make docs-format` / `make docs-check` — 格式化/检查 Markdown。
-- `make k8s-lint` — helm lint/template（default、values-ha、values-kind）；需要 Helm v3。
-- `make k8s-kind-up` / `make k8s-kind-down` — 单节点 kind lab 的创建/清理。
-- `make k8s-fault-gateway` / `make k8s-fault-msgworker` — 在 SDK 负载下删除一个 Pod 并跑 HA gate。
+- `make k8s-lint` / `make k8s-chart-test` — 所有 profile 的 helm lint/template + 128 项 chart 断言；需要 Helm v3。
+- `make k8s-up` / `make k8s-down` — 1 control-plane + 3 workers 的 kind HA lab（Calico + metrics-server + Traefik）；`make k8s-kind-up` 是单节点快速 lab 的别名。
+- `make k8s-fault-gateway` / `k8s-fault-msgworker` / `k8s-fault-agent` — SDK/Agent 负载下的 Pod kill、sweeper、持久化和重复回复 gate。
+- `make k8s-drill-pdb` / `drain` / `rollout` / `hpa` / `ingress` / `netpol` / `topology` / `k8s-ha-drill` — 多节点 HA 行为演练。
+- `make k8s-bench` — K8s 部署回归压测（P2P/group/reconnect/agent；kind 单宿主不是生产容量）。
+- `./scripts/k8s-plan.sh` — 节点数、副本、PDB/HPA、topology spread 的拓扑规划校验。
 - 无 lint target；CI 跑 gofmt、`go mod tidy -diff`、`make compose-config`、`make k8s-lint`、wire 校验、架构/集成/race/release-gate 测试，并单独跑 `go vet ./...`。前端：`pnpm lint` / `pnpm format`，CI 还会校验 `pnpm proto:gen` 生成物无 diff。
 
 ### 分支命名
@@ -140,9 +143,11 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 管理 gateway、msgworker、agent-worker、bot-worker 和 `nonoka-migrate` hook Job；**不管理 PostgreSQL / Redis / MongoDB / Kafka / OpenFGA**。`existingSecret` 的 key 是应用环境变量名，生产固定 OpenFGA store/model 并关闭 auto bootstrap。
 
 - chart 值文件：`values.yaml`（安全默认）、`values-ha.yaml`（多副本/PDB）、`values-kind.yaml`（NodePort 30080）。
-- kind 依赖：`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 单节点 emptyDir 栈；`deploy/k8s/kind/cluster.yaml` 把 NodePort 30080 映射到宿主 18000。
+- kind 依赖：`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 单节点 emptyDir 栈；`deploy/k8s/kind/cluster.yaml` 把 NodePort 30080 映射到宿主 18000（单节点），`cluster-ha.yaml` 是 1 CP + 3 workers + Calico 的多节点 lab。
+- addons：`deploy/k8s/lab/addons/` 提供 vendored Calico、metrics-server 和 Traefik chart/values；HA lab 用 Calico 真实执行 NetworkPolicy。
 - 操作手册：`docs/operations/kubernetes.md`，包含探针/排空、PDB/HPA/Ingress、NetworkPolicy、kind quickstart、fault drill 和 runbook。
-- 本地验证：`make k8s-kind-up` → `make k8s-fault-gateway` / `make k8s-fault-msgworker` → `make k8s-kind-down`；不要用这些 lab 结果声称生产 HA，单节点没有 multi-AZ、TLS/SASL 或持久化证明。
+- 本地验证：`make k8s-up` → `make k8s-ha-drill` / `make k8s-bench` → `make k8s-down`；单节点快速验证用 `make k8s-kind-up`。不要用这些 lab 结果声称生产 HA：kind 是单 Docker host，依赖仍是单节点 emptyDir，没有 multi-AZ、TLS/SASL 或持久化证明。
+- 测试：`test/k8se2e` 是 opt-in Go e2e（`NONOKA_K8S_E2E=1`），驱动真实 lab drill；`scripts/k8s-chart-test.sh` 和 `scripts/k8s-plan-test.sh` 不需要集群。
 
 ## 测试规范（重要）
 

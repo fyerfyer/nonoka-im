@@ -149,9 +149,15 @@ func TestK8sHADrills(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", script, drill)
 			cmd.Dir = root
+			contextName := envDefault("NONOKA_K8S_CONTEXT", defaultContext)
+			namespace := envDefault("NONOKA_K8S_NAMESPACE", defaultNamespace)
+			clusterName := strings.TrimPrefix(contextName, "kind-")
 			cmd.Env = append(os.Environ(),
-				"NONOKA_K8S_CONTEXT="+envDefault("NONOKA_K8S_CONTEXT", defaultContext),
-				"NONOKA_K8S_NAMESPACE="+envDefault("NONOKA_K8S_NAMESPACE", defaultNamespace),
+				"NONOKA_K8S_CONTEXT="+contextName,
+				"NONOKA_K8S_NAMESPACE="+namespace,
+				"KUBE_CONTEXT="+contextName,
+				"NAMESPACE="+namespace,
+				"CLUSTER_NAME="+clusterName,
 			)
 			out, err := cmd.CombinedOutput()
 			if err != nil {

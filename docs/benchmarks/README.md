@@ -26,9 +26,12 @@
 | `scripts/agent-perf.sh` / `cmd/agent-bench` | Agent queue/claim microbenchmark 和 probe baseline。 |
 | `cmd/mongo-bench` | P2P inbox write benchmark（majority writes）。 |
 | `scripts/fault-kafka.sh` | 3-broker `kafka-ha.yml` lab 的 Kafka broker fault drill。 |
+| `scripts/k8s-bench.sh`（`make k8s-bench`） | 多节点 kind K8s 部署回归：P2P/group/reconnect/agent 场景、per-pod metrics、环境元数据。见 [k8s-benchmark.md](k8s-benchmark.md)。 |
 | `scripts/db-budget.sh`（`make db-budget`） | 连接预算计算器，不是吞吐 benchmark。 |
 
 服务端栈和 load generator 要来自同一个 commit。跑之前用 `make loadtest`（或 `go build ./test/loadtest`）构建生成器。
+
+Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和资源 limit，对比 Compose/K8s 的部署开销；kind 是单 Docker host，结果只能写成部署回归和 HA 行为证据，不能写成生产容量。
 
 ## 3. 报告索引
 
@@ -38,6 +41,7 @@
 | [reports/2026-12-perf-gates.md](reports/2026-12-perf-gates.md) | 2026-12 的 `ack-50k`/`ack-100k` gate、post-hardening smoke、revalidation 和 cgroup 信息。 |
 | [reports/2026-12-agent-replica-matrix.md](reports/2026-12-agent-replica-matrix.md) | 干净的 2/4/8 agent-worker replica matrix；pre/post lag、queue-drain gate、counter-only delta、64 partitions。32 users @0.5 msg/s（16 offered/s）低于饱和，适合看延迟/隔离，不是容量上限。 |
 | [reports/2026-12-k8s-fault-drills.md](reports/2026-12-k8s-fault-drills.md) | kind 单节点 app-HA lab 的 gateway/msgworker Pod kill drill；ACK、Mongo 持久化、Kafka lag/DLQ 和浏览器重连证据，不是生产 HA 容量结论。 |
+| [reports/2026-12-k8s-ha-drills.md](reports/2026-12-k8s-ha-drills.md) | 1 CP + 3 workers kind lab 的 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent 演练；应用层 HA 行为，不是生产容量。 |
 | `test/loadtest/reports/` | 原始 JSON/CSV、`summary.md`、metrics/profile snapshots。文件内嵌环境信息；比较前先读。 |
 | [../archive/performance-report-2026-06.md](../archive/performance-report-2026-06.md) | 2026-06 单节点 baseline；已被 2026-11 报告取代，只作历史背景。 |
 | [../archive/agent-concurrency-2026-12.md](../archive/agent-concurrency-2026-12.md) | 历史 Agent queue/concurrency probe notes。 |

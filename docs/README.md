@@ -45,7 +45,7 @@
 
 - [operations/README.md](operations/README.md) — 运维文档索引。
 - [operations/deployment.md](operations/deployment.md) — demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查。
-- [operations/kubernetes.md](operations/kubernetes.md) — Helm chart、kind app-HA lab、PDB/HPA/Ingress、fault drill 和 runbook。
+- [operations/kubernetes.md](operations/kubernetes.md) — Helm chart profiles、多节点 kind HA lab、PDB/drain/rollout/HPA/Ingress/NetworkPolicy、gateway/msgworker/agent drill 和 runbook。
 - [operations/observability.md](operations/observability.md) — health/ready、metrics、OTLP/Jaeger、告警、pprof、日志。
 - [operations/capacity.md](operations/capacity.md) — Kafka、MongoDB、PostgreSQL、Redis 的容量与扩缩容旋钮。
 - [operations/pgbouncer-sizing.md](operations/pgbouncer-sizing.md) — PostgreSQL 连接预算与 PgBouncer 公式。
@@ -65,6 +65,7 @@
 ### 性能与基准
 
 - [benchmarks/README.md](benchmarks/README.md) — benchmark 方法论、harness 索引、报告索引、如何新增报告。
+- [benchmarks/k8s-benchmark.md](benchmarks/k8s-benchmark.md) — Kubernetes 部署回归压测（P2P/group/reconnect/agent；kind 单宿主不是生产容量）。
 - [benchmarks/im-loadtest.md](benchmarks/im-loadtest.md) — IM WebSocket 压测快速入口。
 - [benchmarks/agent-loadtest.md](benchmarks/agent-loadtest.md) — Agent 端到端压测与 replica matrix。
 - [benchmarks/perf-gates.md](benchmarks/perf-gates.md) — 群 fan-out / ACK gate、Kafka drill、Mongo write benchmark 的 runbook。
