@@ -34,11 +34,12 @@ const (
 type DispatchService struct {
 	pb.UnimplementedDispatchServiceServer
 
-	redis     redis.UniversalClient
-	strategy  string
-	localNode *GatewayNode
-	nodeTTL   time.Duration
-	log       *log.Helper
+	redis       redis.UniversalClient
+	strategy    string
+	localNode   *GatewayNode
+	staticNodes []*GatewayNode
+	nodeTTL     time.Duration
+	log         *log.Helper
 
 	cacheMu sync.RWMutex
 	alive   []*GatewayNode
@@ -47,8 +48,10 @@ type DispatchService struct {
 	ringKey string
 }
 
-// NewDispatchService creates a new dispatch service.
-func NewDispatchService(redis redis.UniversalClient, dispatchConf *conf.Dispatch, logger log.Logger) *DispatchService {
+// NewDispatchService creates a new dispatch service. nodeID is the resolved
+// gateway identity (from -node-id, GATEWAY_NODE_ID, or the hostname fallback);
+// passing it in keeps dispatch, heartbeat registry, and logs on the same ID.
+func NewDispatchService(redis redis.UniversalClient, dispatchConf *conf.Dispatch, nodeID string, logger log.Logger) *DispatchService {
 	strategy := strategyConsistentHash
 	nodeTTL := defaultNodeTTL
 
@@ -61,15 +64,16 @@ func NewDispatchService(redis redis.UniversalClient, dispatchConf *conf.Dispatch
 		}
 	}
 
-	// Build local node info from config or environment
-	localNode := buildLocalNode(dispatchConf)
+	// Build local node info from the resolved identity, config, and environment.
+	localNode := buildLocalNode(dispatchConf, nodeID)
 
 	s := &DispatchService{
-		redis:     redis,
-		strategy:  strategy,
-		localNode: localNode,
-		nodeTTL:   nodeTTL,
-		log:       log.NewHelper(logger),
+		redis:       redis,
+		strategy:    strategy,
+		localNode:   localNode,
+		staticNodes: buildStaticNodes(dispatchConf),
+		nodeTTL:     nodeTTL,
+		log:         log.NewHelper(logger),
 	}
 
 	s.log.Infof("dispatch service created: strategy=%s local_node=%s url=%s",
@@ -79,20 +83,20 @@ func NewDispatchService(redis redis.UniversalClient, dispatchConf *conf.Dispatch
 
 // Gateway returns the optimal gateway URL for the client.
 // It first discovers alive gateway nodes from Redis, then applies the
-// configured dispatch strategy. Falls back to the local node if Redis
-// is unavailable or no nodes are registered.
+// configured dispatch strategy. Falls back to the static dispatch list when
+// Redis has no alive nodes (or discovery failed without a cached snapshot),
+// and finally to the local node when no static list is configured.
 func (s *DispatchService) Gateway(ctx context.Context, req *pb.GetGatewayRequest) (*pb.GetGatewayReply, error) {
 	nodes := s.aliveNodes(ctx)
 	if len(nodes) == 0 {
-		s.log.Debugf("no alive gateway nodes found, falling back to local node: %s", s.localNode.URL)
-		return &pb.GetGatewayReply{GatewayUrl: s.localNode.URL}, nil
+		return s.staticFallback(req.GetUserId()), nil
 	}
 
 	// Apply dispatch strategy
 	selected := s.selectNode(nodes, req.GetUserId())
 	if selected == nil {
 		// Should not happen, but fallback just in case
-		return &pb.GetGatewayReply{GatewayUrl: s.localNode.URL}, nil
+		return s.staticFallback(req.GetUserId()), nil
 	}
 
 	// Build the full URL list so multi-gateway-aware clients can cache it.
@@ -102,6 +106,59 @@ func (s *DispatchService) Gateway(ctx context.Context, req *pb.GetGatewayRequest
 		req.GetUserId(), s.strategy, selected.NodeID, urls)
 
 	return &pb.GetGatewayReply{GatewayUrl: selected.URL, GatewayUrls: urls}, nil
+}
+
+// staticFallback serves dispatch.gateways when dynamic discovery is empty.
+// Clients use the returned list for failover, so the local node is preferred
+// when it belongs to the static list; otherwise the strategy-selected static
+// node comes first and the remaining URLs follow.
+func (s *DispatchService) staticFallback(userID int64) *pb.GetGatewayReply {
+	if len(s.staticNodes) == 0 {
+		s.log.Debugf("no alive or static gateway nodes found, falling back to local node: %s", s.localNode.URL)
+		return &pb.GetGatewayReply{GatewayUrl: s.localNode.URL}
+	}
+
+	localURL := s.localNode.URL
+	for _, n := range s.staticNodes {
+		if n.URL == localURL {
+			urls := dedupeGatewayURLs(localURL, s.staticNodes)
+			s.log.Debugf("gateway dispatched from static list: user_id=%d selected=local urls=%v", userID, urls)
+			return &pb.GetGatewayReply{GatewayUrl: localURL, GatewayUrls: urls}
+		}
+	}
+
+	selected := s.selectNode(s.staticNodes, userID)
+	if selected == nil {
+		selected = s.staticNodes[0]
+	}
+	urls := dedupeGatewayURLs(selected.URL, s.staticNodes)
+	s.log.Debugf("gateway dispatched from static list: user_id=%d selected=%s urls=%v", userID, selected.NodeID, urls)
+	return &pb.GetGatewayReply{GatewayUrl: selected.URL, GatewayUrls: urls}
+}
+
+// buildStaticNodes converts the configured gateway list into dispatch nodes,
+// preserving configuration order and dropping empty or duplicate URLs.
+func buildStaticNodes(dispatchConf *conf.Dispatch) []*GatewayNode {
+	if dispatchConf == nil || len(dispatchConf.Gateways) == 0 {
+		return nil
+	}
+	nodes := make([]*GatewayNode, 0, len(dispatchConf.Gateways))
+	seen := make(map[string]struct{}, len(dispatchConf.Gateways))
+	for _, gw := range dispatchConf.Gateways {
+		if gw == nil {
+			continue
+		}
+		url := strings.TrimSpace(gw.GatewayUrl)
+		if url == "" {
+			continue
+		}
+		if _, ok := seen[url]; ok {
+			continue
+		}
+		seen[url] = struct{}{}
+		nodes = append(nodes, &GatewayNode{NodeID: gw.NodeId, URL: url})
+	}
+	return nodes
 }
 
 // dedupeGatewayURLs returns the selected URL first, followed by the remaining
@@ -218,11 +275,16 @@ func (s *DispatchService) selectByRing(nodes []*GatewayNode, key string) *Gatewa
 	return nodes[0]
 }
 
-// buildLocalNode constructs the local gateway node info.
+// buildLocalNode constructs the local gateway node info from the already
+// resolved node identity (flag/env/hostname).
 // Priority: 1) GATEWAY_WS_ADDR environment override 2) config static gateways
 // matching this node_id 3) first static gateway 4) localhost default.
-func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
-	nodeID := os.Getenv("GATEWAY_NODE_ID")
+func buildLocalNode(dispatchConf *conf.Dispatch, resolvedNodeID string) *GatewayNode {
+	nodeID := strings.TrimSpace(resolvedNodeID)
+	// Keep the constructor safe for callers that have not resolved an ID yet.
+	if nodeID == "" {
+		nodeID = strings.TrimSpace(os.Getenv("GATEWAY_NODE_ID"))
+	}
 	if nodeID == "" {
 		nodeID, _ = os.Hostname()
 	}
@@ -239,18 +301,23 @@ func buildLocalNode(dispatchConf *conf.Dispatch) *GatewayNode {
 
 	if dispatchConf != nil {
 		for _, gw := range dispatchConf.Gateways {
-			if gw.NodeId == nodeID && gw.GatewayUrl != "" {
-				return &GatewayNode{
-					NodeID: nodeID,
-					URL:    gw.GatewayUrl,
+			if gw == nil {
+				continue
+			}
+			if gw.NodeId == nodeID {
+				if url := strings.TrimSpace(gw.GatewayUrl); url != "" {
+					return &GatewayNode{
+						NodeID: nodeID,
+						URL:    url,
+					}
 				}
 			}
 		}
 	}
 
 	wsAddr := ""
-	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 {
-		wsAddr = dispatchConf.Gateways[0].GatewayUrl
+	if dispatchConf != nil && len(dispatchConf.Gateways) > 0 && dispatchConf.Gateways[0] != nil {
+		wsAddr = strings.TrimSpace(dispatchConf.Gateways[0].GatewayUrl)
 	}
 	if wsAddr == "" {
 		wsAddr = "ws://localhost:8000/ws"

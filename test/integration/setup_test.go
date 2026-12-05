@@ -188,7 +188,18 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	authRepo := imdata.NewAuthRepo(d.DB(), d.Redis, testLogger)
 	authUC := biz.NewAuthUsecase(authRepo, authConf)
 	authSvc := service.NewAuthService(authUC)
-	dispatchSvc := gateway.NewDispatchService(d.Redis, &conf.Dispatch{Strategy: "consistent_hash"}, testLogger)
+	// Keep a static fallback list in the integration server so the HTTP
+	// dispatch endpoint is deterministic when Redis has no live heartbeats.
+	// The duplicate entry exercises URL deduplication by the dispatch service.
+	dispatchConf := &conf.Dispatch{
+		Strategy: "consistent_hash",
+		Gateways: []*conf.GatewayNode{
+			{NodeId: "gateway-test", GatewayUrl: testWSURL},
+			{NodeId: "gateway-test-2", GatewayUrl: "ws://127.0.0.1:18002/ws"},
+			{NodeId: "gateway-test-dup", GatewayUrl: testWSURL},
+		},
+	}
+	dispatchSvc := gateway.NewDispatchService(d.Redis, dispatchConf, "gateway-test", testLogger)
 	fgaAuthorizer, fgaCleanup := setupOpenFGA(t)
 
 	gwManager := gateway.NewManager(testLogger)
