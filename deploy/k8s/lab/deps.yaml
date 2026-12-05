@@ -66,6 +66,21 @@ spec:
               value: nonoka
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          # A force-deleted pod can leave PostgreSQL backends idle in
+          # transaction while they hold advisory locks; the server never sees
+          # a FIN for the dead pod network namespace. Reap those sessions so a
+          # SIGKILL drill can actually let the survivor's sweeper take over.
+          args:
+            - "-c"
+            - "idle_in_transaction_session_timeout=30s"
+            - "-c"
+            - "idle_session_timeout=10min"
+            - "-c"
+            - "tcp_keepalives_idle=30"
+            - "-c"
+            - "tcp_keepalives_interval=10"
+            - "-c"
+            - "tcp_keepalives_count=3"
           ports:
             - name: postgres
               containerPort: 5432
@@ -222,6 +237,15 @@ spec:
     spec:
       nodeSelector:
         nonoka.io/pool: infra
+      # The replica-set member host is `mongo:27017` so clients can use the
+      # Service. mongod must also resolve that name to itself; otherwise a
+      # container restart makes the local config invalid ("No host described
+      # in new configuration ... maps to this node"). Host aliases are
+      # per-pod, so clients still resolve the Service name normally.
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames:
+            - mongo
       containers:
         - name: mongo
           image: mongo:7
@@ -240,16 +264,15 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 12
+          # A TCP liveness probe avoids running mongosh (a Node.js process)
+          # inside the 500m CPU cgroup while agent/IM load is saturating the
+          # single lab host. The old exec probe timed out and restarted mongod.
           livenessProbe:
-            exec:
-              command:
-                - mongosh
-                - --quiet
-                - --eval
-                - db.adminCommand("ping").ok
+            tcpSocket:
+              port: mongo
             initialDelaySeconds: 15
             periodSeconds: 10
-            timeoutSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 6
           resources:
             requests:
