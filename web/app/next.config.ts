@@ -54,6 +54,9 @@ const csp = [
 const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
+  // Keep local development working when the app is opened through either
+  // localhost or 127.0.0.1; Next blocks cross-origin dev/HMR resources.
+  allowedDevOrigins: ["localhost", "127.0.0.1"],
   async headers() {
     return [
       {
