@@ -71,12 +71,18 @@ INTERNAL_PUSH_TOKEN=dev-internal-push-token-0123456789abcdef \
 ./bin/msgworker -conf ./configs/config.local-infra.yaml
 
 # 可选：Agent / Bot worker
+OPENFGA_API_URL=http://127.0.0.1:8080 \
+OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
+OPENFGA_AUTO_BOOTSTRAP=true \
 INTERNAL_PUSH_TOKEN=dev-internal-push-token-0123456789abcdef \
 AGENT_WORKER_JWT_SECRET=dev-agent-worker-jwt-secret-0123456789abcdef \
 AGENT_SECRET_KEY=dev-agent-secret-key-0123456789abcdef \
 ./bin/agent-worker -conf ./configs/agent-worker.yaml
 
 # bot-worker 优先读取 BOT_SECRET_KEY，未设置时回退到 AGENT_SECRET_KEY。
+OPENFGA_API_URL=http://127.0.0.1:8080 \
+OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
+OPENFGA_AUTO_BOOTSTRAP=true \
 BOT_SECRET_KEY=dev-bot-secret-key-0123456789abcdef \
 ./bin/bot-worker -conf ./configs/bot-worker.yaml
 ```
