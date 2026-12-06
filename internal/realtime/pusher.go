@@ -45,6 +45,12 @@ const (
 	// failed. The router's alive-node cache is also short-lived, so this is a
 	// belt-and-braces bound rather than a second discovery system.
 	dynamicFailureCooldown = 10 * time.Second
+
+	// dynamicConnGCInterval bounds how often idle/expired dynamic gateway
+	// connections and stale cooldowns are reaped. getOrCreateDynamicConn only
+	// sees addresses that are still being routed; a replaced gateway that is
+	// never selected again otherwise keeps its fd until Close.
+	dynamicConnGCInterval = time.Minute
 )
 
 // gatewayConn holds a connection to a single gateway node.
@@ -76,6 +82,11 @@ type GatewayPusher struct {
 	dynamicFailUntil map[string]time.Time
 	dynamicMu        sync.RWMutex
 	closed           bool
+	// dynamicGCInterval is a test seam; zero means dynamicConnGCInterval.
+	dynamicGCInterval time.Duration
+	gcStopCh          chan struct{}
+	gcDoneCh          chan struct{}
+	gcStopOnce        sync.Once
 
 	metrics *metrics.Metrics
 	log     *log.Helper
@@ -97,6 +108,7 @@ func NewGatewayPusher(gatewayAddrs []string, logger log.Logger, m ...*metrics.Me
 	if len(m) > 0 {
 		p.metrics = m[0]
 	}
+	p.startDynamicConnGC()
 
 	for _, addr := range gatewayAddrs {
 		conn, err := grpc.NewClient(addr,
@@ -744,6 +756,72 @@ func (p *GatewayPusher) batchPushStatic(ctx context.Context, userIDs []int64, ms
 	return totalDelivered, failedUserIDs, nil
 }
 
+// startDynamicConnGC launches the background connection reaper. It is called
+// once by NewGatewayPusher; a nil stop channel (as in literal test pushers)
+// simply means no goroutine was started.
+func (p *GatewayPusher) startDynamicConnGC() {
+	if p.gcStopCh != nil {
+		return
+	}
+	interval := p.dynamicGCInterval
+	if interval <= 0 {
+		interval = dynamicConnGCInterval
+	}
+	p.gcStopCh = make(chan struct{})
+	p.gcDoneCh = make(chan struct{})
+	go p.dynamicConnGCLoop(interval)
+}
+
+// stopDynamicConnGC is idempotent and safe to call from Close.
+func (p *GatewayPusher) stopDynamicConnGC() {
+	if p.gcStopCh == nil {
+		return
+	}
+	p.gcStopOnce.Do(func() { close(p.gcStopCh) })
+	if p.gcDoneCh != nil {
+		<-p.gcDoneCh
+	}
+}
+
+func (p *GatewayPusher) dynamicConnGCLoop(interval time.Duration) {
+	defer close(p.gcDoneCh)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-p.gcStopCh:
+			return
+		case now := <-ticker.C:
+			p.gcDynamicConns(now)
+		}
+	}
+}
+
+// gcDynamicConns removes dynamic connections that are no longer safe to reuse
+// and expired failure cooldowns. Both maps are bounded by the number of gateway
+// nodes seen during their retention window, so a linear sweep is cheap.
+func (p *GatewayPusher) gcDynamicConns(now time.Time) {
+	p.dynamicMu.Lock()
+	defer p.dynamicMu.Unlock()
+	if p.closed {
+		return
+	}
+	for addr, gc := range p.dynamicConns {
+		if p.isDynamicConnUsable(gc) {
+			continue
+		}
+		if gc != nil && gc.conn != nil {
+			_ = gc.conn.Close()
+		}
+		delete(p.dynamicConns, addr)
+	}
+	for addr, until := range p.dynamicFailUntil {
+		if !now.Before(until) {
+			delete(p.dynamicFailUntil, addr)
+		}
+	}
+}
+
 // getOrCreateDynamicConn returns an existing gRPC connection to addr or creates one.
 // It evicts connections that are shut down or older than maxDynamicConnAge to
 // avoid leaking fds when gateway nodes churn. A failed address is suppressed
@@ -1267,6 +1345,8 @@ func (p *GatewayPusher) batchPushReceiptsStatic(ctx context.Context, userIDs []i
 
 // Close closes all gRPC connections.
 func (p *GatewayPusher) Close() error {
+	p.stopDynamicConnGC()
+
 	p.connMu.Lock()
 	for _, gc := range p.staticConns {
 		if gc.conn != nil {
