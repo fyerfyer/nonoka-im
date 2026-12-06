@@ -81,6 +81,11 @@ type Consumer struct {
 
 	brokers []string
 	topic   string
+	groupID string
+
+	// progress is the concurrency-safe fetch/commit/dispatcher progress state
+	// used by the stall metrics reporter. It is created in Start.
+	progress *consumerProgress
 
 	// workerCount controls the shared keyed-worker pool. It is intentionally
 	// independent of the partition count; messages for one key (topic) are
@@ -235,6 +240,7 @@ func NewConsumer(cfg ConsumerConfig, handler MessageHandler, logger log.Logger) 
 		doneCh:              make(chan struct{}),
 		brokers:             append([]string(nil), cfg.Brokers...),
 		topic:               cfg.Topic,
+		groupID:             cfg.GroupID,
 		workerCount:         cfg.WorkerCount,
 		maxInflight:         cfg.MaxInflight,
 		maxRetries:          cfg.MaxRetries,
@@ -279,10 +285,22 @@ func (c *Consumer) Start(ctx context.Context) error {
 	// background, while the consumer group joins independently.
 	go c.probeMetadata(fetchCtx)
 
+	c.progress = newConsumerProgress(time.Now())
 	c.commits = newCommitTracker(c.reader, c.commitBatchSize, c.commitFlushInterval, c.log.Logger())
+	c.commits.progress = c.progress
+	if c.metrics != nil {
+		c.commits.onCommitFailure = c.metrics.IncKafkaCommitFailure
+	}
 	// The committer must outlive the fetch context: it drains completions from
 	// the dispatcher during graceful shutdown before Stop closes the reader.
 	c.commits.start(context.Background())
+
+	// The progress reporter must never block FetchMessage. lag lookups are
+	// bounded internally and run less often than the cheap gauge snapshot.
+	if c.metrics != nil {
+		go c.runProgressReporter(fetchCtx)
+		go c.runLagReporter(fetchCtx)
+	}
 
 	maxInflight := c.maxInflight
 	if maxInflight <= 0 {
@@ -300,9 +318,15 @@ func (c *Consumer) Start(ctx context.Context) error {
 		},
 		batchHandler,
 		func(msg kafka.Message, ok bool) {
+			c.progress.markInflightDone(msg)
 			c.commits.complete(msg, ok)
 		},
 		c.log.Logger())
+	if c.progress != nil {
+		c.dispatcher.onStart = func(msg kafka.Message) {
+			c.progress.markInflightStart(msg, time.Now())
+		}
+	}
 	c.dispatcher.start(handlerCtx)
 
 	defer func() {
@@ -328,6 +352,12 @@ func (c *Consumer) Start(ctx context.Context) error {
 			if fetchCtx.Err() != nil || c.isStopped() || isShutdownError(err) {
 				return nil
 			}
+			if c.metrics != nil {
+				c.metrics.IncKafkaFetchError()
+			}
+			if c.progress != nil {
+				c.progress.markFetchError()
+			}
 			c.log.Errorf("read message error: %v", err)
 			// A broker outage should not turn into a tight error/log loop.
 			select {
@@ -341,6 +371,9 @@ func (c *Consumer) Start(ctx context.Context) error {
 		}
 
 		c.ready.Store(true)
+		if c.progress != nil {
+			c.progress.markFetch(time.Now())
+		}
 		c.commits.trackFetched(msg)
 		c.log.Debugf("consumed message: topic=%s partition=%d offset=%d key=%s",
 			msg.Topic, msg.Partition, msg.Offset, string(msg.Key))
@@ -359,25 +392,100 @@ func (c *Consumer) Started() bool { return c.started.Load() }
 
 // Ready reports whether the consumer has connected to Kafka. It must not wait
 // for the first message: an idle topic would otherwise keep the worker
-// permanently unready. Fetches becomes non-zero after the reader reaches the
-// broker, even when the topic is empty.
+// permanently unready. It also must not read Reader.Stats(), because those
+// counters reset on rebalance and can flap readiness.
 func (c *Consumer) Ready() bool {
 	if !c.started.Load() {
 		return false
 	}
-	if c.ready.Load() || c.metadataReady.Load() {
-		return true
-	}
-	return c.reader != nil && c.reader.Stats().Fetches > 0
+	return c.ready.Load() || c.metadataReady.Load()
 }
 
-// Lag reports the reader's current lag estimate. It is a gauge; callers should
-// not use it for offset accounting.
-func (c *Consumer) Lag() int64 {
-	if c.reader == nil {
+const (
+	progressReportInterval = 5 * time.Second
+	lagReportInterval      = 10 * time.Second
+)
+
+// runProgressReporter publishes cheap progress gauges every 5s. It stops with
+// the fetch context so a stopped consumer does not keep touching metrics.
+func (c *Consumer) runProgressReporter(ctx context.Context) {
+	ticker := time.NewTicker(progressReportInterval)
+	defer ticker.Stop()
+	c.publishProgress()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.publishProgress()
+		}
+	}
+}
+
+func (c *Consumer) publishProgress() {
+	if c == nil || c.metrics == nil || c.progress == nil {
+		return
+	}
+	snapshot := c.progress.snapshot()
+	now := time.Now()
+	c.metrics.SetKafkaConsumerProgress(metrics.ConsumerProgress{
+		Ready:                    c.Ready(),
+		LastFetchAgeSeconds:      secondsSince(now, snapshot.LastFetch),
+		LastProcessedAgeSeconds:  secondsSince(now, snapshot.LastProcessed),
+		LastCommitAgeSeconds:     secondsSince(now, snapshot.LastCommit),
+		LagLastSuccessAgeSeconds: secondsSince(now, snapshot.LastLagOK),
+		InflightMessages:         snapshot.Inflight,
+		OldestInflightAgeSeconds: secondsSince(now, snapshot.OldestInflight),
+		CommitPending:            snapshot.CommitPending,
+	})
+}
+
+// runLagReporter queries broker-side committed group lag every 10s. It runs in
+// its own goroutine so a slow coordinator cannot delay progress reporting.
+func (c *Consumer) runLagReporter(ctx context.Context) {
+	ticker := time.NewTicker(lagReportInterval)
+	defer ticker.Stop()
+	c.publishLag(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.publishLag(ctx)
+		}
+	}
+}
+
+func (c *Consumer) publishLag(ctx context.Context) {
+	if c == nil || c.metrics == nil || c.progress == nil || c.groupID == "" {
+		return
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, groupLagTimeout)
+	defer cancel()
+	lag, err := c.GroupLag(lookupCtx)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.metrics.IncKafkaLagLookupError()
+			c.log.Debugf("kafka group lag lookup failed: group=%s err=%v", c.groupID, err)
+		}
+		return
+	}
+	c.metrics.SetKafkaLag(lag.Total)
+	c.metrics.ResetKafkaPartitionLag()
+	for _, partition := range lag.Partitions {
+		c.metrics.SetKafkaPartitionLag(partition.Partition, partition.Lag)
+	}
+	c.progress.markLagSuccess(time.Now())
+}
+
+func secondsSince(now, then time.Time) float64 {
+	if then.IsZero() {
 		return 0
 	}
-	return c.reader.Stats().Lag
+	if age := now.Sub(then).Seconds(); age > 0 {
+		return age
+	}
+	return 0
 }
 
 // probeMetadata marks the consumer ready once the topic exists and the broker
@@ -643,6 +751,12 @@ func (c *Consumer) sendToDLQ(ctx context.Context, msg kafka.Message, retryCount 
 			c.log.Warnf("message sent to DLQ: key=%s class=%s retry_count=%d source=%s/%d/%d",
 				string(msg.Key), class, retryCount, sourceTopic, msg.Partition, msg.Offset)
 			return nil
+		}
+		if c.metrics != nil {
+			c.metrics.IncKafkaDLQWriteFailure()
+		}
+		if c.progress != nil {
+			c.progress.markDLQWriteFailure()
 		}
 		c.log.Errorf("send to DLQ failed; will retry: key=%s err=%v", string(msg.Key), err)
 		select {
