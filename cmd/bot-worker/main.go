@@ -23,6 +23,7 @@ import (
 	mongostore "github.com/fyerfyer/nonoka-im/internal/im/storage/mongo"
 	kafkax "github.com/fyerfyer/nonoka-im/internal/kafka"
 	"github.com/fyerfyer/nonoka-im/internal/logging"
+	"github.com/fyerfyer/nonoka-im/internal/metrics/dbpool"
 	"github.com/fyerfyer/nonoka-im/internal/server"
 
 	"github.com/go-kratos/kratos/v2"
@@ -30,6 +31,7 @@ import (
 	"github.com/go-kratos/kratos/v2/config/file"
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/go-kratos/kratos/v2/middleware/tracing"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -100,6 +102,9 @@ func main() {
 		panic(fmt.Errorf("init data layer: %w", err))
 	}
 	defer cleanup()
+	if sqlDB, err := dataLayer.DB().DB(); err == nil {
+		_ = dbpool.RegisterPoolMetrics(prometheus.DefaultRegisterer, sqlDB, "bot-worker")
+	}
 
 	mongoClient, err := mongo.Connect(options.Client().ApplyURI(bc.Data.Mongodb.Uri))
 	if err != nil {
