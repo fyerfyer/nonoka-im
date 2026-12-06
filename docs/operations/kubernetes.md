@@ -468,7 +468,7 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 - 复用 dirty lab 时，脚本会先删除 `agent-quota-*` 的重复 `messages`/`inboxes`/`mention_inboxes` 文档；如果 Mongo 中已有不可修复的索引冲突，仍然建议 `make k8s-down` 后从空 Mongo 重建。
 - force-delete 的 Pod 可能留下半开 PostgreSQL 连接；lab 的 Postgres 设置 `idle_in_transaction_session_timeout=30s`、`idle_session_timeout=10min` 和 TCP keepalive 来回收。生产环境也应配置这些参数或连接池探活，否则 orphan session 可能长期持有 advisory lock。
 - Agent fake runtime 仍会校验 model catalog（enabled/curated/base URL），但不再要求 provider key；`AGENT_FAKE_RUNTIME=1` 时缺失的 `key_ref` 解析为空密钥，因此 lab Secret 不需要放置占位 `DEEPSEEK_API_KEY`。真实 runtime 仍然 fail closed。
-- 单宿主 kind lab 上，Agent D2 的 560 个 run 在 180s 默认 drain deadline 附近波动；本次一次默认运行在 180s 时还剩 14 个 run，约 20s 后全部完成。需要稳定门禁时可用 `AGENT_DRAIN_TIMEOUT=300 ./scripts/k8s-fault.sh agent d2`，脚本默认仍保持 180s。
+- 单宿主 kind lab 上，Agent D2 的 560 个 run 在 180s drain deadline 附近波动；一次 180s run 还剩 14 个 run，约 20s 后全部完成。脚本默认已改为 300s，避免把单宿主调度抖动误报成 D2 失败；仍可用 `AGENT_DRAIN_TIMEOUT=180` 复现早期时间预算。
 - 单 broker lab 在旧配置下（CPU limit 1 + 每 10s 启动 JVM 的 exec readiness probe）会长时间打满 CPU，consumer group 命令超时，partition reader 卡在 kafka-go 无 deadline 的 metadata/offset 读取；drill 会以 `state=unknown lag=...` 失败。lab 现在改用 TCP probe 和 2 CPU limit；`internal/kafka` 给 Reader 的底层连接加默认 `read_timeout`，避免 socket 无限挂起。但 read deadline 只解决无界等待，不增加 broker/Mongo 吞吐：默认 `group-100`/`agent-32` 过载时仍有 residual lag，需要扩容依赖或重启消费者，drill 会保留失败证据。
 - 多副本 msgworker 同时启动时曾出现 `kafka topic shape check failed ... still missing after concurrent create` 的 FATAL；`internal/kafka` 现在会在并发创建后重试 metadata 最多约 9s，仍失败的 topic 才进入 FATAL。若仍看到该错误，优先检查 broker metadata 传播和 `KAFKA_ENSURE_TOPICS` 的权限。
 - `scripts/k8s-fault.sh` 的 Mongo 持久化计数包含 `messages`、`inboxes` 和 `mention_inboxes`；P2P 的一次 send 通常产生多个文档，所以门槛是 `docs >= ACKed`，不是精确相等。

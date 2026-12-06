@@ -35,7 +35,7 @@
 #   AGENT_USERS/AGENT_HOT_AGENTS/AGENT_RATE           agent load (8/0/1)
 #   AGENT_DURATION/AGENT_WARMUP/AGENT_COOLDOWN        agent load (60s/10s/20s)
 #   AGENT_FAULT_DELAY      seconds before the agent kill         (20)
-#   AGENT_DRAIN_TIMEOUT    seconds to wait for run drain         (180)
+#   AGENT_DRAIN_TIMEOUT    seconds to wait for run drain         (300)
 #   AGENT_KAFKA_GROUP      agent consumer group                  (nonoka-agent-worker)
 #   AGENT_KAFKA_TOPIC      agent events topic                    (agent-events)
 #   AGENT_KAFKA_DLQ_TOPIC  agent DLQ topic                       (agent-events-dlq)
@@ -87,7 +87,7 @@ AGENT_WARMUP="${AGENT_WARMUP:-10s}"
 AGENT_DURATION="${AGENT_DURATION:-60s}"
 AGENT_COOLDOWN="${AGENT_COOLDOWN:-20s}"
 AGENT_FAULT_DELAY="${AGENT_FAULT_DELAY:-20}"
-AGENT_DRAIN_TIMEOUT="${AGENT_DRAIN_TIMEOUT:-180}"
+AGENT_DRAIN_TIMEOUT="${AGENT_DRAIN_TIMEOUT:-300}"
 AGENT_RECONCILE_TIMEOUT="${AGENT_RECONCILE_TIMEOUT:-90}"
 AGENT_KAFKA_GROUP="${AGENT_KAFKA_GROUP:-nonoka-agent-worker}"
 AGENT_KAFKA_TOPIC="${AGENT_KAFKA_TOPIC:-agent-events}"

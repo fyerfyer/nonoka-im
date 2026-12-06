@@ -1,6 +1,6 @@
 # Kubernetes 部署回归压测 — 2026-12
 
-> Status: report。代码 commit `2b1b29c`；lab/bench 配置在同一 `feat/k8s-ha-closure` 分支。2026-12-06 在 `nonoka-ha` kind 多节点 lab 上运行。Host: 12 vCPU / 15 GiB / 单 Docker host。**这是一次部署回归和容量边界探测，不是生产容量、SLA 或 multi-AZ 结论。** 方法见 [../k8s-benchmark.md](../k8s-benchmark.md)。
+> Status: historical report。这是 HPA freeze / sustainable 默认档位之前的 run；当前默认口径见 [2026-12-k8s-benchmark-v2.md](2026-12-k8s-benchmark-v2.md)。本文保留旧 `p2p-300` deficit 和 group/agent 容量失败证据，不再作为当前 benchmark 默认结果。Host: 12 vCPU / 15 GiB / 单 Docker host；不是生产容量、SLA 或 multi-AZ 结论。方法见 [../k8s-benchmark.md](../k8s-benchmark.md)。
 
 ## 1. 问题
 

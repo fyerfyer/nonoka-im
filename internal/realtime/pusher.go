@@ -35,6 +35,16 @@ const (
 	// connection. Older connections are closed and recreated to prevent fd leaks
 	// when gateway nodes are replaced frequently.
 	maxDynamicConnAge = 30 * time.Minute
+
+	// dynamicDialTimeout bounds one dial to a discovered gateway. A terminating
+	// gateway pod can remain in the alive-node cache briefly; a short timeout
+	// keeps one dead address from holding a push shard.
+	dynamicDialTimeout = 2 * time.Second
+
+	// dynamicFailureCooldown suppresses repeated dials to an address that just
+	// failed. The router's alive-node cache is also short-lived, so this is a
+	// belt-and-braces bound rather than a second discovery system.
+	dynamicFailureCooldown = 10 * time.Second
 )
 
 // gatewayConn holds a connection to a single gateway node.
@@ -60,8 +70,12 @@ type GatewayPusher struct {
 
 	// dynamicConns are connections to gateway nodes discovered via the router.
 	dynamicConns map[string]*gatewayConn // addr -> conn
-	dynamicMu    sync.RWMutex
-	closed       bool
+	// dynamicFailUntil suppresses repeated dials to a gateway address that just
+	// failed. A crashed gateway stays in the router through the alive-node
+	// cache TTL; without this cooldown every push would wait the dial timeout.
+	dynamicFailUntil map[string]time.Time
+	dynamicMu        sync.RWMutex
+	closed           bool
 
 	metrics *metrics.Metrics
 	log     *log.Helper
@@ -76,8 +90,9 @@ func NewGatewayPusher(gatewayAddrs []string, logger log.Logger, m ...*metrics.Me
 	}
 
 	p := &GatewayPusher{
-		log:          log.NewHelper(logger),
-		dynamicConns: make(map[string]*gatewayConn),
+		log:              log.NewHelper(logger),
+		dynamicConns:     make(map[string]*gatewayConn),
+		dynamicFailUntil: make(map[string]time.Time),
 	}
 	if len(m) > 0 {
 		p.metrics = m[0]
@@ -143,7 +158,7 @@ func (p *GatewayPusher) PushToUser(ctx context.Context, userID int64, msg *pb.Me
 			if !ok || node.GrpcAddr == "" {
 				continue
 			}
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				continue
@@ -154,6 +169,7 @@ func (p *GatewayPusher) PushToUser(ctx context.Context, userID int64, msg *pb.Me
 			})
 			if err != nil {
 				p.log.Warnf("push to user %d via gateway %s failed: %v", userID, node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				continue
 			}
 			delivered += resp.GetDeliveredCount()
@@ -187,13 +203,15 @@ func (p *GatewayPusher) PushRunEventsToUser(ctx context.Context, userID int64, e
 					if !ok || node.GrpcAddr == "" {
 						continue
 					}
-					gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+					gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 					if err != nil {
 						continue
 					}
 					resp, err := gc.client.PushRunEventsToUser(ctx, req)
 					if err == nil {
 						delivered += resp.GetDeliveredCount()
+					} else {
+						p.markDynamicFailure(node.GrpcAddr)
 					}
 				}
 				if delivered > 0 {
@@ -246,13 +264,15 @@ func (p *GatewayPusher) PushBotStreamEventToUser(ctx context.Context, userID int
 					if !ok || node.GrpcAddr == "" {
 						continue
 					}
-					gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+					gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 					if err != nil {
 						continue
 					}
 					resp, err := gc.client.PushBotStreamEventToUser(ctx, req)
 					if err == nil {
 						delivered += resp.GetDeliveredCount()
+					} else {
+						p.markDynamicFailure(node.GrpcAddr)
 					}
 				}
 				if delivered > 0 {
@@ -401,7 +421,7 @@ func (p *GatewayPusher) batchPushMessagesWithRouting(ctx context.Context, topic 
 			defer wg.Done()
 			node := aliveMap[np.nodeID]
 
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				mu.Lock()
@@ -428,6 +448,7 @@ func (p *GatewayPusher) batchPushMessagesWithRouting(ctx context.Context, topic 
 			}
 			if err != nil {
 				p.log.Warnf("batch push messages via gateway %s failed: %v", node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				mu.Lock()
 				failedUserIDs = append(failedUserIDs, np.ids...)
 				mu.Unlock()
@@ -607,7 +628,7 @@ func (p *GatewayPusher) batchPushWithRouting(ctx context.Context, userIDs []int6
 			defer wg.Done()
 			node := aliveMap[np.nodeID]
 
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				mu.Lock()
@@ -622,6 +643,7 @@ func (p *GatewayPusher) batchPushWithRouting(ctx context.Context, userIDs []int6
 			})
 			if err != nil {
 				p.log.Warnf("batch push via gateway %s failed: %v", node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				mu.Lock()
 				failedUserIDs = append(failedUserIDs, np.ids...)
 				mu.Unlock()
@@ -724,32 +746,43 @@ func (p *GatewayPusher) batchPushStatic(ctx context.Context, userIDs []int64, ms
 
 // getOrCreateDynamicConn returns an existing gRPC connection to addr or creates one.
 // It evicts connections that are shut down or older than maxDynamicConnAge to
-// avoid leaking fds when gateway nodes churn.
-func (p *GatewayPusher) getOrCreateDynamicConn(addr string) (*gatewayConn, error) {
+// avoid leaking fds when gateway nodes churn. A failed address is suppressed
+// briefly so a dead gateway still present in the router cache cannot make every
+// push wait for a dial timeout.
+func (p *GatewayPusher) getOrCreateDynamicConn(ctx context.Context, addr string) (*gatewayConn, error) {
 	p.dynamicMu.RLock()
 	gc, ok := p.dynamicConns[addr]
 	closed := p.closed
+	failUntil := p.dynamicFailUntil[addr]
 	p.dynamicMu.RUnlock()
 	if closed {
 		return nil, fmt.Errorf("gateway pusher is closed")
 	}
+	if time.Now().Before(failUntil) {
+		return nil, fmt.Errorf("gateway %s is cooling down after a dial failure", addr)
+	}
 	if ok && p.isDynamicConnUsable(gc) {
 		return gc, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	// Dial outside the map lock. A slow/unreachable gateway must not block
 	// pushes to every other gateway while one connection is established.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, dynamicDialTimeout)
 	defer cancel()
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
+		p.markDynamicFailure(addr)
 		return nil, fmt.Errorf("dial gateway %s: %w", addr, err)
 	}
 	conn.Connect()
 	for state := conn.GetState(); state != connectivity.Ready; state = conn.GetState() {
-		if !conn.WaitForStateChange(ctx, state) {
+		if !conn.WaitForStateChange(dialCtx, state) {
 			_ = conn.Close()
-			return nil, fmt.Errorf("dial gateway %s: %w", addr, ctx.Err())
+			p.markDynamicFailure(addr)
+			return nil, fmt.Errorf("dial gateway %s: %w", addr, dialCtx.Err())
 		}
 	}
 
@@ -767,6 +800,7 @@ func (p *GatewayPusher) getOrCreateDynamicConn(addr string) (*gatewayConn, error
 	}
 	if existing, ok := p.dynamicConns[addr]; ok {
 		if p.isDynamicConnUsable(existing) {
+			delete(p.dynamicFailUntil, addr)
 			p.dynamicMu.Unlock()
 			_ = conn.Close()
 			return existing, nil
@@ -774,8 +808,19 @@ func (p *GatewayPusher) getOrCreateDynamicConn(addr string) (*gatewayConn, error
 		_ = existing.conn.Close()
 	}
 	p.dynamicConns[addr] = created
+	delete(p.dynamicFailUntil, addr)
 	p.dynamicMu.Unlock()
 	return created, nil
+}
+
+// markDynamicFailure suppresses dials to addr for a short cooldown.
+func (p *GatewayPusher) markDynamicFailure(addr string) {
+	if addr == "" {
+		return
+	}
+	p.dynamicMu.Lock()
+	p.dynamicFailUntil[addr] = time.Now().Add(dynamicFailureCooldown)
+	p.dynamicMu.Unlock()
 }
 
 // isDynamicConnUsable reports whether a dynamic connection is healthy enough to reuse.
@@ -783,8 +828,11 @@ func (p *GatewayPusher) isDynamicConnUsable(gc *gatewayConn) bool {
 	if gc == nil || gc.conn == nil {
 		return false
 	}
-	state := gc.conn.GetState()
-	if state == connectivity.Shutdown {
+	// Only an already-ready connection is safe to reuse. An Idle/Connecting
+	// connection to a replaced pod can absorb a full RPC deadline while gRPC
+	// tries to reconnect; redialing a ready address is cheaper than blocking a
+	// push shard on a dead one.
+	if gc.conn.GetState() != connectivity.Ready {
 		return false
 	}
 	if time.Since(gc.createdAt) > maxDynamicConnAge {
@@ -820,7 +868,7 @@ func (p *GatewayPusher) PushReceiptToUser(ctx context.Context, userID int64, rec
 			if !ok || node.GrpcAddr == "" {
 				continue
 			}
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				continue
@@ -831,6 +879,7 @@ func (p *GatewayPusher) PushReceiptToUser(ctx context.Context, userID int64, rec
 			})
 			if err != nil {
 				p.log.Warnf("push receipt to user %d via gateway %s failed: %v", userID, node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				continue
 			}
 			delivered += resp.GetDeliveredCount()
@@ -977,7 +1026,7 @@ func (p *GatewayPusher) batchPushReceiptsToUsersWithRouting(ctx context.Context,
 			defer wg.Done()
 			node := aliveMap[np.nodeID]
 
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				mu.Lock()
@@ -991,6 +1040,7 @@ func (p *GatewayPusher) batchPushReceiptsToUsersWithRouting(ctx context.Context,
 			})
 			if err != nil {
 				p.log.Warnf("batch push receipts via gateway %s failed: %v", node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				mu.Lock()
 				failedItems = append(failedItems, np.items...)
 				mu.Unlock()
@@ -1116,7 +1166,7 @@ func (p *GatewayPusher) batchPushReceiptsWithRouting(ctx context.Context, userID
 			defer wg.Done()
 			node := aliveMap[np.nodeID]
 
-			gc, err := p.getOrCreateDynamicConn(node.GrpcAddr)
+			gc, err := p.getOrCreateDynamicConn(ctx, node.GrpcAddr)
 			if err != nil {
 				p.log.Warnf("connect to gateway %s failed: %v", node.GrpcAddr, err)
 				mu.Lock()
@@ -1131,6 +1181,7 @@ func (p *GatewayPusher) batchPushReceiptsWithRouting(ctx context.Context, userID
 			})
 			if err != nil {
 				p.log.Warnf("batch push receipts via gateway %s failed: %v", node.GrpcAddr, err)
+				p.markDynamicFailure(node.GrpcAddr)
 				mu.Lock()
 				failedUserIDs = append(failedUserIDs, np.ids...)
 				mu.Unlock()
@@ -1233,6 +1284,7 @@ func (p *GatewayPusher) Close() error {
 		}
 	}
 	p.dynamicConns = make(map[string]*gatewayConn)
+	p.dynamicFailUntil = make(map[string]time.Time)
 	p.dynamicMu.Unlock()
 
 	return nil

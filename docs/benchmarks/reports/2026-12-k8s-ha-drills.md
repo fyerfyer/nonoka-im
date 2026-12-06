@@ -46,12 +46,12 @@
 | NetworkPolicy | PASS | `nonoka`/`monitoring` 允许；`default` 和非 Traefik 的 `traefik` namespace 拒绝；kubelet probes 0 unhealthy |
 | Topology | PASS | gateway/msgworker/agent/bot 在 app 节点上的 max skew 1，无 Pending |
 | Agent D1 graceful | PASS | 560 runs drained；0 expired lease；0 duplicate reply/turn；Kafka Stable/lag 0 |
-| Agent D2 SIGKILL | PASS（300s gate） | 544 runs drained；attempts=2；sweeper requeue 1；0 duplicate reply；Kafka Stable/lag 0 |
+| Agent D2 SIGKILL | PASS | 544 runs drained；attempts=2；sweeper requeue 1；0 duplicate reply；Kafka Stable/lag 0 |
 | Gateway Pod kill | PASS | 4786/4786 ACKed；20 reconnects；Mongo 10000 ≥ ACKed；replacement 6s；Kafka 0；DLQ 0 |
 | Msgworker Pod kill | PASS（干净默认运行） | 4792/4792 ACKed；replacement 6s；Kafka Stable/lag 0；DLQ delta 0；Mongo 10000 ≥ ACKed |
 | k8se2e smoke | PASS | `NONOKA_K8S_E2E=1 go test ./test/k8se2e`；`TestK8sHALabSmoke`、`TestK8sHADrills/pdb`、`/topology` |
 
-表中数字来自本报告“原始数据”列出的 run；`PASS（300s gate）` 表示默认 180s gate 曾有一次在 180s 处剩 14 个 run，约 20s 后完成，因此稳定门禁用 `AGENT_DRAIN_TIMEOUT=300` 复核。
+表中数字来自本报告“原始数据”列出的 run。Agent D2 曾用 180s gate 时有一次在 180s 处剩 14 个 run，约 20s 后完成；脚本默认现已改为 300s，早期 180s run 保留为时间预算证据。
 
 ## 4. 关键证据
 
@@ -119,7 +119,7 @@
 
 - D1（graceful delete）：删除一个 agent-worker Pod；560 个 run 全部离开 queued/running，0 expired lease，completed run 都有 `reply_client_msg_id`，0 duplicate `agent_turns`/Mongo reply，Kafka Stable/lag 0，DLQ 0；sweeper 观察到 49 次 sweep。
 - D2（SIGKILL）：544 个 run 全部 drain；`attempts=2`，survivor sweeper requeue 1 个 stale run；0 duplicate reply；Kafka Stable/lag 0，DLQ 0。
-- D2 默认 `AGENT_DRAIN_TIMEOUT=180` 的一次运行在 180s 时剩 14 个 run，约 20s 后完成；这是 drain 时间预算问题，不是 lease 丢失或重复回复。稳定 gate 用 300s 复核。
+- D2 早期默认 `AGENT_DRAIN_TIMEOUT=180` 的一次运行在 180s 时剩 14 个 run，约 20s 后完成；这是 drain 时间预算问题，不是 lease 丢失或重复回复。脚本默认现为 300s。
 
 原始 run：`test/loadtest/reports/k8s-ha-agent-20261205-220419/agent-d1`、`.../k8s-ha-agent-20261205-224538/agent-d2`。
 
@@ -159,7 +159,7 @@ NONOKA_K8S_E2E=1 go test -v ./test/k8se2e
 make k8s-ha-drill
 make k8s-fault-gateway
 make k8s-fault-msgworker
-AGENT_DRAIN_TIMEOUT=300 make k8s-fault-agent
+make k8s-fault-agent
 make k8s-down
 ```
 

@@ -3,7 +3,9 @@ package realtime
 import (
 	"context"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
 	pb "github.com/fyerfyer/nonoka-im/api/im/v1"
 
@@ -45,5 +47,24 @@ func TestBatchPushWithRoutingDoesNotReportOfflineUsersAsFailed(t *testing.T) {
 	}
 	if len(failed) != 0 {
 		t.Fatalf("offline users reported as failed: %v", failed)
+	}
+}
+
+func TestDynamicConnectionFailureCooldown(t *testing.T) {
+	p := &GatewayPusher{
+		log:              log.NewHelper(log.NewStdLogger(io.Discard)),
+		dynamicConns:     make(map[string]*gatewayConn),
+		dynamicFailUntil: make(map[string]time.Time),
+	}
+	addr := "127.0.0.1:1"
+	p.markDynamicFailure(addr)
+
+	start := time.Now()
+	_, err := p.getOrCreateDynamicConn(context.Background(), addr)
+	if err == nil || !strings.Contains(err.Error(), "cooling down") {
+		t.Fatalf("getOrCreateDynamicConn error = %v, want cooldown", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("cooldown path waited %s; it must not dial", elapsed)
 	}
 }
