@@ -146,16 +146,33 @@ if ((${#ready_pods[@]} == 0)); then
   skip "no ready msgworker pods for selector $SELECTOR"
 fi
 
-fetch_metrics() {
+fetch_metrics_exec() {
   local pod=$1
   if [[ -n "$METRICS_TOKEN" ]]; then
     "$KUBECTL" -n "$NAMESPACE" exec "$pod" -- \
       wget -qO- --header="Authorization: Bearer ${METRICS_TOKEN}" \
       "http://127.0.0.1:${PROBE_PORT}/metrics"
   else
-    "$KUBECTL" -n "$NAMESPACE" get --raw \
-      "/api/v1/namespaces/${NAMESPACE}/pods/${pod}:${PROBE_PORT}/proxy/metrics"
+    "$KUBECTL" -n "$NAMESPACE" exec "$pod" -- \
+      wget -qO- "http://127.0.0.1:${PROBE_PORT}/metrics"
   fi
+}
+
+fetch_metrics() {
+  local pod=$1
+  # A metrics token requires the authenticated exec path. Without a token,
+  # prefer the API proxy and fall back to exec: a NetworkPolicy that allows
+  # kubelet probes but not the apiserver -> pod proxy must not make the
+  # recovery script blind.
+  if [[ -n "$METRICS_TOKEN" ]]; then
+    fetch_metrics_exec "$pod"
+    return
+  fi
+  if "$KUBECTL" -n "$NAMESPACE" get --raw --request-timeout=5s \
+    "/api/v1/namespaces/${NAMESPACE}/pods/${pod}:${PROBE_PORT}/proxy/metrics"; then
+    return 0
+  fi
+  fetch_metrics_exec "$pod"
 }
 
 # Emit one line per sample: max_lag sum_processed max_commit pending_age

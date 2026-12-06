@@ -121,6 +121,10 @@ case "$cmd" in
         fi
         ;;
       --raw)
+        if [[ "${FAKE_PROXY_FAIL:-0}" == "1" ]]; then
+          echo "error trying to reach service: network policy" >&2
+          exit 1
+        fi
         fake_metrics
         ;;
       *)
@@ -154,6 +158,7 @@ CASE_LAST=0
 CASE_COUNT=0
 CASE_TOKEN=""
 CASE_PODS_READY="true"
+CASE_PROXY_FAIL=0
 
 begin_case() {
   local name=$1
@@ -166,6 +171,7 @@ begin_case() {
   CASE_COUNT=0
   CASE_TOKEN=""
   CASE_PODS_READY="true"
+  CASE_PROXY_FAIL=0
   LAST_OUTPUT=""
   LAST_STATUS=0
   CASE_LOG="$TMP/kubectl-$name.log"
@@ -185,6 +191,7 @@ run_recover() {
     FAKE_LAST_RECOVERY_AT="$CASE_LAST" \
     FAKE_RECOVERY_COUNT="$CASE_COUNT" \
     FAKE_PODS_READY="$CASE_PODS_READY" \
+    FAKE_PROXY_FAIL="$CASE_PROXY_FAIL" \
     METRICS_TOKEN="$CASE_TOKEN" \
     "$RECOVER" --samples 3 --interval 0 "$@" 2>&1) || status=$?
   LAST_STATUS=$status
@@ -314,6 +321,15 @@ assert_status "metrics token status" 0
 assert_log "metrics token wget" "$CASE_AUTH" "wget"
 assert_log "metrics token header" "$CASE_AUTH" "Authorization: Bearer secret-token"
 assert_no_log "metrics token no proxy" "$CASE_LOG" "get --raw"
+
+# NetworkPolicy may allow kubelet probes while blocking the apiserver -> pod
+# proxy. The script must fall back to kubectl exec without losing the sample.
+begin_case proxy-fallback
+CASE_PROXY_FAIL=1
+run_recover fetch_stall
+assert_status "proxy fallback status" 0
+assert_output "proxy fallback candidate" "fetch stall"
+assert_log "proxy fallback exec" "$CASE_LOG" "exec"
 
 # --audit-file receives the same decision line that goes to stdout.
 begin_case audit-file
