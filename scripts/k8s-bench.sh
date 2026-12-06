@@ -22,8 +22,17 @@
 #   RELEASE                 Helm release                            (nonoka)
 #   BASE_URL                host HTTP endpoint                      (http://127.0.0.1:18000)
 #   WS_URL                  host WebSocket endpoint                 (ws://127.0.0.1:18000/ws)
-#   SCENARIOS               comma list, or "all"                    (smoke,p2p-300,group-100,reconnect-storm,agent-32)
-#                           opt-in: group-1000, ack-50k
+#   BENCH_MODE              sustainable or stress                   (sustainable)
+#                           sustainable: group-100 rate 0.5, agent-32 rate 0.1
+#                           stress: group-100 rate 1.0, agent-32 rate 0.5
+#   SCENARIOS               comma list, or "all"                    (sustainable: smoke,p2p-100,group-100,reconnect-storm,agent-32;
+#                                                                     stress: smoke,p2p-300,group-100,reconnect-storm,agent-32)
+#                           stress-only: p2p-300, group-1000, ack-50k; "all" selects the stress profile
+#   MAX_SENT_DEFICIT_PCT    allowed offered-vs-delivered deficit    (5; reconnect-storm 25)
+#                           offered_load_delivered fails above it in sustainable mode;
+#                           stress mode reports "saturated" and exits 2 instead of passing
+#   SDK_PIPELINE            pipelined SDK p2p sends (0/1)           (1)
+#   SDK_INFLIGHT            SDK p2p in-flight sends per user        (32)
 #   USERS                   override users for every selected scenario
 #   RATE                    override msg/s/user for every scenario
 #   DURATION                override measured window (e.g. 60s)
@@ -68,14 +77,15 @@
 #   METRICS_TOKEN           optional bearer token for /metrics
 #
 # Exit codes: 0 all selected gates pass; 1 one or more gates fail or a
-# scenario could not run; 2 no failures but at least one gate was skipped.
+# scenario could not run; 2 no failures but at least one gate was skipped or
+# saturated (stress mode). Saturated is not a pass.
 #
 # Usage:
 #   DRY_RUN=1 ./scripts/k8s-bench.sh
 #   ./scripts/k8s-bench.sh
-#   SCENARIOS=p2p-300 ./scripts/k8s-bench.sh
-#   ./scripts/k8s-bench.sh SCENARIOS=p2p-300      # make k8s-bench ARGS=...
-#   SCENARIOS=group-1000,ack-50k SHARDS=4 ./scripts/k8s-bench.sh
+#   BENCH_MODE=stress SCENARIOS=p2p-300 ./scripts/k8s-bench.sh
+#   ./scripts/k8s-bench.sh BENCH_MODE=stress SCENARIOS=p2p-300  # make k8s-bench ARGS=...
+#   BENCH_MODE=stress SCENARIOS=group-1000,ack-50k SHARDS=4 ./scripts/k8s-bench.sh
 #   SKIP_SETUP=1 ./scripts/k8s-bench.sh
 #
 set -euo pipefail
@@ -102,8 +112,31 @@ RELEASE="${RELEASE-nonoka}"
 BASE_URL="${BASE_URL-http://127.0.0.1:18000}"
 WS_URL="${WS_URL-ws://127.0.0.1:18000/ws}"
 
-ALL_SCENARIOS="smoke,p2p-300,group-100,group-1000,ack-50k,reconnect-storm,agent-32"
-DEFAULT_SCENARIOS="smoke,p2p-300,group-100,reconnect-storm,agent-32"
+ALL_SCENARIOS="smoke,p2p-100,p2p-300,group-100,group-1000,ack-50k,reconnect-storm,agent-32"
+SUSTAINABLE_DEFAULT_SCENARIOS="smoke,p2p-100,group-100,reconnect-storm,agent-32"
+STRESS_DEFAULT_SCENARIOS="smoke,p2p-300,group-100,reconnect-storm,agent-32"
+
+BENCH_MODE_SET=0
+if [[ -n "${BENCH_MODE:-}" ]]; then
+  BENCH_MODE_SET=1
+fi
+BENCH_MODE="${BENCH_MODE:-sustainable}"
+
+MAX_SENT_DEFICIT_PCT_SET=0
+if [[ -n "${MAX_SENT_DEFICIT_PCT:-}" ]]; then
+  MAX_SENT_DEFICIT_PCT_SET=1
+else
+  MAX_SENT_DEFICIT_PCT=5
+fi
+
+SDK_PIPELINE="${SDK_PIPELINE:-1}"
+SDK_INFLIGHT="${SDK_INFLIGHT:-32}"
+
+if [[ "$BENCH_MODE" == "stress" ]]; then
+  DEFAULT_SCENARIOS="$STRESS_DEFAULT_SCENARIOS"
+else
+  DEFAULT_SCENARIOS="$SUSTAINABLE_DEFAULT_SCENARIOS"
+fi
 SCENARIOS="${SCENARIOS-$DEFAULT_SCENARIOS}"
 
 USERS_OVERRIDE="${USERS:-}"
@@ -176,6 +209,7 @@ SC_WARMUP=""
 SC_COOLDOWN=""
 SC_SHARDS=1
 SC_AUTO_ACK=0
+SC_DEFICIT_PCT=""
 SC_MODE=""
 SC_KIND=""
 SC_RECONNECT_EVERY=""
@@ -270,7 +304,14 @@ parse_args() {
 
 scenario_known() {
   case "$1" in
-    smoke|p2p-300|group-100|group-1000|ack-50k|reconnect-storm|agent-32) return 0 ;;
+    smoke|p2p-100|p2p-300|group-100|group-1000|ack-50k|reconnect-storm|agent-32) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+scenario_stress_only() {
+  case "$1" in
+    p2p-300|group-1000|ack-50k) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -280,6 +321,15 @@ parse_scenarios() {
   raw="$(printf '%s' "$SCENARIOS" | tr -d '[:space:]')"
   [[ -n "$raw" ]] || fail "SCENARIOS must not be empty"
   if [[ "$raw" == "all" ]]; then
+    if [[ "$BENCH_MODE" != "stress" ]]; then
+      if [[ "$BENCH_MODE_SET" == "1" ]]; then
+        fail "SCENARIOS=all includes stress-only scenarios (p2p-300, group-1000, ack-50k); set BENCH_MODE=stress"
+      fi
+      BENCH_MODE="stress"
+      if [[ "$DRY_RUN" != "1" ]]; then
+        info "SCENARIOS=all selects the stress profile (BENCH_MODE=stress)"
+      fi
+    fi
     raw="$ALL_SCENARIOS"
   fi
   SELECTED_SCENARIOS=()
@@ -296,19 +346,24 @@ parse_scenarios() {
 
 scenario_config() {
   local name="$1"
-  local users rate duration warmup cooldown shards auto_ack mode kind rec_every rec_users
+  local users rate duration warmup cooldown shards auto_ack deficit_pct mode kind rec_every rec_users
 
   case "$name" in
     smoke)
       users=20; rate=0.5; duration=20s; warmup=5s; cooldown=5s
       shards=1; auto_ack=0; mode=raw; kind=p2p; rec_every=""; rec_users=0
       ;;
+    p2p-100)
+      users=100; rate=1; duration=60s; warmup=5s; cooldown=10s
+      shards=1; auto_ack=0; mode=sdk; kind=p2p; rec_every=""; rec_users=0
+      ;;
     p2p-300)
       users=300; rate=1; duration=60s; warmup=5s; cooldown=10s
       shards=1; auto_ack=0; mode=sdk; kind=p2p; rec_every=""; rec_users=0
       ;;
     group-100)
-      users=100; rate=1; duration=60s; warmup=5s; cooldown=10s
+      users=100; duration=60s; warmup=5s; cooldown=10s
+      if [[ "$BENCH_MODE" == "stress" ]]; then rate=1; else rate=0.5; fi
       shards=1; auto_ack=0; mode=raw; kind=group; rec_every=""; rec_users=0
       ;;
     group-1000)
@@ -324,13 +379,25 @@ scenario_config() {
       shards=1; auto_ack=0; mode=sdk; kind=reconnect; rec_every=10s; rec_users=10
       ;;
     agent-32)
-      users=32; rate=0.5; duration=60s; warmup=5s; cooldown=10s
+      users=32; duration=60s; warmup=5s; cooldown=10s
+      if [[ "$BENCH_MODE" == "stress" ]]; then rate=0.5; else rate=0.1; fi
       shards=1; auto_ack=0; mode=agent; kind=agent; rec_every=""; rec_users=0
       ;;
     *)
       return 1
       ;;
   esac
+
+  deficit_pct="$MAX_SENT_DEFICIT_PCT"
+  # Reconnects deliberately drop in-flight sends; allow a wider deficit there
+  # unless the operator set MAX_SENT_DEFICIT_PCT explicitly.
+  if [[ "$MAX_SENT_DEFICIT_PCT_SET" == "0" && "$name" == "reconnect-storm" ]]; then
+    deficit_pct=25
+  fi
+  # agent-load does not report expected_sends; the deficit gate is not applicable.
+  if [[ "$kind" == "agent" ]]; then
+    deficit_pct=""
+  fi
 
   [[ -n "$USERS_OVERRIDE" ]] && users="$USERS_OVERRIDE"
   [[ -n "$RATE_OVERRIDE" ]] && rate="$RATE_OVERRIDE"
@@ -346,9 +413,9 @@ scenario_config() {
   warmup="$(normalize_duration "$warmup")"
   cooldown="$(normalize_duration "$cooldown")"
 
-  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
     "$users" "$rate" "$duration" "$warmup" "$cooldown" "$shards" \
-    "$auto_ack" "$mode" "$kind" "$rec_every" "$rec_users"
+    "$auto_ack" "$deficit_pct" "$mode" "$kind" "$rec_every" "$rec_users"
 }
 
 read_scenario() {
@@ -356,7 +423,7 @@ read_scenario() {
   line="$(scenario_config "$name")" || fail "unknown scenario '$name'"
   local IFS='|'
   read -r SC_USERS SC_RATE SC_DURATION SC_WARMUP SC_COOLDOWN SC_SHARDS \
-    SC_AUTO_ACK SC_MODE SC_KIND SC_RECONNECT_EVERY SC_RECONNECT_USERS <<<"$line"
+    SC_AUTO_ACK SC_DEFICIT_PCT SC_MODE SC_KIND SC_RECONNECT_EVERY SC_RECONNECT_USERS <<<"$line"
 }
 
 normalize_ack_flag() {
@@ -371,13 +438,17 @@ validate_env() {
   local item
   for item in DRY_RUN SKIP_SETUP BUILD MIN_NODES KUBE_TIMEOUT HEALTH_TIMEOUT \
     LAG_TIMEOUT AGENT_QUEUE_TIMEOUT FAILURES_MAX TOKEN_MAX_AGE_SECONDS \
-    MSG_SIZE SHARD_CONCURRENCY SETUP_CONCURRENCY AGENT_HOT_AGENTS; do
+    MSG_SIZE SHARD_CONCURRENCY SETUP_CONCURRENCY AGENT_HOT_AGENTS SDK_INFLIGHT; do
     [[ -n "${!item:-}" ]] || fail "$item must not be empty"
     is_uint "${!item}" || fail "$item must be a non-negative integer (got '${!item}')"
   done
-  for item in DRY_RUN SKIP_SETUP BUILD; do
+  for item in DRY_RUN SKIP_SETUP BUILD SDK_PIPELINE; do
     case "${!item}" in 0|1) ;; *) fail "$item must be 0 or 1 (got '${!item}')" ;; esac
   done
+  case "$BENCH_MODE" in
+    sustainable|stress) ;;
+    *) fail "BENCH_MODE must be sustainable or stress (got '$BENCH_MODE')" ;;
+  esac
   (( MIN_NODES >= 1 )) || fail "MIN_NODES must be >= 1"
   (( MSG_SIZE >= 1 )) || fail "MSG_SIZE must be >= 1"
   (( SHARD_CONCURRENCY >= 1 )) || fail "SHARD_CONCURRENCY must be >= 1"
@@ -385,6 +456,9 @@ validate_env() {
   is_number "$ACK_RATIO_MIN" || fail "ACK_RATIO_MIN must be a number"
   awk -v v="$ACK_RATIO_MIN" 'BEGIN { exit !(v >= 0 && v <= 100) }' || \
     fail "ACK_RATIO_MIN must be between 0 and 100"
+  is_number "$MAX_SENT_DEFICIT_PCT" || fail "MAX_SENT_DEFICIT_PCT must be a number"
+  awk -v v="$MAX_SENT_DEFICIT_PCT" 'BEGIN { exit !(v >= 0 && v <= 100) }' || \
+    fail "MAX_SENT_DEFICIT_PCT must be between 0 and 100"
 
   [[ -n "$CLUSTER_NAME" ]] || fail "CLUSTER_NAME must not be empty"
   [[ -n "$KUBE_CONTEXT" ]] || fail "KUBE_CONTEXT must not be empty"
@@ -411,6 +485,9 @@ validate_scenarios() {
   local name
   for name in "${SELECTED_SCENARIOS[@]}"; do
     read_scenario "$name"
+    if scenario_stress_only "$name" && [[ "$BENCH_MODE" != "stress" ]]; then
+      fail "$name is a stress probe; set BENCH_MODE=stress to run it (or use SCENARIOS=all)"
+    fi
     if [[ "$SC_KIND" == "agent" ]]; then
       (( SC_USERS >= 1 )) || fail "$name: users must be >= 1"
     else
@@ -418,6 +495,11 @@ validate_scenarios() {
     fi
     is_number "$SC_RATE" || fail "$name: rate must be a number"
     awk -v r="$SC_RATE" 'BEGIN { exit !(r > 0) }' || fail "$name: rate must be > 0"
+    if [[ "$SC_KIND" != "agent" ]]; then
+      is_number "$SC_DEFICIT_PCT" || fail "$name: sent-deficit threshold must be a number"
+      awk -v v="$SC_DEFICIT_PCT" 'BEGIN { exit !(v >= 0 && v <= 100) }' || \
+        fail "$name: sent-deficit threshold must be between 0 and 100"
+    fi
     [[ -n "$SC_DURATION" && -n "$SC_WARMUP" && -n "$SC_COOLDOWN" ]] || \
       fail "$name: duration/warmup/cooldown must not be empty"
     is_uint "$SC_SHARDS" || fail "$name: shards must be a positive integer"
@@ -467,7 +549,12 @@ compute_setup_requirements() {
 }
 
 print_plan() {
-  local name index=0
+  local name index=0 deficit_note deficit_display
+  if [[ "$MAX_SENT_DEFICIT_PCT_SET" == "0" ]]; then
+    deficit_note="default ${MAX_SENT_DEFICIT_PCT}%, reconnect-storm 25%"
+  else
+    deficit_note="${MAX_SENT_DEFICIT_PCT}% for every scenario (explicit override)"
+  fi
   cat <<EOF
 Nonoka IM Kubernetes benchmark (dry run)
   cluster/context:   $CLUSTER_NAME / $KUBE_CONTEXT
@@ -479,16 +566,23 @@ Nonoka IM Kubernetes benchmark (dry run)
   setup:             SKIP_SETUP=$SKIP_SETUP (fresh setup when 0)
   kind limit:        MIN_NODES=$MIN_NODES ready node(s)
   kafka gates:       group=$KAFKA_GROUP agent-group=$AGENT_EVENTS_GROUP
+  bench mode:        BENCH_MODE=$BENCH_MODE (deficit gate: $deficit_note)
+  sdk p2p:           SDK_PIPELINE=$SDK_PIPELINE SDK_INFLIGHT=$SDK_INFLIGHT
   scenarios:         ${SELECTED_SCENARIOS[*]}
 
-  scenarios (defaults; env overrides are applied):
+  scenarios (mode-adjusted defaults; env overrides are applied):
 EOF
   for name in "${SELECTED_SCENARIOS[@]}"; do
     index=$((index + 1))
     read_scenario "$name"
-    printf '    %d. %-16s kind=%-9s users=%-4s rate=%-5s duration=%-4s warmup=%-3s cooldown=%-3s shards=%s auto_ack=%s\n' \
-      "$index" "$name" "$SC_KIND" "$SC_USERS" "$SC_RATE" "$SC_DURATION" \
-      "$SC_WARMUP" "$SC_COOLDOWN" "$SC_SHARDS" "$SC_AUTO_ACK"
+    if [[ -n "$SC_DEFICIT_PCT" ]]; then
+      deficit_display="${SC_DEFICIT_PCT}%"
+    else
+      deficit_display="n/a"
+    fi
+    printf '    %d. %-16s kind=%-9s mode=%-5s users=%-4s rate=%-5s duration=%-4s warmup=%-3s cooldown=%-3s shards=%s auto_ack=%s deficit_max=%s\n' \
+      "$index" "$name" "$SC_KIND" "$SC_MODE" "$SC_USERS" "$SC_RATE" "$SC_DURATION" \
+      "$SC_WARMUP" "$SC_COOLDOWN" "$SC_SHARDS" "$SC_AUTO_ACK" "$deficit_display"
   done
   cat <<EOF
 
@@ -1182,6 +1276,8 @@ add_gate() {
   BENCH_GATE_DETAILS+=("$detail")
   if [[ "$status" == "fail" ]]; then
     warn "[$SCENARIO_NAME] gate failed: $name: $detail"
+  elif [[ "$status" == "saturated" ]]; then
+    warn "[$SCENARIO_NAME] gate saturated: $name: $detail"
   elif [[ "$status" == "skip" ]]; then
     warn "[$SCENARIO_NAME] gate skipped: $name: $detail"
   fi
@@ -1215,14 +1311,23 @@ failures_json() {
 }
 
 scenario_status_from_gates() {
-  local i status="pass"
+  local i has_skip=0 has_saturated=0
   for ((i = 0; i < ${#BENCH_GATE_STATUSES[@]}; i++)); do
     case "${BENCH_GATE_STATUSES[$i]}" in
       fail) echo "fail"; return 0 ;;
-      skip) status="incomplete" ;;
+      saturated) has_saturated=1 ;;
+      skip) has_skip=1 ;;
     esac
   done
-  echo "$status"
+  if (( has_saturated == 1 )); then
+    echo "saturated"
+    return 0
+  fi
+  if (( has_skip == 1 )); then
+    echo "incomplete"
+    return 0
+  fi
+  echo "pass"
 }
 
 kafka_gate() {
@@ -1311,6 +1416,36 @@ dlq_gate() {
   fi
 }
 
+evaluate_offered_load_gate() {
+  local report="$1" expected sent deficit pct reported detail
+  expected="$(jq -r '.expected_sends // empty' "$report" 2>/dev/null || true)"
+  if ! is_uint "$expected" || (( expected == 0 )); then
+    add_gate "offered_load_delivered" "skip" \
+      "expected_sends is missing or zero; cannot verify that offered load was delivered"
+    return 0
+  fi
+
+  sent="$(jq -r '.total_sent // 0' "$report" 2>/dev/null || echo 0)"
+  is_uint "$sent" || sent=0
+  deficit=$((expected - sent))
+  (( deficit >= 0 )) || deficit=0
+  pct="$(awk -v e="$expected" -v s="$sent" 'BEGIN { d = e - s; if (d < 0) d = 0; printf "%.2f", d * 100 / e }')"
+  reported="$(jq -r '.sent_deficit_pct // empty' "$report" 2>/dev/null || true)"
+  detail="offered=$expected sent=$sent deficit=$deficit (${pct}%) max=${SC_DEFICIT_PCT}% mode=$BENCH_MODE"
+  if is_number "$reported"; then
+    detail="$detail report_deficit_pct=$reported"
+  fi
+
+  if awk -v p="$pct" -v max="$SC_DEFICIT_PCT" 'BEGIN { exit !(p <= max) }'; then
+    add_gate "offered_load_delivered" "pass" "$detail"
+  elif [[ "$BENCH_MODE" == "stress" ]]; then
+    add_gate "offered_load_delivered" "saturated" \
+      "$detail; saturated means the run did not deliver the offered load"
+  else
+    add_gate "offered_load_delivered" "fail" "$detail; exceeds the sustainable threshold"
+  fi
+}
+
 evaluate_load_gates() {
   local kind="$1" report="$2"
   local sent acked ack_pct send_failures connect_failures auth_failures reconnects
@@ -1327,6 +1462,8 @@ evaluate_load_gates() {
     add_gate "sends_completed" "fail" "total_sent=$sent (want > 0)"
     sent=0
   fi
+
+  evaluate_offered_load_gate "$report"
 
   if is_uint "$acked" && is_uint "$sent" && (( sent > 0 )); then
     ack_pct="$(awk -v a="$acked" -v s="$sent" 'BEGIN { printf "%.2f", a * 100 / s }')"
@@ -1492,7 +1629,13 @@ run_sdk_scenario() {
   if [[ "$SC_KIND" == "reconnect" ]]; then
     args+=(-reconnect-every "$SC_RECONNECT_EVERY" -reconnect-users "$SC_RECONNECT_USERS")
   fi
-  info "starting $SCENARIO_NAME: mode=$SC_MODE users=$SC_USERS rate=$SC_RATE duration=$SC_DURATION warmup=$SC_WARMUP cooldown=$SC_COOLDOWN"
+  if [[ "$SC_MODE" == "sdk" && "$SDK_PIPELINE" == "1" ]]; then
+    args+=(-sdk-pipeline)
+    if (( SDK_INFLIGHT > 0 )); then
+      args+=(-sdk-inflight "$SDK_INFLIGHT")
+    fi
+  fi
+  info "starting $SCENARIO_NAME: mode=$SC_MODE users=$SC_USERS rate=$SC_RATE duration=$SC_DURATION warmup=$SC_WARMUP cooldown=$SC_COOLDOWN sdk_pipeline=$SDK_PIPELINE sdk_inflight=$SDK_INFLIGHT"
   LOAD_RUN_STARTED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   "$LOADTEST_BIN" "${args[@]}" >"$dir/loadtest.log" 2>&1 || {
     tail -n 80 "$dir/loadtest.log" >&2 || true
@@ -1661,6 +1804,7 @@ scenario_load_json() {
 headline_json() {
   local kind="$1" report="$2"
   local users=0 sent=0 acked="" ack_pct="" p50=0 p95=0 p99=0 reconnects="" runs=""
+  local expected="" deficit_pct="" sdk_pipeline=false sdk_inflight=0
   local duplicate_replies=""
   local kafka_summary dlq_delta
   if [[ "$kind" == "agent" ]]; then
@@ -1676,6 +1820,10 @@ headline_json() {
     sent="$(jq -r '.total_sent // 0' "$report" 2>/dev/null || echo 0)"
     acked="$(jq -r '.total_acked // 0' "$report" 2>/dev/null || echo 0)"
     ack_pct="$(jq -r '.ack_ratio_pct // (if (.total_sent // 0) > 0 then ((.total_acked // 0) * 100 / .total_sent) else 0 end)' "$report" 2>/dev/null || echo 0)"
+    expected="$(jq -r '.expected_sends // empty' "$report" 2>/dev/null || true)"
+    deficit_pct="$(jq -r '.sent_deficit_pct // empty' "$report" 2>/dev/null || true)"
+    sdk_pipeline="$(jq -r 'if .sdk_pipeline == true then "true" else "false" end' "$report" 2>/dev/null || echo false)"
+    sdk_inflight="$(jq -r '.sdk_inflight // 0' "$report" 2>/dev/null || echo 0)"
     reconnects="$(jq -r '.reconnects // 0' "$report" 2>/dev/null || echo 0)"
     if jq -e '.ack_latency_ms.p50_max_across_shards_ms' "$report" >/dev/null 2>&1; then
       p50="$(jq -r '.ack_latency_ms.p50_max_across_shards_ms // 0' "$report")"
@@ -1705,6 +1853,8 @@ headline_json() {
   jq -n \
     --argjson users "$(json_number_or_null "$users")" \
     --argjson sent "$(json_number_or_null "$sent")" \
+    --argjson expected "$(json_number_or_null "$expected")" \
+    --argjson deficit_pct "$(json_number_or_null "$deficit_pct")" \
     --argjson acked "$(json_number_or_null "$acked")" \
     --argjson ack_pct "$(json_number_or_null "$ack_pct")" \
     --argjson p50 "$(json_number_or_null "$p50")" \
@@ -1712,12 +1862,16 @@ headline_json() {
     --argjson p99 "$(json_number_or_null "$p99")" \
     --argjson reconnects "$(json_number_or_null "$reconnects")" \
     --argjson runs "$(json_number_or_null "$runs")" \
+    --argjson sdk_pipeline "$sdk_pipeline" \
+    --argjson sdk_inflight "$(json_number_or_null "$sdk_inflight")" \
     --argjson duplicate_replies "$(json_number_or_null "$duplicate_replies")" \
     --arg kafka "$kafka_summary" \
     --arg dlq "$dlq_delta" \
-    '{users:$users,sent:$sent,acked:$acked,ack_ratio_pct:$ack_pct,
+    '{users:$users,sent:$sent,expected_sends:$expected,sent_deficit_pct:$deficit_pct,
+      acked:$acked,ack_ratio_pct:$ack_pct,
       latency_p50_ms:$p50,latency_p95_ms:$p95,latency_p99_ms:$p99,
       reconnects:$reconnects,runs_completed:$runs,
+      sdk_pipeline:$sdk_pipeline,sdk_inflight:$sdk_inflight,
       duplicate_replies:$duplicate_replies,kafka:$kafka,dlq_delta:$dlq}'
 }
 
@@ -1740,11 +1894,18 @@ write_scenario_summary() {
     --argjson shard_concurrency "$SHARD_CONCURRENCY" \
     --argjson setup_concurrency "$SETUP_CONCURRENCY" \
     --argjson agent_hot_agents "$AGENT_HOT_AGENTS" \
+    --arg bench_mode "$BENCH_MODE" \
+    --argjson max_sent_deficit_pct "$(json_number_or_null "$SC_DEFICIT_PCT")" \
+    --argjson sdk_pipeline "$SDK_PIPELINE" \
+    --argjson sdk_inflight "$SDK_INFLIGHT" \
     '{kind:$kind,mode:$mode,users:$users,rate:$rate,duration:$duration,
       warmup:$warmup,cooldown:$cooldown,shards:$shards,auto_ack:$auto_ack,
       reconnect_every:$reconnect_every,reconnect_users:$reconnect_users,
       msg_size:$msg_size,shard_concurrency:$shard_concurrency,
-      setup_concurrency:$setup_concurrency,agent_hot_agents:$agent_hot_agents}')"
+      setup_concurrency:$setup_concurrency,agent_hot_agents:$agent_hot_agents,
+      bench_mode:$bench_mode,max_sent_deficit_pct:$max_sent_deficit_pct,
+      sdk_pipeline_enabled:(($sdk_pipeline == 1) and ($mode == "sdk")),
+      sdk_inflight:(if ($sdk_pipeline == 1) and ($mode == "sdk") then $sdk_inflight else 0 end)}')"
 
   metrics_json="$(cat "$dir/metrics.json")"
   kafka_json="$(jq -n \
@@ -1992,7 +2153,7 @@ run_scenario() {
 
   case "$status" in
     pass) return 0 ;;
-    incomplete) return 2 ;;
+    incomplete|saturated) return 2 ;;
     *) return 1 ;;
   esac
 }
@@ -2103,6 +2264,14 @@ write_environment() {
     echo "release: $RELEASE"
     echo "base_url: $BASE_URL"
     echo "ws_url: $WS_URL"
+    echo "bench_mode: $BENCH_MODE"
+    if [[ "$MAX_SENT_DEFICIT_PCT_SET" == "0" ]]; then
+      echo "max_sent_deficit_pct: $MAX_SENT_DEFICIT_PCT (reconnect-storm 25)"
+    else
+      echo "max_sent_deficit_pct: $MAX_SENT_DEFICIT_PCT (explicit override for every scenario)"
+    fi
+    echo "sdk_pipeline: $SDK_PIPELINE"
+    echo "sdk_inflight: $SDK_INFLIGHT"
     echo "nodes: ${ready_count}/${node_count} Ready (minimum ${MIN_NODES})"
     echo "cni: $cni"
     echo "kube_system_daemonsets: ${ds_names:-<none>}"
@@ -2146,7 +2315,8 @@ write_overall_summary() {
     s="$(jq -r '.status' "$file")"
     case "$s" in
       fail) status="fail" ;;
-      incomplete) [[ "$status" != "fail" ]] && status="incomplete" ;;
+      saturated) [[ "$status" != "fail" ]] && status="saturated" ;;
+      incomplete) [[ "$status" == "pass" ]] && status="incomplete" ;;
     esac
   done
 
@@ -2164,6 +2334,8 @@ write_overall_summary() {
     --arg out_dir "$OUT_DIR" \
     --arg environment "environment.txt" \
     --arg scenarios_arg "${SELECTED_SCENARIOS[*]}" \
+    --arg bench_mode "$BENCH_MODE" \
+    --argjson max_sent_deficit_pct "$(json_number_or_null "$MAX_SENT_DEFICIT_PCT")" \
     '{
       scenario:"k8s-bench",
       status:$status,
@@ -2176,6 +2348,8 @@ write_overall_summary() {
       ws_url:$ws_url,
       out_dir:$out_dir,
       environment:$environment,
+      bench_mode:$bench_mode,
+      max_sent_deficit_pct:$max_sent_deficit_pct,
       scenarios_requested:$scenarios_arg,
       scenarios: .
     }' "${SCENARIO_SUMMARY_FILES[@]}" >"$OUT_DIR/summary.json"
@@ -2188,19 +2362,22 @@ write_overall_summary() {
     echo "- Cluster/context: \`$CLUSTER_NAME\` / \`$KUBE_CONTEXT\`"
     echo "- Namespace/release: \`$NAMESPACE\` / \`$RELEASE\`"
     echo "- Endpoint: $BASE_URL / $WS_URL"
+    echo "- Bench mode: \`$BENCH_MODE\` (base deficit threshold ${MAX_SENT_DEFICIT_PCT}%)"
     echo "- Environment: [\`environment.txt\`](environment.txt)"
     echo
     echo "> kind runs on one Docker host with shared CPU/IO and a single Kafka broker. Results are deployment regression and HA-behaviour evidence, not production capacity."
     echo
     echo "## Scenarios"
     echo
-    echo "| Scenario | Status | Users | Sent | ACK % | Latency p50/p95/p99 ms | Runs | Reconnects | Kafka | DLQ Δ |"
-    echo "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
+    echo "| Scenario | Status | Users | Offered | Sent | Deficit % | ACK % | Latency p50/p95/p99 ms | Runs | Reconnects | Kafka | DLQ Δ |"
+    echo "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
     for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
       jq -r '
         [.scenario, .status,
          ((.headline.users // 0) | tostring),
+         (if .headline.expected_sends == null then "-" else (.headline.expected_sends | tostring) end),
          ((.headline.sent // 0) | tostring),
+         (if .headline.sent_deficit_pct == null then "-" else ((.headline.sent_deficit_pct * 100 | round) / 100 | tostring) end),
          (if .headline.ack_ratio_pct == null then "-" else ((.headline.ack_ratio_pct * 100 | round) / 100 | tostring) end),
          ((.headline.latency_p50_ms // "-") | tostring) + "/" +
          ((.headline.latency_p95_ms // "-") | tostring) + "/" +
@@ -2209,17 +2386,19 @@ write_overall_summary() {
          (if .headline.reconnects == null then "-" else (.headline.reconnects | tostring) end),
          .headline.kafka,
          (.headline.dlq_delta | tostring)] | @tsv
-      ' "$file" | awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1,$2,$3,$4,$5,$6,$7,$8,$9,$10}'
+      ' "$file" | awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12}'
     done
     echo
+    echo "Offered is the scheduler's expected sends for the measured window; Sent is completed client sends. A deficit above the threshold is a fail in sustainable mode and saturated (exit 2) in stress mode."
     echo "Latency is ACK latency for IM scenarios and send-attempt → terminal run event for \`agent-32\`."
     echo "Group p50/p95/p99 are maximum shard values (conservative upper bounds)."
     echo "Kafka is shown as state/lag; DLQ Δ is IM/agent end-offset delta."
     echo
-    local any_skip=0 any_fail=0
+    local any_skip=0 any_fail=0 any_saturated=0
     for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
       s="$(jq -r '.status' "$file")"
       [[ "$s" == "incomplete" ]] && any_skip=1
+      [[ "$s" == "saturated" ]] && any_saturated=1
       [[ "$s" == "fail" ]] && any_fail=1
     done
     if (( any_fail == 1 )); then
@@ -2227,6 +2406,16 @@ write_overall_summary() {
       echo
       for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
         jq -r '.scenario as $s | .failures[]? | "- " + $s + ": " + .' "$file"
+      done
+      echo
+    fi
+    if (( any_saturated == 1 )); then
+      echo "## Saturated scenarios"
+      echo
+      echo "These runs did not deliver the offered load within the configured deficit. Saturated is not a pass; the script exits 2."
+      echo
+      for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
+        jq -r '.scenario as $s | .gates[]? | select(.status == "saturated") | "- " + $s + ": " + .detail' "$file"
       done
       echo
     fi
@@ -2249,7 +2438,7 @@ write_overall_summary() {
     echo '```bash'
     echo "make k8s-up"
     echo "make k8s-bench"
-    echo 'make k8s-bench ARGS="SCENARIOS=p2p-300"'
+    echo 'make k8s-bench ARGS="BENCH_MODE=stress SCENARIOS=p2p-300"'
     echo "make k8s-down"
     echo '```'
     echo
@@ -2313,13 +2502,13 @@ main() {
   setup_state
   write_environment
 
-  local name status failed=0 incomplete=0
+  local name status failed=0 nonpass=0
   for name in "${SELECTED_SCENARIOS[@]}"; do
     status=0
     run_scenario "$name" || status=$?
     case "$status" in
       0) ;;
-      2) incomplete=1 ;;
+      2) nonpass=1 ;;
       *) failed=1 ;;
     esac
   done
@@ -2328,9 +2517,9 @@ main() {
   if (( failed == 1 )); then
     fail "one or more benchmark scenarios failed; see $OUT_DIR/summary.md"
   fi
-  if (( incomplete == 1 )); then
-    warn "benchmark completed with skipped gates; no gate failed, but the result is incomplete"
-    echo "INCOMPLETE: $OUT_DIR/summary.md" >&2
+  if (( nonpass == 1 )); then
+    warn "benchmark completed without a failure, but at least one gate was skipped or saturated; it is not a pass"
+    echo "NOT PASS: $OUT_DIR/summary.md" >&2
     exit 2
   fi
   info "all selected benchmark scenarios passed"
