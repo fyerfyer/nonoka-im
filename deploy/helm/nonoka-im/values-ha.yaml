@@ -7,9 +7,11 @@
 #
 # Replace the ingress host/TLS secret and provide the OpenFGA endpoint plus
 # pinned store/model ids through the existing Secret or explicit values before
-# applying this file to a real cluster. The ingress example uses ingress-nginx;
-# set gateway.ingress.className=traefik (and drop nginx annotations) for
-# Traefik. The chart only injects nginx annotations for nginx class names.
+# applying this file to a real cluster. The ingress example uses Traefik v3,
+# the supported HA default. ingress-nginx reached end of life in March 2026;
+# use values-ha-nginx.yaml as an explicit legacy overlay only when migrating an
+# existing ingress-nginx installation. The chart only injects nginx annotations
+# for nginx class names.
 #
 # minDomains requires Kubernetes 1.28+ (beta and enabled by default). The chart
 # renders minDomains only when the target API server is 1.28 or newer, so the
@@ -43,7 +45,12 @@ gateway:
     type: ClusterIP
   ingress:
     enabled: true
-    className: nginx
+    className: traefik
+    annotations:
+      # Traefik v3: terminate TLS on the websecure entrypoint with the
+      # pre-created/cert-manager secret named in the tls section below.
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure
+      traefik.ingress.kubernetes.io/router.tls: "true"
     hosts:
       - host: nonoka.example.com
         paths:
@@ -166,8 +173,10 @@ networkPolicy:
   # In-cluster callers (workers, health checks) live in the release namespace.
   ingressNamespace: ""
   ingressController:
-    namespace: ingress-nginx
-    podSelector: {}
+    namespace: traefik
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
   monitoring:
     namespace: monitoring
     podSelector: {}

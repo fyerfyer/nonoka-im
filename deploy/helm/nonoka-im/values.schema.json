@@ -112,6 +112,7 @@
         "enabled": { "type": "boolean" },
         "backoffLimit": { "type": "integer", "minimum": 0 },
         "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "ttlSecondsAfterFinished": { "type": ["integer", "null"], "minimum": 0 },
         "annotations": { "type": "object" },
         "resources": { "type": "object" }
       }

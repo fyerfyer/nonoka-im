@@ -7,7 +7,7 @@
 {{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" }}
 {{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-body-size" "12m" }}
 {{- end }}
-{{- $annotations = mergeOverwrite $annotations .Values.commonAnnotations .Values.gateway.ingress.annotations }}
+{{- $annotations = mergeOverwrite $annotations (default (dict) .Values.commonAnnotations) (default (dict) .Values.gateway.ingress.annotations) }}
 {{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "gateway") | fromYaml) -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
