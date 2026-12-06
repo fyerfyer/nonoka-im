@@ -45,7 +45,9 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 | [reports/2026-12-k8s-fault-drills.md](reports/2026-12-k8s-fault-drills.md) | kind 单节点 app-HA lab 的 gateway/msgworker Pod kill drill；ACK、Mongo 持久化、Kafka lag/DLQ 和浏览器重连证据，不是生产 HA 容量结论。 |
 | [reports/2026-12-k8s-ha-drills.md](reports/2026-12-k8s-ha-drills.md) | 1 CP + 3 workers kind lab 的 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent 演练；应用层 HA 行为，不是生产容量。 |
 | [reports/2026-12-k8s-benchmark.md](reports/2026-12-k8s-benchmark.md) | 历史 K8s 回归 run（HPA freeze 之前）：smoke/p2p/reconnect 通过；默认 group-100 1.0 与 agent-32 0.5 超过单宿主容量；记录但不再作为当前默认口径。 |
-| [reports/2026-12-k8s-benchmark-v2.md](reports/2026-12-k8s-benchmark-v2.md) | 当前 sustainable 默认口径：HPA 冻结、`p2p-100` 100 msg/s 零 deficit、group-100 0.25、reconnect-storm、fake Agent 全部通过；明确 `p2p-300` 是 stress probe。不是生产容量。 |
+| [reports/2026-12-k8s-benchmark-v2.md](reports/2026-12-k8s-benchmark-v2.md) | 上一轮 sustainable 默认口径：HPA 冻结、`p2p-100` 100 msg/s 零 deficit、group-100 0.25、reconnect-storm、fake Agent 全部通过；明确 `p2p-300` 是 stress probe。不是生产容量。 |
+| [reports/2026-12-k8s-benchmark-v3.md](reports/2026-12-k8s-benchmark-v3.md) | 2026-12-06 的 sustainable 默认回归快照：smoke/p2p-100/group-100/reconnect-storm/fake Agent 全部通过，cAdvisor 证据完整，gateway/msgworker CPU 节流接近 0。与 v2 是不同 run，不能直接当作 like-for-like 回归证明；不是生产容量。 |
+| [reports/2026-12-msgworker-tuning.md](reports/2026-12-msgworker-tuning.md) | 2026-12-06 的 msgworker 3-variant CPU sweep（group-100 @0.5 msg/s/user）：提高 CPU 没有清晰收益，chart/lab 默认值保持不变。相对调优探针，不是生产容量。 |
 | `test/loadtest/reports/` | 本地原始 JSON/CSV、`summary.md`、metrics/profile snapshots；不随仓库提交，见 [reports/README.md](../../test/loadtest/reports/README.md)。 |
 | [../archive/performance-report-2026-06.md](../archive/performance-report-2026-06.md) | 2026-06 单节点 baseline；已被 2026-11 报告取代，只作历史背景。 |
 | [../archive/agent-concurrency-2026-12.md](../archive/agent-concurrency-2026-12.md) | 历史 Agent queue/concurrency probe notes。 |
