@@ -38,6 +38,65 @@ func setupTestAgentStore(t *testing.T) *Store {
 	return nil
 }
 
+func TestReleaseRunDoesNotConsumeAttempts(t *testing.T) {
+	store := setupTestAgentStore(t)
+	ctx := context.Background()
+	agentID, actorID := int64(987100001), int64(987100002)
+	topic := fmt.Sprintf("p2p_%d_%d", actorID, agentID)
+	run := &domain.AgentRun{
+		EventID: fmt.Sprintf("evt-release-%d", time.Now().UnixNano()),
+		AgentID: agentID, ActorUserID: actorID, Topic: topic,
+		MsgID: 1, TopicSeq: 1, Status: domain.RunQueued,
+	}
+	if created, err := store.EnqueueRun(ctx, run); err != nil || !created {
+		t.Fatalf("enqueue: created=%v err=%v", created, err)
+	}
+	t.Cleanup(func() {
+		_ = store.db.Where("session_id = ?", run.SessionID).Delete(&AgentRunRow{}).Error
+		_ = store.db.Where("id = ?", run.SessionID).Delete(&AgentSessionRow{}).Error
+		_ = store.db.Exec("DELETE FROM agent_queue_heads WHERE agent_id = ?", agentID).Error
+	})
+
+	const maxAttempts = 3
+	for i := 0; i < maxAttempts+2; i++ {
+		claimed, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim %d: ok=%v err=%v", i, ok, err)
+		}
+		if claimed.Attempts != 1 {
+			t.Fatalf("claim %d attempts = %d, want 1 after earlier releases", i, claimed.Attempts)
+		}
+		released, err := store.ReleaseRun(ctx, claimed.ID, claimed.AttemptID)
+		if err != nil || !released {
+			t.Fatalf("release %d: released=%v err=%v", i, released, err)
+		}
+		var attempts int
+		if err := store.db.Model(&AgentRunRow{}).Where("id = ?", run.ID).Pluck("attempts", &attempts).Error; err != nil {
+			t.Fatalf("load attempts: %v", err)
+		}
+		if attempts != 0 {
+			t.Fatalf("attempts after release %d = %d, want 0", i, attempts)
+		}
+	}
+
+	// A retryable execution failure after repeated graceful restarts must still
+	// requeue instead of being terminally failed by max_attempts.
+	claimed, ok, err := store.ClaimRun(ctx, run.ID, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("final claim: ok=%v err=%v", ok, err)
+	}
+	status, err := store.FailRun(ctx, claimed, domain.Failure{
+		Class: "transient_infra", Code: "runtime_unavailable",
+		Message: "model endpoint temporarily unavailable", Retryable: true,
+	}, maxAttempts, nil)
+	if err != nil {
+		t.Fatalf("FailRun: %v", err)
+	}
+	if status != domain.RunQueued {
+		t.Fatalf("status after retryable failure = %q, want %q", status, domain.RunQueued)
+	}
+}
+
 func TestBlockingRunIgnoresFailedRuns(t *testing.T) {
 	store := setupTestAgentStore(t)
 	ctx := context.Background()

@@ -552,11 +552,15 @@ func (s *Store) RecentTurns(ctx context.Context, agentID, actorID int64, topic s
 // ReleaseRun returns a safely interruptible run to the queue after a graceful
 // shutdown. Runs with a committed side effect or an active checkpoint stay
 // fenced and are left to the sweeper/operator instead of being replayed.
+// A graceful release gives the attempt back: ClaimRun increments attempts, so
+// the matching release decrements it. Otherwise repeated restarts would
+// exhaust max_attempts and terminally fail a run that never executed.
 func (s *Store) ReleaseRun(ctx context.Context, id uint64, attemptID string) (bool, error) {
 	var rows []AgentRunRow
 	res := s.db.WithContext(ctx).Raw(`
 		UPDATE agent_runs
 		SET status = ?, attempt_id = '', lease_until = NULL, started_at = NULL,
+		    attempts = GREATEST(attempts - 1, 0),
 		    next_attempt_at = now()
 		WHERE id = ? AND attempt_id = ? AND status = ?
 		  AND side_effect_at IS NULL AND (checkpoint_id IS NULL OR checkpoint_id = '')
