@@ -110,7 +110,9 @@ The existing Secret is attached with `envFrom` to every enabled workload and to 
 | `KAFKA_BROKERS` | gateway, msgworker, agent-worker, bot-worker | Used when `data.kafka.brokers` is empty. |
 | `DEEPSEEK_API_KEY` (or the provider key named by `model_catalog.key_ref`) | gateway admin, agent-worker | Provider keys are never read from YAML. Only needed when the Agent worker or a real model is used. |
 | `MEDIA_URL_SECRET` | gateway | Optional; falls back to `AGENT_SECRET_KEY`. |
-| `OBSERVABILITY_PPROF_TOKEN`, `OBSERVABILITY_METRICS_TOKEN` | gateway, workers | Optional when pprof is disabled and `/metrics` is not protected. |
+| `OBSERVABILITY_PPROF_TOKEN`, `OBSERVABILITY_METRICS_TOKEN` | gateway, workers | Optional when pprof is disabled and `/metrics` is not protected. Required whenever `observability.pprofDisabled: false` (lab only); `scripts/k8s-up.sh` generates the pprof token for the lab Secret. |
+
+`observability.pprofDisabled` defaults to `true`. Only the lab profiles (`values-ha-lab.yaml`, `values-kind.yaml`) set it to `false`, and pprof stays token-protected even there. Do not copy that lab override into a production values file.
 
 Per profile:
 

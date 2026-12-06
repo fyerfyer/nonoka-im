@@ -9,7 +9,7 @@
 3. **把 setup 移出测量窗口。** `bin/loadtest -setup-only` 和 Agent setup 会做 bcrypt login 和 DB setup；放在窗口内会污染延迟。
 4. **warmup → measure → drain。** 使用 warmup、固定测量窗口和足够长的 cooldown，让 Kafka lag 和 receipts 归零。
 5. **负载生成器不要占服务预算。** `bin/loadtest` / `cmd/agent-load` 跑在宿主机，不要塞进 gateway/msgworker 容器；给生成器留 CPU。
-6. **抓服务端证据。** 保存 `/metrics`、Kafka consumer lag、MongoDB `serverStatus`；调优 run 还要 pprof/cgroup。`PROFILE=1 ./scripts/perf-gates.sh` 会抓这些。
+6. **抓服务端证据。** 保存 `/metrics`、Kafka consumer lag、MongoDB `serverStatus`；调优 run 还要 pprof/cgroup。`PROFILE=1 ./scripts/perf-gates.sh` 会在 Compose 上抓这些；`scripts/k8s-bench.sh` 默认抓 cAdvisor 到 `<scenario>/resources.json`，`PROFILE=1` 时再抓 gateway/msgworker CPU profile。
 7. **发布原始报告。** JSON/CSV 和短 `summary.md` 放一起；没有底层报告的手写数字不是证据。
 
 多个 load-generator shard 的 latency percentile 不做统计合并：group harness 报告最大 shard p95/p99，作为保守上界。Push counter 是 per client process，只覆盖该进程自己的消息。
@@ -22,7 +22,9 @@
 | `scripts/loadtest-baseline.sh` | 对已运行栈跑标准 P2P/group matrix，写 JSON report。 |
 | `scripts/loadtest-group.sh` | 多进程 group run，token setup、可选 Kafka lag gate、aggregate summary。 |
 | `scripts/perf-gates.sh` | lean `make demo-perf` 上的 1000 人群 fan-out/ACK gate；输出 `summary.json`/`summary.md` 和 raw snapshots。 |
-| `scripts/k8s-bench.sh` | kind HA lab 的部署回归压测（p2p/group/reconnect/agent + 每 Pod metrics/Kafka/DLQ/top）；方法见 [k8s-benchmark.md](k8s-benchmark.md)。单宿主 lab，不是生产容量。 |
+| `scripts/k8s-bench.sh` | kind HA lab 的部署回归压测（p2p/group/reconnect/agent + 每 Pod metrics/Kafka/DLQ/top + cAdvisor resources；`PROFILE=1` 抓 pprof）；方法见 [k8s-benchmark.md](k8s-benchmark.md)。单宿主 lab，不是生产容量。 |
+| `scripts/k8s-bench-sweep.sh` | msgworker CPU/concurrency sweep：默认 dry-run，`DRY_RUN=0` 才改 Helm release，按 variant 跑 group-100 并输出 `sweep.csv`/`summary.md`，退出时 rollback。方法见 [k8s-benchmark.md](k8s-benchmark.md#6-msgworker-cpu--concurrency-sweep)。 |
+| `scripts/lib/cgroup_summary.py` | 解析 k8s-bench 的 cAdvisor before/after 快照，生成 per-pod/container `resources.json`/`resources.md`；`scripts/cgroup-summary-test.sh` 用合成 fixture 做 cluster-free 测试。 |
 | `cmd/agent-load` + `scripts/agent-replica-matrix.sh` | Agent 端到端延迟，改变 agent-worker replica 数；见 [agent-loadtest.md](agent-loadtest.md)。 |
 | `scripts/agent-perf.sh` / `cmd/agent-bench` | Agent queue/claim microbenchmark 和 probe baseline。 |
 | `cmd/mongo-bench` | P2P inbox write benchmark（majority writes）。 |
@@ -31,7 +33,7 @@
 
 服务端栈和 load generator 要来自同一个 commit。跑之前用 `make loadtest`（或 `go build ./test/loadtest`）构建生成器。
 
-Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和资源 limit，对比 Compose/K8s 的部署开销；kind 是单 Docker host，结果只能写成部署回归和 HA 行为证据，不能写成生产容量。
+Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和资源 limit，对比 Compose/K8s 的部署开销；kind 是单 Docker host，结果只能写成部署回归和 HA 行为证据，不能写成生产容量。调 msgworker CPU/并发配置时用 `scripts/k8s-bench-sweep.sh`（默认 dry-run），先看资源压力和相对 percentile，再决定是否改默认值。
 
 ## 3. 报告索引
 
@@ -83,6 +85,12 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 ## 场景与结果
 
 ## Gate / 结论
+
+## 资源压力（cgroup）
+
+- Gateway / msgworker 实际 cores vs CPU limit、throttle 比例、working set（从 `resources.json` / `summary.md` 摘录）。
+- 如果 `resource_evidence` 是 skip，写清是 RBAC、cAdvisor 不支持还是 `CAPTURE_CGROUP=0`。
+- 高 throttle 不是应用回归；只有和同宿主 baseline 的 percentile/deficit 一起读才有意义。
 
 ## 原始数据
 

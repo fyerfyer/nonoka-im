@@ -66,7 +66,9 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、组件、HA 和 lab 场景使�
 | `MEDIA_URL_SECRET` | 签名媒体 URL；未设置时回退 `AGENT_SECRET_KEY`。 |
 | `OPENFGA_API_TOKEN` | OpenFGA preshared key。 |
 
-可选 key：`REDIS_ADDR`、`REDIS_PASSWORD`、`REDIS_USERNAME`、`OPENFGA_STORE_ID`、`OPENFGA_MODEL_ID`。chart 的 values 会优先注入显式环境变量；envFrom 中的同名 key 不会覆盖显式 `env`。`values-ha.yaml` 不写死数据端点，因此生产还需要提供 `REDIS_ADDR`、`KAFKA_BROKERS`（放在 Secret 或 `data.*` values 中）。生产建议把 provider key（例如 `DEEPSEEK_API_KEY`）也放进同一个 Secret，或使用外部 secret 注入。
+可选 key：`REDIS_ADDR`、`REDIS_PASSWORD`、`REDIS_USERNAME`、`OPENFGA_STORE_ID`、`OPENFGA_MODEL_ID`、`OBSERVABILITY_METRICS_TOKEN`、`OBSERVABILITY_PPROF_TOKEN`。chart 的 values 会优先注入显式环境变量；envFrom 中的同名 key 不会覆盖显式 `env`。`values-ha.yaml` 不写死数据端点，因此生产还需要提供 `REDIS_ADDR`、`KAFKA_BROKERS`（放在 Secret 或 `data.*` values 中）。生产建议把 provider key（例如 `DEEPSEEK_API_KEY`）也放进同一个 Secret，或使用外部 secret 注入。
+
+pprof 默认关闭。只有 lab profile（`values-ha-lab.yaml` / `values-kind.yaml`）显式设置 `observability.pprofDisabled: false`；此时必须同时提供 `OBSERVABILITY_PPROF_TOKEN`，否则 `NONOKA_ENV=production` 的启动检查会拒绝 unprotected pprof。`scripts/k8s-up.sh` 会在 lab Secret 中生成这个 token，且不会打印它。不要把 lab 的 pprof 开关带到默认/生产 values。
 
 ## 2. 安装与迁移
 
@@ -244,7 +246,7 @@ HA lab 执行：
 5. 安装 metrics-server（Aliyun 镜像、`--kubelet-insecure-tls`），等待 `metrics.k8s.io` APIService 和 `kubectl top nodes`。
 6. 用 Helm 从 vendored `traefik-43.1.0.tgz` 安装 Traefik（2 副本，`traefik` ingressClass，NodePort 30080）。
 7. apply `deploy/k8s/lab/deps.yaml`，重建 `mongo-rs-init` Job，等待五个依赖 Deployment 和 Job。
-8. 创建/复用 `nonoka-im-secrets`，生成 `AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET`；DSN/Mongo/Redis/OpenFGA token 使用 lab 固定值。
+8. 创建/复用 `nonoka-im-secrets`，生成 `AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET`、`OBSERVABILITY_PPROF_TOKEN`；DSN/Mongo/Redis/OpenFGA token 使用 lab 固定值。pprof token 只在 lab 使用，脚本不会打印它。
 9. 对 `svc/openfga` 做临时 port-forward（默认宿主 18080），调用 `cmd/authz-migrate model`，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
 10. `helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka -f values-ha-lab.yaml`，显式传 `existingSecret`、OpenFGA ID/API URL、镜像和 `gateway.publicUrl`。脚本不强制 gateway 副本数，使用 `values-ha-lab.yaml` 的 2/3/2/2 和 HPA 下限。
 11. 等待所有应用 Deployment available，检查 PDB/HPA/Ingress/NetworkPolicy 数量和 gateway `/healthz`、`/readyz`。
@@ -282,7 +284,7 @@ make k8s-kind-up
 1. 检查工具和 Docker daemon；已有 `nonoka-ha`（或 `CLUSTER_NAME`）kind cluster 且节点数为 1 时复用，否则按 `deploy/k8s/kind/cluster.yaml` 创建单节点集群。若同名集群有 4 个节点，脚本会拒绝复用，请设置 `CLUSTER_NAME=nonoka` 或先运行 `make k8s-down`。
 2. `docker build -t nonoka-im:dev .`，然后 `kind load docker-image` 把应用和 PostgreSQL/Redis/MongoDB/Kafka/OpenFGA 依赖镜像从宿主加载到节点，避免 kind 节点无法访问 Docker Hub。
 3. 创建 `nonoka` namespace，apply `deploy/k8s/lab/deps.yaml`，等待五个 Deployment available 和 `mongo-rs-init` Job 完成。
-4. 生成/复用 `nonoka-im-secrets`：`AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET` 使用 `openssl rand -hex 32`；PostgreSQL/MongoDB DSN 和 OpenFGA token 使用 lab 固定值。
+4. 生成/复用 `nonoka-im-secrets`：`AUTH_JWT_SECRET`、`INTERNAL_PUSH_TOKEN`、`AGENT_WORKER_JWT_SECRET`、`AGENT_SECRET_KEY`、`BOT_SECRET_KEY`、`MEDIA_URL_SECRET`、`OBSERVABILITY_PPROF_TOKEN` 使用 `openssl rand -hex 32`；PostgreSQL/MongoDB DSN 和 OpenFGA token 使用 lab 固定值。
 5. 对 `svc/openfga` 做临时 port-forward，等待 `/healthz`，调用 `cmd/authz-migrate model`（携带 `OPENFGA_API_TOKEN`）写入授权模型，把 store/model ID 写回 Secret；已有且仍存在的 store/model 会跳过。
 6. `helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka -f values-kind.yaml`，注入 `existingSecret`、OpenFGA ID、NodePort 30080、镜像和 `gateway.publicUrl`。
 7. 等待所有应用 Deployment available，打印 nodes/pods/services/PDB/HPA；`values-kind.yaml` 默认 2 个 gateway，脚本不会把副本重置为 1。

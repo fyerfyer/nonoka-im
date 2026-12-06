@@ -83,3 +83,7 @@ test/loadtest/reports/k8s-fault-*/
 test/loadtest/reports/k8s-ha-drill-*/
 test/loadtest/reports/k8s-ha-agent-*/
 test/loadtest/reports/k8s-bench-*/
+
+# Python helper bytecode (scripts/lib/cgroup_summary.py tests)
+__pycache__/
+*.pyc

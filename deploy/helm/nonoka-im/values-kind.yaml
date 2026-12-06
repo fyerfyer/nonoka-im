@@ -15,6 +15,12 @@ image:
 
 nonokaEnv: production
 
+# Lab only: pprof stays token-protected. k8s-up.sh generates
+# OBSERVABILITY_PPROF_TOKEN in the lab Secret so the production pprof gate
+# passes. Production/default profiles keep pprof disabled.
+observability:
+  pprofDisabled: false
+
 openfga:
   apiUrl: "http://openfga:8080"
   autoBootstrap: false

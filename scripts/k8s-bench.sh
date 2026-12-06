@@ -62,6 +62,18 @@
 #   FREEZE_HPA              freeze gateway/msgworker HPAs at current  (1)
 #                           replicas for the measured scenarios; HPA
 #                           behavior is covered by the separate HPA drill
+#   CAPTURE_CGROUP          capture kubelet /metrics/cadvisor before/ (1)
+#                           after each scenario into <scenario>/cgroup/
+#                           and summarise it as resources.json/md;
+#                           RBAC/unsupported marks resource_evidence skip
+#   PROFILE=1               capture 30s CPU profiles from one gateway (0)
+#                           (:8000) and one msgworker (:18001) while the
+#                           scenario load runs; saved under
+#                           <scenario>/metrics/profiles/
+#   PROFILE_SECONDS         pprof CPU sample window                   (30)
+#   OBSERVABILITY_PPROF_TOKEN
+#                           bearer token sent to /debug/pprof; the lab
+#                           Secret supplies it. The value is never printed.
 #   KUBE_TIMEOUT            seconds to wait for Deployments          (300)
 #   HEALTH_TIMEOUT          seconds to wait for /healthz + /readyz   (120)
 #   LAG_TIMEOUT             seconds to wait for Kafka Stable/lag 0   (240)
@@ -172,6 +184,10 @@ AGENT_LOAD_BIN="${AGENT_LOAD_BIN-$BIN_DIR/agent-load}"
 
 DRY_RUN="${DRY_RUN:-0}"
 FREEZE_HPA="${FREEZE_HPA:-1}"
+CAPTURE_CGROUP="${CAPTURE_CGROUP:-1}"
+PROFILE="${PROFILE:-0}"
+PROFILE_SECONDS="${PROFILE_SECONDS:-30}"
+OBSERVABILITY_PPROF_TOKEN="${OBSERVABILITY_PPROF_TOKEN:-}"
 MIN_NODES="${MIN_NODES:-4}"
 KUBE_TIMEOUT="${KUBE_TIMEOUT:-300}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
@@ -226,7 +242,13 @@ BENCH_GATE_STATUSES=()
 BENCH_GATE_DETAILS=()
 SCENARIO_SUMMARY_FILES=()
 BENCH_LOAD_PIDS=()
+PROFILE_PIDS=()
 TOP_SCENARIO_OK=1
+CGROUP_BEFORE_OK=0
+CGROUP_AFTER_OK=0
+CGROUP_WARNED=0
+CGROUP_WINDOW_START=""
+CGROUP_WINDOW_END=""
 
 KAFKA_IM_BEFORE_STATE="unknown"
 KAFKA_IM_BEFORE_LAG="unknown"
@@ -448,13 +470,14 @@ validate_env() {
   for item in DRY_RUN SKIP_SETUP BUILD MIN_NODES KUBE_TIMEOUT HEALTH_TIMEOUT \
     LAG_TIMEOUT AGENT_QUEUE_TIMEOUT FAILURES_MAX AGENT_FAILURES_MAX \
     TOKEN_MAX_AGE_SECONDS MSG_SIZE SHARD_CONCURRENCY SETUP_CONCURRENCY \
-    AGENT_HOT_AGENTS SDK_INFLIGHT; do
+    AGENT_HOT_AGENTS SDK_INFLIGHT PROFILE_SECONDS; do
     [[ -n "${!item:-}" ]] || fail "$item must not be empty"
     is_uint "${!item}" || fail "$item must be a non-negative integer (got '${!item}')"
   done
-  for item in DRY_RUN SKIP_SETUP BUILD SDK_PIPELINE FREEZE_HPA; do
+  for item in DRY_RUN SKIP_SETUP BUILD SDK_PIPELINE FREEZE_HPA PROFILE CAPTURE_CGROUP; do
     case "${!item}" in 0|1) ;; *) fail "$item must be 0 or 1 (got '${!item}')" ;; esac
   done
+  (( PROFILE_SECONDS >= 1 )) || fail "PROFILE_SECONDS must be >= 1"
   case "$BENCH_MODE" in
     sustainable|stress) ;;
     *) fail "BENCH_MODE must be sustainable or stress (got '$BENCH_MODE')" ;;
@@ -578,6 +601,9 @@ Nonoka IM Kubernetes benchmark (dry run)
   kafka gates:       group=$KAFKA_GROUP agent-group=$AGENT_EVENTS_GROUP
   bench mode:        BENCH_MODE=$BENCH_MODE (deficit gate: $deficit_note)
   sdk p2p:           SDK_PIPELINE=$SDK_PIPELINE SDK_INFLIGHT=$SDK_INFLIGHT
+  resource evidence: CAPTURE_CGROUP=$CAPTURE_CGROUP (kubelet /metrics/cadvisor per node)
+  cpu profiles:      PROFILE=$PROFILE PROFILE_SECONDS=$PROFILE_SECONDS
+  pprof token:       $([[ -n "$OBSERVABILITY_PPROF_TOKEN" ]] && echo "set via OBSERVABILITY_PPROF_TOKEN (not printed)" || echo "not set")
   scenarios:         ${SELECTED_SCENARIOS[*]}
 
   scenarios (mode-adjusted defaults; env overrides are applied):
@@ -601,8 +627,9 @@ EOF
     2. build stale binaries (unless BUILD=0)
     3. register/login tokens and create group/agent state outside the window
     4. write environment.txt and preflight Kafka/Mongo/Postgres discovery
-    5. for each scenario: snapshot /metrics + top + Kafka/DLQ, run load,
-       wait for Kafka Stable/lag 0, snapshot again, evaluate gates
+    5. for each scenario: snapshot /metrics + top + Kafka/DLQ + cAdvisor,
+       start optional 30s CPU profiles, run load, wait for Kafka Stable/lag 0,
+       snapshot again, summarise resource pressure, evaluate gates
     6. write per-scenario summary.json/summary.md and an overall summary
 
   DRY_RUN=1 made no cluster, Docker, build or network calls.
@@ -989,6 +1016,184 @@ capture_top() {
   else
     TOP_SCENARIO_OK=0
     echo "kubectl top nodes failed; see top/nodes-${phase}.err" >"$dir/top/nodes-${phase}.txt"
+  fi
+}
+
+# capture_cgroup_phase snapshots the kubelet cAdvisor endpoint through the
+# node proxy for every node, keeping only the lab namespace. The endpoint may
+# be unavailable (RBAC, kubelet flags, non-cAdvisor runtimes); callers must
+# treat that as skipped evidence, never as a pass or a scenario failure.
+capture_cgroup_phase() {
+  local dir="$1" phase="$2"
+  local cgdir="$dir/cgroup"
+  local log="$cgdir/availability.log"
+  local nodes node safe tmp err captured=0
+  mkdir -p "$cgdir"
+  : >>"$log"
+
+  if ! nodes="$(kc get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)"; then
+    printf '%s all FAIL node-list-error\n' "$phase" >>"$log"
+    return 1
+  fi
+  if [[ -z "$nodes" ]]; then
+    printf '%s all FAIL no-nodes\n' "$phase" >>"$log"
+    return 1
+  fi
+
+  while IFS= read -r node; do
+    [[ -n "$node" ]] || continue
+    safe="$(printf '%s' "$node" | tr -c 'A-Za-z0-9._-' '_')"
+    tmp="$cgdir/${safe}-${phase}.prom.tmp"
+    err="$cgdir/${safe}-${phase}.err"
+    rm -f "$tmp" "$cgdir/${safe}-${phase}.prom"
+    if run_with_timeout 30 kubectl --context "$KUBE_CONTEXT" get --raw \
+      "/api/v1/nodes/${node}/proxy/metrics/cadvisor" 2>"$err" |
+      awk -v ns="$NAMESPACE" '
+        /^#/ { print; next }
+        index($0, "namespace=\"" ns "\"") { print }
+      ' >"$tmp"; then
+      if [[ -s "$tmp" ]]; then
+        mv "$tmp" "$cgdir/${safe}-${phase}.prom"
+        rm -f "$err"
+        captured=$((captured + 1))
+        printf '%s %s OK cAdvisor\n' "$phase" "$node" >>"$log"
+      else
+        rm -f "$tmp"
+        printf '%s %s FAIL empty-filtered-output\n' "$phase" "$node" >>"$log"
+      fi
+    else
+      rm -f "$tmp"
+      printf '%s %s FAIL %s\n' "$phase" "$node" \
+        "$(head -n 2 "$err" 2>/dev/null | tr '\n' ' ' | cut -c1-240)" >>"$log"
+    fi
+  done <<<"$nodes"
+
+  if (( captured == 0 )) && (( CGROUP_WARNED == 0 )); then
+    warn "cAdvisor kubelet proxy is unavailable; resource_evidence will be skipped (see ${cgdir#"$OUT_DIR"/}/availability.log)"
+    CGROUP_WARNED=1
+  fi
+  (( captured > 0 ))
+}
+
+write_cgroup_window() {
+  local dir="$1"
+  [[ -n "$CGROUP_WINDOW_START" && -n "$CGROUP_WINDOW_END" ]] || return 0
+  mkdir -p "$dir/cgroup"
+  jq -n --argjson before "$CGROUP_WINDOW_START" --argjson after "$CGROUP_WINDOW_END" \
+    '{before_unix:$before,after_unix:$after}' >"$dir/cgroup/window.json"
+}
+
+write_skip_resources() {
+  local dir="$1" reason="$2"
+  mkdir -p "$dir"
+  jq -n --arg reason "$reason" '{status:"skip",reason:$reason,containers:[],components:{}}' \
+    >"$dir/resources.json"
+  {
+    echo "# Resource pressure evidence"
+    echo
+    echo "- Status: **skip**"
+    echo "- Reason: $reason"
+    echo
+    echo "> CPU/memory pressure evidence was not available. The resource_evidence gate is skipped, not passed."
+  } >"$dir/resources.md"
+}
+
+# summarize_cgroup runs the host-side cgroup parser. Python is optional: when
+# it or the helper is missing the evidence is marked skipped.
+summarize_cgroup() {
+  local dir="$1" kind="$2" require="gateway,msgworker" helper="$ROOT/scripts/lib/cgroup_summary.py"
+  if [[ "$CAPTURE_CGROUP" != "1" ]]; then
+    write_skip_resources "$dir" "CAPTURE_CGROUP=0"
+    return 0
+  fi
+  if [[ "$CGROUP_BEFORE_OK" != "1" || "$CGROUP_AFTER_OK" != "1" ]]; then
+    write_skip_resources "$dir" "kubelet /metrics/cadvisor before/after snapshots were unavailable; see cgroup/availability.log"
+    return 0
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    warn "python3 is unavailable; resource pressure not summarised (resource_evidence skipped)"
+    write_skip_resources "$dir" "python3 is unavailable; cannot summarise cAdvisor snapshots"
+    return 0
+  fi
+  if [[ ! -f "$helper" ]]; then
+    warn "cgroup summary helper is missing; resource pressure not summarised"
+    write_skip_resources "$dir" "scripts/lib/cgroup_summary.py is missing"
+    return 0
+  fi
+  if [[ "$kind" == "agent" ]]; then
+    require="gateway,msgworker,agent-worker"
+  fi
+  if ! python3 "$helper" \
+    --scenario-dir "$dir" \
+    --namespace "$NAMESPACE" \
+    --require "$require" \
+    --window-start "$CGROUP_WINDOW_START" \
+    --window-end "$CGROUP_WINDOW_END" \
+    >/dev/null 2>"$dir/cgroup/summary.log"; then
+    warn "cgroup summary failed; see ${dir#"$OUT_DIR"/}/cgroup/summary.log"
+    write_skip_resources "$dir" "cgroup summary failed; see cgroup/summary.log"
+  fi
+}
+
+# start_profiles launches one pprof CPU sample per component in the
+# background. Errors (pprof disabled, 401, 404, no wget) are warnings only.
+start_profiles() {
+  local dir="$1"
+  PROFILE_PIDS=()
+  [[ "$PROFILE" == "1" ]] || return 0
+  mkdir -p "$dir/metrics/profiles"
+  local spec component port pod file
+  for spec in gateway:8000 msgworker:18001; do
+    component="${spec%%:*}"
+    port="${spec##*:}"
+    pod="$(discover_pods "$component" 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$pod" ]]; then
+      warn "PROFILE=1 but no Running $component pod was found; skipping its CPU profile"
+      continue
+    fi
+    file="$dir/metrics/profiles/${component}-${pod}.pprof"
+    info "capturing ${PROFILE_SECONDS}s CPU profile from $component/$pod (port $port)"
+    (
+      local -a cmd=(exec "$pod" -- wget -qO-)
+      if [[ -n "$OBSERVABILITY_PPROF_TOKEN" ]]; then
+        cmd+=(--header="Authorization: Bearer ${OBSERVABILITY_PPROF_TOKEN}")
+      fi
+      cmd+=("http://127.0.0.1:${port}/debug/pprof/profile?seconds=${PROFILE_SECONDS}")
+      if run_with_timeout "$((PROFILE_SECONDS + 30))" kcn "${cmd[@]}" \
+        >"$file" 2>"${file}.err" && [[ -s "$file" ]]; then
+        rm -f "${file}.err"
+        printf 'ok\n' >"${file}.status"
+        exit 0
+      fi
+      rm -f "$file"
+      printf 'failed\n' >"${file}.status"
+      exit 1
+    ) &
+    PROFILE_PIDS+=("$!")
+  done
+}
+
+stop_profiles() {
+  local dir="$1" pid failed=0
+  (( ${#PROFILE_PIDS[@]} > 0 )) || return 0
+  for pid in "${PROFILE_PIDS[@]}"; do
+    if ! wait "$pid" 2>/dev/null; then
+      failed=1
+    fi
+  done
+  PROFILE_PIDS=()
+  if (( failed == 1 )); then
+    local status err
+    for status in "$dir"/metrics/profiles/*.pprof.status; do
+      [[ -f "$status" ]] || continue
+      [[ "$(cat "$status" 2>/dev/null)" == "failed" ]] || continue
+      err="${status%.status}.err"
+      if [[ -s "$err" ]]; then
+        warn "CPU profile failed: $(basename "${status%.pprof.status}") ($(head -n 1 "$err" | cut -c1-200))"
+      else
+        warn "CPU profile failed: $(basename "${status%.pprof.status}") (pprof disabled, unauthorized or unsupported?)"
+      fi
+    done
   fi
 }
 
@@ -1404,6 +1609,37 @@ top_gate() {
     add_gate "kubectl_top" "pass" "kubectl top pods/nodes captured before and after"
   else
     add_gate "kubectl_top" "skip" "kubectl top pods/nodes was unavailable; see top/*.err"
+  fi
+}
+
+resource_gate() {
+  local dir="$1"
+  local file="$dir/resources.json" status reason detail
+  if [[ ! -s "$file" ]]; then
+    add_gate "resource_evidence" "skip" \
+      "no cAdvisor resource summary was written; see cgroup/availability.log"
+    return 0
+  fi
+  status="$(jq -r '.status // "skip"' "$file" 2>/dev/null || echo skip)"
+  reason="$(jq -r '.reason // ""' "$file" 2>/dev/null || true)"
+  if [[ "$status" == "pass" ]]; then
+    detail="$(jq -r '
+      (.captured_components // []) as $components
+      | ([.components | to_entries[]?
+          | .key + "="
+            + (if .value.cpu_actual_pct_of_limit_max == null then "n/a"
+               else ((.value.cpu_actual_pct_of_limit_max * 10 | round) / 10 | tostring) + "%" end)
+            + "/throttle="
+            + (if .value.cpu_throttled_ratio_max == null then "n/a"
+               else ((.value.cpu_throttled_ratio_max * 1000 | round) / 10 | tostring) + "%" end)
+         ] | join(" ")) as $summary
+      | "cAdvisor captured for " + ($components | join(","))
+        + (if $summary == "" then "" else " (" + $summary + ")" end)
+        + "; throttling is evidence, not a failure"
+    ' "$file" 2>/dev/null || echo "cAdvisor resource evidence captured")"
+    add_gate "resource_evidence" "pass" "$detail"
+  else
+    add_gate "resource_evidence" "skip" "${reason:-cAdvisor evidence unavailable}"
   fi
 }
 
@@ -1887,7 +2123,11 @@ headline_json() {
 
 write_scenario_summary() {
   local dir="$1" status="$2" started="$3" finished="$4" kind="$5" report="$6"
-  local config_json metrics_json kafka_json headline evidence gates failures
+  local config_json metrics_json kafka_json headline evidence gates failures resources_json
+  resources_json='{"status":"skip","reason":"resources.json was not written","containers":[],"components":{}}'
+  if [[ -s "$dir/resources.json" ]]; then
+    resources_json="$(cat "$dir/resources.json")"
+  fi
   config_json="$(jq -n \
     --arg kind "$kind" \
     --arg mode "$SC_MODE" \
@@ -1956,10 +2196,15 @@ write_scenario_summary() {
     --arg log "$log_path" \
     --arg metrics_before "${dir#"$OUT_DIR"/}/metrics/before/" \
     --arg metrics_after "${dir#"$OUT_DIR"/}/metrics/after/" \
+    --arg profiles "${dir#"$OUT_DIR"/}/metrics/profiles/" \
     --arg top "${dir#"$OUT_DIR"/}/top/" \
     --arg kafka "${dir#"$OUT_DIR"/}/kafka/" \
+    --arg cgroup "${dir#"$OUT_DIR"/}/cgroup/" \
+    --arg resources "${dir#"$OUT_DIR"/}/resources.json" \
     --arg environment "environment.txt" \
-    '{raw_report:$report,log:$log,metrics_before:$metrics_before,metrics_after:$metrics_after,top:$top,kafka:$kafka,environment:$environment}')"
+    '{raw_report:$report,log:$log,metrics_before:$metrics_before,metrics_after:$metrics_after,
+      profiles:$profiles,top:$top,kafka:$kafka,cgroup:$cgroup,resources:$resources,
+      environment:$environment}')"
 
   gates="$(gates_json)"
   failures="$(failures_json)"
@@ -1974,12 +2219,13 @@ write_scenario_summary() {
     --argjson metrics "$metrics_json" \
     --argjson kafka "$kafka_json" \
     --argjson headline "$headline" \
+    --argjson resources "$resources_json" \
     --argjson evidence "$evidence" \
     --argjson gates "$gates" \
     --argjson failures "$failures" \
     '{scenario:$scenario,status:$status,started_at:$started_at,finished_at:$finished_at,
       config:$config,load:$load,metrics:$metrics,kafka:$kafka,headline:$headline,
-      evidence:$evidence,gates:$gates,failures:$failures}' \
+      resources:$resources,evidence:$evidence,gates:$gates,failures:$failures}' \
     >"$dir/summary.json"
 
   {
@@ -2011,9 +2257,41 @@ write_scenario_summary() {
     jq . <<<"$headline"
     echo '```'
     echo
+    echo "## Resource pressure"
+    echo
+    echo "- Status: **$(jq -r '.status // "skip"' <<<"$resources_json")**"
+    echo "- Reason: $(jq -r '.reason // ""' <<<"$resources_json")"
+    if jq -e '.components | length > 0' >/dev/null 2>&1 <<<"$resources_json"; then
+      echo
+      echo "| Component | Pods | Actual cores (sum) | CPU limit (sum) | Max util | Max throttle | Memory (sum) |"
+      echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+      jq -r '
+        def cores: if . == null then "n/a" else ((. * 1000 | round) / 1000 | tostring) end;
+        def pct: if . == null then "n/a" else (((. * 10 | round) / 10 | tostring) + "%") end;
+        def ratio: if . == null then "n/a" else (((. * 1000 | round) / 10 | tostring) + "%") end;
+        def mib: if . == null then "n/a" else (((. / 1048576 * 10 | round) / 10 | tostring) + " MiB") end;
+        .components | to_entries[] |
+        "| \(.key) | \(.value.pods_observed) | \(.value.cpu_actual_cores_sum | cores) | "
+        + "\(.value.cpu_limit_cores_sum | cores) | \(.value.cpu_actual_pct_of_limit_max | pct) | "
+        + "\(.value.cpu_throttled_ratio_max | ratio) | \(.value.memory_working_set_bytes_sum | mib) |"
+      ' <<<"$resources_json"
+      echo
+      echo "CPU throttling is resource-pressure evidence, not an application regression by itself. Read it with the client percentiles, deficit and Kafka lag."
+      echo
+      echo "- Per-container detail: \`${dir#"$OUT_DIR"/}/resources.md\`"
+    else
+      echo
+      echo "No cAdvisor container evidence was available; the \`resource_evidence\` gate is skipped."
+    fi
+    echo
     echo "## Evidence"
     echo
     echo "- Metrics: \`${dir#"$OUT_DIR"/}/metrics/{before,after}/\`"
+    echo "- cAdvisor snapshots: \`${dir#"$OUT_DIR"/}/cgroup/\`"
+    echo "- Resource summary: \`${dir#"$OUT_DIR"/}/resources.json\` / \`resources.md\`"
+    if [[ "$PROFILE" == "1" ]]; then
+      echo "- CPU profiles: \`${dir#"$OUT_DIR"/}/metrics/profiles/\` (${PROFILE_SECONDS}s)"
+    fi
     echo "- kubectl top: \`${dir#"$OUT_DIR"/}/top/\`"
     echo "- Kafka snapshots: \`${dir#"$OUT_DIR"/}/kafka/\`"
     echo "- Full metrics delta: \`${dir#"$OUT_DIR"/}/metrics.json\`"
@@ -2056,6 +2334,11 @@ run_scenario() {
   AGENT_QUEUE_LAST="unknown"
   AGENT_DUPLICATE_TOTAL="unknown"
   TOP_SCENARIO_OK=1
+  CGROUP_BEFORE_OK=0
+  CGROUP_AFTER_OK=0
+  CGROUP_WINDOW_START=""
+  CGROUP_WINDOW_END=""
+  PROFILE_PIDS=()
 
   mkdir -p "$dir"
 
@@ -2075,6 +2358,18 @@ run_scenario() {
   capture_kafka_before "$dir" "$kind"
   capture_top "$dir" before
   capture_metrics_pair "$dir" "$kind" before
+  if [[ "$CAPTURE_CGROUP" == "1" ]]; then
+    capture_cgroup_phase "$dir" before || true
+    if [[ -s "$dir/cgroup/availability.log" ]] && \
+      grep -Eq '^before .*OK ' "$dir/cgroup/availability.log" 2>/dev/null; then
+      CGROUP_BEFORE_OK=1
+    fi
+  else
+    write_skip_resources "$dir" "CAPTURE_CGROUP=0"
+  fi
+
+  CGROUP_WINDOW_START="$(date +%s)"
+  start_profiles "$dir"
 
   local load_ok=1
   case "$kind" in
@@ -2088,6 +2383,17 @@ run_scenario() {
       run_sdk_scenario "$dir" "$tokens" || load_ok=0
       ;;
   esac
+  stop_profiles "$dir"
+  CGROUP_WINDOW_END="$(date +%s)"
+  if [[ "$CAPTURE_CGROUP" == "1" ]]; then
+    capture_cgroup_phase "$dir" after || true
+    if [[ -s "$dir/cgroup/availability.log" ]] && \
+      grep -Eq '^after .*OK ' "$dir/cgroup/availability.log" 2>/dev/null; then
+      CGROUP_AFTER_OK=1
+    fi
+    write_cgroup_window "$dir"
+    summarize_cgroup "$dir" "$kind"
+  fi
 
   if (( load_ok == 0 )); then
     add_gate "load_generator" "fail" "load generator failed; see ${dir#"$OUT_DIR"/}/ (loadtest.log, group/shard-*.log or agent-load.log)"
@@ -2148,6 +2454,7 @@ run_scenario() {
   write_metrics_json "$dir" "$kind"
   metrics_gate "$kind" "$dir/metrics.json"
   top_gate
+  resource_gate "$dir"
 
   finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   status="$(scenario_status_from_gates)"
@@ -2282,6 +2589,13 @@ write_environment() {
     fi
     echo "sdk_pipeline: $SDK_PIPELINE"
     echo "sdk_inflight: $SDK_INFLIGHT"
+    echo "cgroup_evidence: $CAPTURE_CGROUP (kubelet /metrics/cadvisor via node proxy)"
+    echo "cpu_profiles: $PROFILE (PROFILE_SECONDS=$PROFILE_SECONDS)"
+    if [[ -n "$OBSERVABILITY_PPROF_TOKEN" ]]; then
+      echo "pprof_token: present (OBSERVABILITY_PPROF_TOKEN; value not printed)"
+    else
+      echo "pprof_token: absent"
+    fi
     echo "nodes: ${ready_count}/${node_count} Ready (minimum ${MIN_NODES})"
     echo "cni: $cni"
     echo "kube_system_daemonsets: ${ds_names:-<none>}"
@@ -2312,6 +2626,7 @@ write_environment() {
     echo "  deployments.json, images-resources.txt, replicas.txt"
     echo "  kafka-topics.txt"
     echo "  configmaps.json"
+    echo "Per-scenario evidence: cgroup/, resources.json, resources.md and optional metrics/profiles/"
     echo
     echo "This is a single-Docker-host kind lab with single-replica emptyDir"
     echo "dependencies and one Kafka broker. It is a deployment regression and"
@@ -2346,6 +2661,8 @@ write_overall_summary() {
     --arg scenarios_arg "${SELECTED_SCENARIOS[*]}" \
     --arg bench_mode "$BENCH_MODE" \
     --argjson max_sent_deficit_pct "$(json_number_or_null "$MAX_SENT_DEFICIT_PCT")" \
+    --argjson capture_cgroup "$CAPTURE_CGROUP" \
+    --argjson profile "$PROFILE" \
     '{
       scenario:"k8s-bench",
       status:$status,
@@ -2360,7 +2677,19 @@ write_overall_summary() {
       environment:$environment,
       bench_mode:$bench_mode,
       max_sent_deficit_pct:$max_sent_deficit_pct,
+      capture_cgroup:($capture_cgroup == 1),
+      cpu_profiles:($profile == 1),
       scenarios_requested:$scenarios_arg,
+      resource_pressure:[
+        .[] | {
+          scenario:.scenario,
+          status:(.resources.status // "skip"),
+          reason:(.resources.reason // ""),
+          gateway:(.resources.components.gateway // null),
+          msgworker:(.resources.components.msgworker // null),
+          agent_worker:(.resources.components["agent-worker"] // null)
+        }
+      ],
       scenarios: .
     }' "${SCENARIO_SUMMARY_FILES[@]}" >"$OUT_DIR/summary.json"
 
@@ -2404,6 +2733,49 @@ write_overall_summary() {
     echo "Group p50/p95/p99 are maximum shard values (conservative upper bounds)."
     echo "Kafka is shown as state/lag; DLQ Δ is IM/agent end-offset delta."
     echo
+    echo "## Resource pressure"
+    echo
+    echo "cAdvisor CPU is the cgroup delta over the before/after capture window. Throttling is evidence, not a pass/fail signal: a healthy run with high throttling means the pod is CPU-limited, not that the application regressed."
+    echo
+    echo "| Scenario | Evidence | Gateway cores/limit | GW util | GW throttle | Msgworker cores/limit | MW util | MW throttle | MW memory |"
+    echo "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+    for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
+      jq -r '
+        def cores: if . == null then "n/a" else ((. * 1000 | round) / 1000 | tostring) end;
+        def pair: if . == null then "n/a"
+                  else ((.cpu_actual_cores_sum | cores) + "/" + (.cpu_limit_cores_sum | cores)) end;
+        def pct: if . == null then "n/a" else (((. * 10 | round) / 10 | tostring) + "%") end;
+        def ratio: if . == null then "n/a" else (((. * 1000 | round) / 10 | tostring) + "%") end;
+        def mib: if . == null then "n/a" else (((. / 1048576 * 10 | round) / 10 | tostring) + " MiB") end;
+        ((.resources // {}) | .components // {}) as $c
+        | [.scenario,
+           (if ((.resources // {}).status // "skip") == "pass" then "captured"
+            else (((.resources // {}).status // "skip")) end),
+           ($c.gateway | pair),
+           ($c.gateway | if . == null then "n/a" else (.cpu_actual_pct_of_limit_max | pct) end),
+           ($c.gateway | if . == null then "n/a" else (.cpu_throttled_ratio_max | ratio) end),
+           ($c.msgworker | pair),
+           ($c.msgworker | if . == null then "n/a" else (.cpu_actual_pct_of_limit_max | pct) end),
+           ($c.msgworker | if . == null then "n/a" else (.cpu_throttled_ratio_max | ratio) end),
+           ($c.msgworker | if . == null then "n/a" else (.memory_working_set_bytes_sum | mib) end)
+          ] | @tsv
+      ' "$file" | awk -F'\t' '{printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1,$2,$3,$4,$5,$6,$7,$8,$9}'
+    done
+    echo
+    local any_resource_skip=0
+    for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
+      if [[ "$(jq -r '.resources.status // "skip"' "$file")" != "pass" ]]; then
+        any_resource_skip=1
+      fi
+    done
+    if (( any_resource_skip == 1 )); then
+      echo "At least one scenario has skipped resource evidence. That is not a pass: read \`resources.md\` / \`cgroup/availability.log\` before treating a throttling difference as a regression."
+      echo
+    fi
+    if [[ "$PROFILE" == "1" ]]; then
+      echo "CPU profiles were captured per scenario under \`<scenario>/metrics/profiles/\` (${PROFILE_SECONDS}s)."
+      echo
+    fi
     local any_skip=0 any_fail=0 any_saturated=0
     for file in "${SCENARIO_SUMMARY_FILES[@]}"; do
       s="$(jq -r '.status' "$file")"
@@ -2519,6 +2891,13 @@ cleanup() {
       wait "$pid" 2>/dev/null || true
     fi
   done
+  for pid in "${PROFILE_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
   restore_hpas || true
   exit "$rc"
 }
@@ -2550,6 +2929,12 @@ main() {
   done
   if [[ "$BUILD" == "1" ]]; then
     command -v go >/dev/null 2>&1 || fail "go is required to build load generators (or set BUILD=0)"
+  fi
+  if [[ "$CAPTURE_CGROUP" == "1" ]] && ! command -v python3 >/dev/null 2>&1; then
+    warn "python3 is unavailable; cAdvisor evidence will be marked skipped"
+  fi
+  if [[ "$PROFILE" == "1" && -z "$OBSERVABILITY_PPROF_TOKEN" ]]; then
+    warn "PROFILE=1 without OBSERVABILITY_PPROF_TOKEN; pprof endpoints may return 401 (warning only)"
   fi
 
   mkdir -p "$OUT_DIR"
