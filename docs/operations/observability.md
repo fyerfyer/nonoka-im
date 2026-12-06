@@ -82,7 +82,7 @@ docker compose -f docker-compose.yml exec msgworker wget -qO- http://127.0.0.1:1
 - commit stall：`max(commit_pending) > 0` 且 `max(last_commit_age_seconds) > 300`。
 - handler stall：`max(inflight_messages) > 0` 且 `max(oldest_inflight_age_seconds) > 300`。
 
-安全跳过：没有 ready Pod、lag 数据超过 `LAG_STALE_SECONDS`（默认 120s）、transient retry 或 DLQ 写失败计数增长、30m 冷却未过、6h 内已重启 3 次。脚本把 `nonoka.im/last-recovery-at`（Unix 秒）和 `nonoka.im/recovery-count` 写在 Deployment 注解上；它不修改 Kafka offset、消息持久化、排序或 fan-out。token 保护的 metrics 用 `METRICS_TOKEN` 传入，脚本通过 `kubectl exec` + `wget` 带 Authorization 读取。
+安全跳过：没有 ready Pod、lag 数据超过 `LAG_STALE_SECONDS`（默认 120s）、transient retry 或 DLQ 写失败计数增长、30m 冷却未过、6h 内已重启 3 次。脚本把 `nonoka.im/last-recovery-at`（Unix 秒）和 `nonoka.im/recovery-count` 写在 Deployment 注解上；它不修改 Kafka offset、消息持久化、排序或 fan-out。token 保护的 metrics 用 `METRICS_TOKEN` 传入，脚本通过 `kubectl exec` + `wget` 带 Authorization 读取。无 token 时脚本先试 apiserver 的 pod proxy；如果 NetworkPolicy 允许 kubelet 探针但挡住 apiserver→pod，会自动回退到 `kubectl exec`（需要 pods/exec RBAC）。
 
 若脚本拒绝恢复而告警持续，按 [troubleshooting.md](troubleshooting.md) 的 Kafka 段落继续排查；不要用删除 Pod 或清空 consumer group offset 的方式“修复” lag。
 

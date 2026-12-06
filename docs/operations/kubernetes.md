@@ -408,7 +408,7 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
   --audit-file /tmp/msgworker-recover.log
 ```
 
-脚本通过 `app.kubernetes.io/component=msgworker` 标签发现 Deployment 和 Pod。metrics 端口默认 `18001`，可用 `MSGWORKER_PROBE_PORT` 覆盖；设置 `METRICS_TOKEN` 后脚本改用 `kubectl exec` + `wget` 带 `Authorization` 读取 token 保护的 `/metrics`。冷却 30m、6h 内最多 3 次，状态存在 Deployment 的 `nonoka.im/last-recovery-at` 和 `nonoka.im/recovery-count` 注解。恢复不会修改 Kafka offset，未提交消息按 at-least-once 语义重放。
+脚本通过 `app.kubernetes.io/component=msgworker` 标签发现 Deployment 和 Pod。metrics 端口默认 `18001`，可用 `MSGWORKER_PROBE_PORT` 覆盖；设置 `METRICS_TOKEN` 后脚本改用 `kubectl exec` + `wget` 带 `Authorization` 读取 token 保护的 `/metrics`。无 token 时先试 apiserver pod proxy，失败后自动回退到 `kubectl exec`（NetworkPolicy 常见：允许 kubelet 探针但挡住 apiserver→pod）。冷却 30m、6h 内最多 3 次，状态存在 Deployment 的 `nonoka.im/last-recovery-at` 和 `nonoka.im/recovery-count` 注解。恢复不会修改 Kafka offset，未提交消息按 at-least-once 语义重放。
 
 ### 10.4 agent drill（D1 graceful / D2 SIGKILL）
 
