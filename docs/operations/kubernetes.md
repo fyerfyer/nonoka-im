@@ -393,6 +393,21 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 - DLQ 增长：说明消息在 `max_retries` 后仍失败；查 `im-messages-dlq` 的消息和 msgworker 日志。不要把 DLQ 非零解释成“故障转移成功”。
 - Mongo 少：如果 lag 已 0 且 DLQ 0，可能是 loadtest ACK 计数包含尚未提交的窗口或 Mongo 写入异常；查 `nonoka_msgworker_messages_processed_total` 和 Mongo 连接。
 
+### 10.3.1 msgworker 停滞恢复
+
+生产或 lab 中出现 `NonokaMsgworkerConsumerStalled` / `NonokaMsgworkerCommitStalled` / `NonokaMsgworkerHandlerStalled` 时，不要先删 Pod。按 [observability.md](observability.md) 的 runbook 确认 lag 数据未过期、transient retry 和 DLQ 写失败没有增长，再用有界脚本：
+
+```bash
+# 默认 dry-run，读取每个 ready Pod 的 /metrics（3 个样本，间隔 30s）
+./scripts/msgworker-recover.sh --namespace nonoka
+
+# 显式执行：注解 Deployment -> rollout restart -> rollout status
+./scripts/msgworker-recover.sh --namespace nonoka --execute \
+  --audit-file /tmp/msgworker-recover.log
+```
+
+脚本通过 `app.kubernetes.io/component=msgworker` 标签发现 Deployment 和 Pod。metrics 端口默认 `18001`，可用 `MSGWORKER_PROBE_PORT` 覆盖；设置 `METRICS_TOKEN` 后脚本改用 `kubectl exec` + `wget` 带 `Authorization` 读取 token 保护的 `/metrics`。冷却 30m、6h 内最多 3 次，状态存在 Deployment 的 `nonoka.im/last-recovery-at` 和 `nonoka.im/recovery-count` 注解。恢复不会修改 Kafka offset，未提交消息按 at-least-once 语义重放。
+
 ### 10.4 agent drill（D1 graceful / D2 SIGKILL）
 
 `./scripts/k8s-fault.sh agent` 先用 `cmd/agent-load` 的 `-setup-only -state-file` 创建用户/agent，再以 `-state-file` 启动长 cooldown 的 Agent load。默认 `AGENT_USERS=8`、`AGENT_HOT_AGENTS=0`（每用户一个 agent，避免多个用户共享 agent 时打满 per-agent daily-run quota）、`AGENT_RATE=1` msg/s/user。lab values 已把 `run_timeout=10s`、`lease=15s`、`heartbeat=3s`、`sweep_interval=2s`、`max_attempts=10`，fake runtime delay 设为 2s（代码默认 150ms，lab 故意放慢），便于在几十秒内观察 lease/sweeper。

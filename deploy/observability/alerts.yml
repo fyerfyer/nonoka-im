@@ -33,3 +33,119 @@ groups:
         annotations:
           summary: "Search index backlog is older than 5 minutes"
           description: "Meilisearch indexing is falling behind; messages remain durable in MongoDB."
+
+  - name: nonoka-msgworker
+    rules:
+      - alert: NonokaMsgworkerConsumerStalled
+        expr: (max(nonoka_msgworker_kafka_lag) > 0) and (sum(increase(nonoka_msgworker_messages_processed_total[5m])) == 0) and (sum(nonoka_msgworker_consumer_ready) > 0)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Msgworker consumer group has lag but is not processing"
+          description: "Committed group lag is {{ $value }} with zero processed messages for 10m. Check /readyz, Mongo/Postgres latency, and msgworker logs; use scripts/msgworker-recover.sh to restart only after the safety checks pass."
+      - alert: NonokaMsgworkerCommitStalled
+        expr: (max(nonoka_msgworker_commit_pending) > 0) and (max(nonoka_msgworker_last_commit_age_seconds) > 300)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Msgworker has completed messages but cannot commit offsets"
+          description: "commit_pending is {{ $value }} and the last successful commit is older than 5m. Check Kafka coordinator health and msgworker commit_failures_total."
+      - alert: NonokaMsgworkerHandlerStalled
+        expr: max(nonoka_msgworker_oldest_inflight_age_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Msgworker handler has an in-flight message older than 5 minutes"
+          description: "Oldest in-flight message is {{ $value }}s old. A handler may be blocked on Mongo/Postgres/gateway push; inspect goroutine profiles and dependency latency."
+      - alert: NonokaMsgworkerLagMetricsStale
+        expr: max(nonoka_msgworker_kafka_lag_last_success_age_seconds) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Msgworker broker-side lag metrics are stale"
+          description: "The last successful group-lag lookup is older than 60s. Do not trust kafka_lag for recovery decisions; check Kafka coordinator connectivity and kafka_lag_lookup_errors_total."
+      - alert: NonokaMsgworkerDLQGrowth
+        expr: sum(increase(nonoka_msgworker_kafka_dlq_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Msgworker is moving messages to the DLQ"
+          description: "{{ $value }} messages reached the DLQ in 5m. Inspect failure class, panic/log evidence, and replay transient messages only."
+      - alert: NonokaMsgworkerDLQWriteStalled
+        expr: sum(increase(nonoka_msgworker_kafka_dlq_write_failures_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Msgworker cannot write to the DLQ"
+          description: "DLQ write failures are retrying and the source partition stays blocked. Check the DLQ topic, broker health, and disk capacity before restarting."
+      - alert: NonokaMsgworkerTransientRetryStorm
+        expr: sum(increase(nonoka_msgworker_kafka_transient_retry_total[5m])) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Msgworker transient retry storm"
+          description: "{{ $value }} transient handler retries in 5m. Valid traffic is not dead-lettered, but dependencies (Mongo/Postgres/Redis/OpenFGA) are degraded."
+
+  - name: nonoka-gateway
+    rules:
+      - alert: NonokaGatewayDropsGrowing
+        expr: sum(increase(nonoka_gateway_push_dropped_total[5m]) + increase(nonoka_gateway_stream_dropped_total[5m]) + increase(nonoka_gateway_control_dropped_total[5m]) + increase(nonoka_gateway_receipt_dropped_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway is dropping frames"
+          description: "{{ $value }} frames were dropped in 5m by slow connections or saturated worker pools. Check connection count, push latency, and pod CPU limits."
+      - alert: NonokaGatewayShutdownTimeout
+        expr: sum(increase(nonoka_gateway_shutdown_timeout_total[10m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway WebSocket drain timed out"
+          description: "At least one gateway pod hit its WebSocket drain deadline. Check terminationGracePeriodSeconds, preStop sleep, and long-running handlers."
+
+  - name: nonoka-agent
+    rules:
+      - alert: NonokaAgentQueueOldest
+        expr: max(nonoka_agent_queue_oldest_age_seconds_by_class) > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent run queue is older than 5 minutes"
+          description: "Oldest queued agent run is {{ $value }}s old. Check provider latency/429, worker utilization, and claim errors."
+      - alert: NonokaAgentStaleRequeue
+        expr: sum(increase(nonoka_agent_worker_stale_runs_requeued_total[10m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent worker is requeueing stale runs"
+          description: "{{ $value }} runs were requeued after lease expiry in 10m. Check worker health, heartbeat/lease settings, and run timeouts."
+
+  - name: nonoka-db-pool
+    rules:
+      - alert: NonokaDBPoolSaturated
+        expr: max by (service) (nonoka_db_pool_in_use_connections / clamp_min(nonoka_db_pool_max_open_connections, 1)) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database connection pool is saturated"
+          description: "{{ $labels.service }} is using more than 90% of its database/sql pool. Reduce concurrency or add a pooler; check slow queries before raising max_open_conns."
+      - alert: NonokaDBPoolWaitGrowth
+        expr: sum by (service) (increase(nonoka_db_pool_wait_count_total[5m])) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database connection pool wait count is growing"
+          description: "{{ $labels.service }} waited for a connection {{ $value }} times in 5m. Check pool size, PostgreSQL max_connections, and long-running transactions."

@@ -28,6 +28,9 @@ type commitTracker struct {
 	interval  time.Duration
 	log       *log.Helper
 
+	progress        *consumerProgress
+	onCommitFailure func()
+
 	mu    sync.Mutex
 	parts map[int]*partitionProgress
 
@@ -77,6 +80,9 @@ func (t *commitTracker) complete(msg kafka.Message, ok bool) {
 	if !ok {
 		return
 	}
+	if t.progress != nil {
+		t.progress.markProcessed(time.Now())
+	}
 	t.mu.Lock()
 	part, exists := t.parts[msg.Partition]
 	if !exists {
@@ -101,9 +107,15 @@ func (t *commitTracker) complete(msg kafka.Message, ok bool) {
 	t.mu.Unlock()
 
 	for _, m := range ready {
+		if t.progress != nil {
+			t.progress.addCommitPending(1)
+		}
 		select {
 		case t.ch <- m:
 		case <-t.stopCh:
+			if t.progress != nil {
+				t.progress.addCommitPending(-1)
+			}
 			return
 		}
 	}
@@ -122,6 +134,7 @@ func (t *commitTracker) run(ctx context.Context) {
 	defer close(t.doneCh)
 	pending := make(map[int]kafka.Message)
 	count := 0
+	pendingCompletions := 0
 
 	flush := func() {
 		if len(pending) == 0 {
@@ -135,11 +148,24 @@ func (t *commitTracker) run(ctx context.Context) {
 		err := t.committer.CommitMessages(commitCtx, msgs...)
 		cancel()
 		if err != nil {
+			if t.progress != nil {
+				t.progress.markCommitFailure()
+			}
+			if t.onCommitFailure != nil {
+				t.onCommitFailure()
+			}
 			t.log.Errorf("commit offsets failed; will retry: count=%d err=%v", len(msgs), err)
 			return
 		}
+		if t.progress != nil {
+			t.progress.markCommit(time.Now())
+			// One committed low-watermark offset covers every completion that
+			// was folded into that partition entry since the last flush.
+			t.progress.addCommitPending(-int64(pendingCompletions))
+		}
 		pending = make(map[int]kafka.Message)
 		count = 0
+		pendingCompletions = 0
 	}
 
 	ticker := time.NewTicker(t.interval)
@@ -156,6 +182,7 @@ func (t *commitTracker) run(ctx context.Context) {
 				case m := <-t.ch:
 					pending[m.Partition] = m
 					count++
+					pendingCompletions++
 				default:
 					flush()
 					return
@@ -164,6 +191,7 @@ func (t *commitTracker) run(ctx context.Context) {
 		case m := <-t.ch:
 			pending[m.Partition] = m
 			count++
+			pendingCompletions++
 			if count >= t.batchSize {
 				flush()
 			}
