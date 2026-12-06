@@ -120,6 +120,9 @@ func (s *PushService) Deliver(ctx context.Context, result HandleResult) {
 // but the original send receipt may have been lost, so it must not be resent
 // to every recipient.
 func (s *PushService) DeliverSendReceipt(_ context.Context, result HandleResult) {
+	if result.ReceiptOnly && s.Metrics != nil {
+		s.Metrics.IncDuplicateReceiptRepair()
+	}
 	s.pushSendReceipt(&result.Message)
 }
 
@@ -510,17 +513,32 @@ func (s *PushService) humanRecipients(ctx context.Context, ids []int64) []int64 
 }
 
 func (s *PushService) handleFailedPushes(ctx context.Context, failed []int64, msg *domain.PushMessage) {
-	if len(failed) == 0 || s.RetryQueue == nil {
+	if len(failed) == 0 {
 		return
 	}
 	// Group messages are durable and recoverable through pull/gap sync. A
 	// failed fan-out must not enqueue one full message payload per recipient per
 	// message; at 1000 members this is both a Redis memory and retry-storm risk.
+	// The failure counter is therefore scoped to P2P/system delivery too.
 	if domain.ParseTopicType(msg.Topic) == domain.TopicTypeGroup {
+		return
+	}
+	if s.Metrics != nil {
+		for range failed {
+			s.Metrics.IncPushFailed()
+		}
+	}
+	if s.RetryQueue == nil {
 		return
 	}
 	if err := s.RetryQueue.ScheduleRetries(ctx, failed, msg); err != nil {
 		s.log().Warnf("schedule push retries failed: users=%d err=%v", len(failed), err)
+		return
+	}
+	if s.Metrics != nil {
+		for range failed {
+			s.Metrics.IncPushRetry()
+		}
 	}
 }
 
