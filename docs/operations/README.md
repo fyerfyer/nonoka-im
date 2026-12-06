@@ -5,6 +5,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [deployment.md](deployment.md) | demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查 |
+| [deployment-matrix.md](deployment-matrix.md) | IM-only / IM+Bot / Full × single/HA profile、依赖/Secret、`agent-events` 要求和 IM-only API 范围 |
 | [kubernetes.md](kubernetes.md) | Helm chart profiles、多节点 kind HA lab、PDB/drain/rollout/HPA/Ingress/NetworkPolicy、gateway/msgworker/agent drill |
 | [observability.md](observability.md) | health/ready、metrics、OTLP/Jaeger、告警、pprof、日志 |
 | [capacity.md](capacity.md) | Kafka、MongoDB、PostgreSQL、Redis 容量与扩缩容旋钮 |

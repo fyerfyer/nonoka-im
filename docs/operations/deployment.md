@@ -4,7 +4,7 @@
 
 > 这些 Compose 拓扑是开发 / lab 参考，不是生产编排。生产应把同样的拓扑翻译成 Kubernetes、Nomad 或云托管服务。
 
-Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgworker/agent-worker/bot-worker 和迁移 Job，不包含任何数据库或 Kafka。chart 支持 IM-only / IM+Bot / Full 三种组件 profile；kind HA lab、PDB/HPA/Ingress、连接排空和多节点故障演练见 [kubernetes.md](kubernetes.md)。
+Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgworker/agent-worker/bot-worker 和迁移 Job，不包含任何数据库或 Kafka。chart 提供 IM-only / IM+Bot / Full 的 single 与 HA profile；组件选择、依赖/Secret 和 IM-only API 范围见 [deployment-matrix.md](deployment-matrix.md)，kind HA lab、PDB/HPA/Ingress、连接排空和多节点故障演练见 [kubernetes.md](kubernetes.md)。
 
 ## 1. 拓扑
 

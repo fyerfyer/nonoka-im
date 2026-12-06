@@ -67,8 +67,10 @@ web/app/.env*.local
 # Locally built job binaries at repo root
 /msgworker
 /agent-bench
-# Local load/benchmark artifacts. Curated reports already tracked under
-# test/loadtest/reports/ stay in the repository; new raw runs are ignored.
+# Local load/benchmark artifacts. Curated reports live under
+# docs/benchmarks/reports/; raw evidence under test/loadtest/reports/ is tracked
+# only when a report links it. New runs are ignored. Do not add new raw
+# artifacts without a report/index entry.
 test/loadtest/reports/**/tokens-*.csv
 test/loadtest/reports/**/*.prof
 test/loadtest/reports/*_metrics.txt

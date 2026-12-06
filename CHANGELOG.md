@@ -33,6 +33,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Documentation
 
+- Added `docs/design/guarantees-and-limits.md` with the data ownership/consistency matrix, at-least-once delivery semantics, failure model, capacity boundaries and explicit non-goals; the README, AGENTS guide, architecture and operations docs now link to it.
+- Added `docs/operations/deployment-matrix.md` covering IM-only / IM+Bot / Full × single/HA profiles, dependencies and required Secret keys, the `agent-events` topic requirement, IM-only API surface and SDK scope.
+- Documented standalone HA profiles `values-im-ha.yaml` / `values-im-bot-ha.yaml` in the deployment matrix; profiles only select workloads and do not remove gateway dependencies or APIs. `values-ha.yaml` defaults to Traefik; `values-ha-nginx.yaml` is a legacy ingress overlay.
+- Corrected Kubernetes docs: NetworkPolicy selectors are normalized by the chart helper (no longer "renders bare maps as-is"), Traefik is the recommended/default lab ingress, kind NodePort 30080 maps to host 18000, and the fake Agent runtime delay is 2s in the lab (150ms code default).
 - Restructured `docs/` into getting-started, development, architecture, design, operations, reference, benchmarks and archive sections. The README and AGENTS guide are now concise entry points; historical plans and superseded reports moved to `docs/archive/` with status banners.
 - Documented message delivery, Agent runtime, configuration, WebSocket protocol, metrics and troubleshooting from the current code. Fixed stale Redis sequence wording, Agent DTO fields and the `agent-events` key comment.
 - Markdown is no longer hard-wrapped; `make docs-format` / `make docs-check` and a docs CI workflow enforce Prettier formatting and relative links.

@@ -142,10 +142,12 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 
 Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 管理 gateway、msgworker、agent-worker、bot-worker 和 `nonoka-migrate` hook Job；**不管理 PostgreSQL / Redis / MongoDB / Kafka / OpenFGA**。`existingSecret` 的 key 是应用环境变量名，生产固定 OpenFGA store/model 并关闭 auto bootstrap。
 
-- chart 值文件：`values.yaml`（安全默认）、`values-ha.yaml`（多副本/PDB）、`values-kind.yaml`（NodePort 30080）。
-- kind 依赖：`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 单节点 emptyDir 栈；`deploy/k8s/kind/cluster.yaml` 把 NodePort 30080 映射到宿主 18000（单节点），`cluster-ha.yaml` 是 1 CP + 3 workers + Calico 的多节点 lab。
+- chart 值文件：`values.yaml` / `values-im.yaml`（IM-only）、`values-im-bot.yaml`（IM+Bot）、`values-full.yaml`（Full）、`values-ha.yaml`（完整 HA，默认 Traefik）、`values-im-ha.yaml` / `values-im-bot-ha.yaml`（standalone IM/IM+Bot HA）、`values-ha-nginx.yaml`（legacy ingress overlay）、`values-ha-lab.yaml`（多节点 lab）、`values-kind.yaml`（单节点 lab）。
+- profile 只控制 workload，不裁剪 gateway API；IM-only 仍需 PostgreSQL/MongoDB/Kafka/Redis/OpenFGA 和 `AGENT_SECRET_KEY`，并需要预建 `agent-events`/DLQ。详见 `docs/operations/deployment-matrix.md`。
+- kind 依赖：`deploy/k8s/lab/deps.yaml` 是 DEV/LAB ONLY 单节点 emptyDir 栈；`deploy/k8s/kind/cluster.yaml` 把 NodePort 30080 映射到宿主 18000（单节点），`cluster-ha.yaml` 是 1 CP + 3 workers + Calico 的多节点 lab。HA profile 默认 Traefik；只有存量 ingress-nginx 环境才叠加 `values-ha-nginx.yaml`。
 - addons：`deploy/k8s/lab/addons/` 提供 vendored Calico、metrics-server 和 Traefik chart/values；HA lab 用 Calico 真实执行 NetworkPolicy。
 - 操作手册：`docs/operations/kubernetes.md`，包含探针/排空、PDB/HPA/Ingress、NetworkPolicy、kind quickstart、fault drill 和 runbook。
+- 数据归属、投递保证、故障模型、容量边界和非目标：`docs/design/guarantees-and-limits.md`。不要把 kind/Compose 结果写成生产 HA、SLA 或容量。
 - 本地验证：`make k8s-up` → `make k8s-ha-drill` / `make k8s-bench` → `make k8s-down`；单节点快速验证用 `make k8s-kind-up`。不要用这些 lab 结果声称生产 HA：kind 是单 Docker host，依赖仍是单节点 emptyDir，没有 multi-AZ、TLS/SASL 或持久化证明。
 - 测试：`test/k8se2e` 是 opt-in Go e2e（`NONOKA_K8S_E2E=1`），驱动真实 lab drill；`scripts/k8s-chart-test.sh` 和 `scripts/k8s-plan-test.sh` 不需要集群。
 
@@ -188,6 +190,7 @@ make test-deps-down  # 清理
 ## 文档规范
 
 - 当前文档在 `docs/`，历史文档在 `docs/archive/`；`docs/README.md` 是总入口。
+- 范围、数据归属、投递保证和非目标以 `docs/design/guarantees-and-limits.md` 为准；部署 profile/依赖/Secret 以 `docs/operations/deployment-matrix.md` 为准。
 - 当前文档以中文为主；代码、命令、API 字段、指标名保留英文。
 - Markdown 一段一行，不要按固定列宽手动换行；提交前运行 `make docs-format`。
 - 行为、配置、部署或公共 API 变化时，同一个 PR 更新对应文档。
