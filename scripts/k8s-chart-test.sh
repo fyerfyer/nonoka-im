@@ -2,7 +2,8 @@
 #
 # k8s-chart-test.sh — lint and render every nonoka-im Helm profile, then assert
 # component toggles, port wiring, HPA/PDB semantics, NetworkPolicy rules,
-# agent-events topic consistency and migration env ordering.
+# agent-events topic consistency, migration env ordering, ServiceAccount
+# annotations and migration TTL semantics.
 #
 # Requires only Helm. It does not need a Kubernetes cluster, Docker or kind.
 
@@ -164,36 +165,59 @@ lint_ok() {
 }
 
 lint_ok defaults
-for profile in values-im values-im-bot values-full values-ha values-ha-lab values-kind; do
+for profile in values-im values-im-bot values-im-ha values-im-bot-ha values-full values-ha values-ha-lab values-kind; do
   lint_ok "$profile" -f "$CHART/$profile.yaml"
 done
+lint_ok values-ha-nginx -f "$CHART/values-ha.yaml" -f "$CHART/values-ha-nginx.yaml"
 
 echo "==> rendering profiles"
 render_ok defaults
-for profile in values-im values-im-bot values-full values-ha values-ha-lab values-kind; do
+for profile in values-im values-im-bot values-im-ha values-im-bot-ha values-full values-ha values-ha-lab values-kind; do
   render_ok "$profile" -f "$CHART/$profile.yaml"
 done
+render_ok values-ha-nginx -f "$CHART/values-ha.yaml" -f "$CHART/values-ha-nginx.yaml"
 
 # Component toggles and expected object counts.
 assert_count "$TMP_DIR/defaults.yaml" '^kind: Deployment$' 2 "default profile renders gateway+msgworker Deployments"
 assert_count "$TMP_DIR/values-im.yaml" '^kind: Deployment$' 2 "values-im renders two Deployments"
 assert_count "$TMP_DIR/values-im-bot.yaml" '^kind: Deployment$' 3 "values-im-bot renders three Deployments"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: Deployment$' 2 "values-im-ha renders two Deployments"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: Deployment$' 3 "values-im-bot-ha renders three Deployments"
 assert_count "$TMP_DIR/values-full.yaml" '^kind: Deployment$' 4 "values-full renders four Deployments"
 assert_count "$TMP_DIR/values-ha.yaml" '^kind: Deployment$' 4 "values-ha renders four Deployments"
 assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: Deployment$' 4 "values-ha-lab renders four Deployments"
 assert_count "$TMP_DIR/values-kind.yaml" '^kind: Deployment$' 4 "values-kind renders four Deployments"
 
 assert_count "$TMP_DIR/defaults.yaml" '^kind: Service$' 3 "default renders gateway, gateway-grpc and msgworker Services"
+assert_count "$TMP_DIR/values-im.yaml" '^kind: Service$' 3 "values-im renders three Services"
 assert_count "$TMP_DIR/values-im-bot.yaml" '^kind: Service$' 4 "values-im-bot renders four Services"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: Service$' 3 "values-im-ha renders gateway, gateway-grpc and msgworker Services"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: Service$' 4 "values-im-bot-ha renders four Services"
 assert_count "$TMP_DIR/values-full.yaml" '^kind: Service$' 5 "values-full renders five Services"
+assert_count "$TMP_DIR/values-ha.yaml" '^kind: Service$' 5 "values-ha renders five Services"
 
 assert_count "$TMP_DIR/values-im.yaml" '^kind: Job$' 1 "values-im renders the migration Job"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: Job$' 1 "values-im-ha renders the migration Job"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: Job$' 1 "values-im-bot-ha renders the migration Job"
 assert_count "$TMP_DIR/values-full.yaml" '^kind: Job$' 1 "values-full renders the migration Job"
+
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: PodDisruptionBudget$' 2 "values-im-ha renders two PDBs"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: HorizontalPodAutoscaler$' 2 "values-im-ha renders two HPAs"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: NetworkPolicy$' 3 "values-im-ha renders gateway, msgworker and migrate policies"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: PodDisruptionBudget$' 3 "values-im-bot-ha renders three PDBs"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: HorizontalPodAutoscaler$' 3 "values-im-bot-ha renders three HPAs"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: NetworkPolicy$' 4 "values-im-bot-ha renders three component policies plus migrate"
+assert_count "$TMP_DIR/values-im-ha.yaml" '^kind: Ingress$' 1 "values-im-ha renders the gateway Ingress"
+assert_count "$TMP_DIR/values-im-bot-ha.yaml" '^kind: Ingress$' 1 "values-im-bot-ha renders the gateway Ingress"
 
 assert_not_contains "$TMP_DIR/values-im.yaml" "name: $PREFIX-agent-worker" "values-im has no agent-worker object"
 assert_not_contains "$TMP_DIR/values-im.yaml" "name: $PREFIX-bot-worker" "values-im has no bot-worker object"
 assert_not_contains "$TMP_DIR/values-im-bot.yaml" "name: $PREFIX-agent-worker" "values-im-bot has no agent-worker object"
 assert_contains "$TMP_DIR/values-im-bot.yaml" "name: $PREFIX-bot-worker" "values-im-bot renders the bot-worker"
+assert_not_contains "$TMP_DIR/values-im-ha.yaml" "name: $PREFIX-agent-worker" "values-im-ha has no agent-worker object"
+assert_not_contains "$TMP_DIR/values-im-ha.yaml" "name: $PREFIX-bot-worker" "values-im-ha has no bot-worker object"
+assert_not_contains "$TMP_DIR/values-im-bot-ha.yaml" "name: $PREFIX-agent-worker" "values-im-bot-ha has no agent-worker object"
+assert_contains "$TMP_DIR/values-im-bot-ha.yaml" "name: $PREFIX-bot-worker" "values-im-bot-ha renders the bot-worker"
 
 # Disabled components must not leave PDB/HPA/NetworkPolicy/ServiceMonitor
 # objects behind even if their per-component toggles are set.
@@ -295,6 +319,16 @@ assert_contains "$TMP_DIR/gateway-sm.yaml" 'matchNames:' "ServiceMonitor namespa
 render_ok servicemonitor-full -f "$CHART/values-full.yaml" --set metrics.serviceMonitor.enabled=true
 assert_count "$TMP_DIR/servicemonitor-full.yaml" '^kind: ServiceMonitor$' 4 "full profile renders four ServiceMonitors"
 
+# ServiceAccount annotations: commonAnnotations and serviceAccount.annotations
+# merge onto the shared ServiceAccount.
+render_ok serviceaccount-annotations \
+  --set commonAnnotations.team=platform \
+  --set serviceAccount.annotations.owner=infra
+extract_doc "$TMP_DIR/serviceaccount-annotations.yaml" ServiceAccount "$PREFIX" "$TMP_DIR/serviceaccount.yaml"
+assert_nonempty "$TMP_DIR/serviceaccount.yaml" "ServiceAccount renders for the annotation test"
+assert_contains "$TMP_DIR/serviceaccount.yaml" 'owner: infra' "serviceAccount.annotations renders on the ServiceAccount"
+assert_contains "$TMP_DIR/serviceaccount.yaml" 'team: platform' "commonAnnotations still renders on the ServiceAccount"
+
 # NetworkPolicy: probe/public rules, split namespaces, extended data ports and
 # the migration policy.
 render_ok networkpolicy \
@@ -380,6 +414,14 @@ render_fail db-migrate-override "DB_MIGRATE must not be set through extraEnv" \
 render_fail db-migrate-component-override "DB_MIGRATE must not be set through extraEnv" \
   --set 'gateway.extraEnv[0].name=DB_MIGRATE' --set 'gateway.extraEnv[0].value=on'
 
+# Migration TTL: default 3600, override rendered, null keeps the hook Job.
+assert_contains "$TMP_DIR/migrate-job.yaml" 'ttlSecondsAfterFinished: 3600' "migration Job renders the default TTL"
+render_ok migrate-ttl --set migration.ttlSecondsAfterFinished=60
+extract_doc "$TMP_DIR/migrate-ttl.yaml" Job "$PREFIX-migrate" "$TMP_DIR/migrate-ttl-job.yaml"
+assert_contains "$TMP_DIR/migrate-ttl-job.yaml" 'ttlSecondsAfterFinished: 60' "migration TTL follows migration.ttlSecondsAfterFinished"
+render_ok migrate-ttl-disabled --set migration.ttlSecondsAfterFinished=null
+assert_not_contains "$TMP_DIR/migrate-ttl-disabled.yaml" 'ttlSecondsAfterFinished' "migration TTL is omitted when set to null"
+
 # Other validation rules.
 render_fail msgworker-needs-gateway "msgworker.enabled=true requires gateway.enabled=true" --set gateway.enabled=false
 render_fail agent-needs-msgworker "requires msgworker.enabled=true" --set msgworker.enabled=false --set agentWorker.enabled=true
@@ -395,7 +437,29 @@ render_ok mindomains-128 -f "$CHART/values-ha.yaml" --kube-version 1.28.0
 assert_count "$TMP_DIR/mindomains-128.yaml" 'minDomains:' 2 "minDomains renders on Kubernetes 1.28+"
 
 # Profile-specific wiring.
-assert_not_contains "$TMP_DIR/values-ha.yaml" 'traefik.ingress.kubernetes.io' "values-ha keeps nginx as the placeholder class"
+extract_doc "$TMP_DIR/values-ha.yaml" Ingress "$PREFIX-gateway" "$TMP_DIR/ha-ingress.yaml"
+assert_contains "$TMP_DIR/ha-ingress.yaml" 'ingressClassName: "traefik"' "values-ha uses Traefik as the default HA ingress"
+assert_contains "$TMP_DIR/ha-ingress.yaml" 'traefik.ingress.kubernetes.io/router.entrypoints: websecure' "values-ha renders the Traefik websecure annotation"
+assert_contains "$TMP_DIR/ha-ingress.yaml" 'traefik.ingress.kubernetes.io/router.tls: "true"' "values-ha renders the Traefik TLS annotation"
+assert_not_contains "$TMP_DIR/ha-ingress.yaml" 'nginx.ingress.kubernetes.io' "values-ha has no nginx annotations"
+extract_doc "$TMP_DIR/values-ha.yaml" NetworkPolicy "$PREFIX-gateway" "$TMP_DIR/ha-gateway-netpol.yaml"
+assert_contains "$TMP_DIR/ha-gateway-netpol.yaml" 'kubernetes.io/metadata.name: "traefik"' "values-ha allows the Traefik namespace"
+assert_contains "$TMP_DIR/ha-gateway-netpol.yaml" 'app.kubernetes.io/name: traefik' "values-ha selects Traefik pods"
+
+extract_doc "$TMP_DIR/values-im-ha.yaml" Ingress "$PREFIX-gateway" "$TMP_DIR/im-ha-ingress.yaml"
+assert_contains "$TMP_DIR/im-ha-ingress.yaml" 'ingressClassName: "traefik"' "values-im-ha uses Traefik"
+assert_contains "$TMP_DIR/im-ha-ingress.yaml" 'traefik.ingress.kubernetes.io/router.tls: "true"' "values-im-ha renders the Traefik TLS annotation"
+extract_doc "$TMP_DIR/values-im-bot-ha.yaml" Ingress "$PREFIX-gateway" "$TMP_DIR/im-bot-ha-ingress.yaml"
+assert_contains "$TMP_DIR/im-bot-ha-ingress.yaml" 'ingressClassName: "traefik"' "values-im-bot-ha uses Traefik"
+
+# Legacy nginx overlay drops the inherited Traefik annotations and selector.
+extract_doc "$TMP_DIR/values-ha-nginx.yaml" Ingress "$PREFIX-gateway" "$TMP_DIR/ha-nginx-ingress.yaml"
+assert_contains "$TMP_DIR/ha-nginx-ingress.yaml" 'ingressClassName: "nginx"' "values-ha-nginx switches to the nginx class"
+assert_contains "$TMP_DIR/ha-nginx-ingress.yaml" 'nginx.ingress.kubernetes.io/proxy-read-timeout' "values-ha-nginx gets WebSocket annotations"
+assert_not_contains "$TMP_DIR/ha-nginx-ingress.yaml" 'traefik.ingress.kubernetes.io' "values-ha-nginx removes the Traefik annotations"
+extract_doc "$TMP_DIR/values-ha-nginx.yaml" NetworkPolicy "$PREFIX-gateway" "$TMP_DIR/ha-nginx-netpol.yaml"
+assert_contains "$TMP_DIR/ha-nginx-netpol.yaml" 'kubernetes.io/metadata.name: "ingress-nginx"' "values-ha-nginx allows the ingress-nginx namespace"
+assert_not_contains "$TMP_DIR/ha-nginx-netpol.yaml" 'app.kubernetes.io/name: traefik' "values-ha-nginx drops the Traefik pod selector"
 
 extract_doc "$TMP_DIR/values-ha-lab.yaml" Ingress "$PREFIX-gateway" "$TMP_DIR/lab-ingress.yaml"
 assert_contains "$TMP_DIR/lab-ingress.yaml" 'ingressClassName: "traefik"' "values-ha-lab uses Traefik"

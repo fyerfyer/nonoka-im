@@ -37,7 +37,10 @@ All profiles are overlays on `values.yaml`. Pass exactly one profile unless you 
 | `values-im.yaml` | gateway + msgworker | Explicit IM-only profile |
 | `values-im-bot.yaml` | gateway + msgworker + bot-worker | External bots without the AI Agent worker |
 | `values-full.yaml` | all four | Functional single-replica install of everything |
-| `values-ha.yaml` | all four | Production HA reference: multi-replica, PDB, HPA, NetworkPolicy, ingress |
+| `values-im-ha.yaml` | gateway + msgworker | Production IM-only HA: multi-replica, PDB, HPA, NetworkPolicy, Traefik ingress |
+| `values-im-bot-ha.yaml` | gateway + msgworker + bot-worker | Production IM + external bot HA with the same controls |
+| `values-ha.yaml` | all four | Full production HA reference: multi-replica, PDB, HPA, NetworkPolicy, Traefik ingress |
+| `values-ha-nginx.yaml` | overlay | Legacy ingress-nginx ingress/NetworkPolicy overlay for the HA profiles; ingress-nginx is EOL |
 | `values-ha-lab.yaml` | all four | Multi-node kind HA lab: Traefik, fake Agent runtime, fast drills |
 | `values-kind.yaml` | all four | Single-node kind quick lab: NodePort, fake Agent runtime |
 
@@ -53,15 +56,26 @@ helm upgrade --install nonoka-im deploy/helm/nonoka-im \
 helm upgrade --install nonoka-im deploy/helm/nonoka-im \
   --namespace im -f deploy/helm/nonoka-im/values-im-bot.yaml
 
+# IM-only HA (Traefik; replace the host/TLS and OpenFGA ids first)
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im -f deploy/helm/nonoka-im/values-im-ha.yaml \
+  --set-string openfga.storeId=<store-id> \
+  --set-string openfga.modelId=<model-id>
+
 # Full profile
 helm upgrade --install nonoka-im deploy/helm/nonoka-im \
   --namespace im -f deploy/helm/nonoka-im/values-full.yaml
 
-# HA reference (replace the ingress host/TLS and OpenFGA ids first)
+# Full HA reference (Traefik; replace the ingress host/TLS and OpenFGA ids first)
 helm upgrade --install nonoka-im deploy/helm/nonoka-im \
   --namespace im -f deploy/helm/nonoka-im/values-ha.yaml \
   --set-string openfga.storeId=<store-id> \
   --set-string openfga.modelId=<model-id>
+
+# Legacy ingress-nginx overlay (EOL; migrate to Traefik instead)
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im -f deploy/helm/nonoka-im/values-ha.yaml \
+  -f deploy/helm/nonoka-im/values-ha-nginx.yaml
 ```
 
 The lab profiles are intentionally permissive. Do not reuse `values-ha-lab.yaml` or `values-kind.yaml` as a production overlay.
@@ -75,7 +89,7 @@ The lab profiles are intentionally permissive. Do not reuse `values-ha-lab.yaml`
 - A pre-created Secret with the application secrets. The chart never creates a Secret.
 - An ingress controller (optional), metrics-server for HPA (optional) and Prometheus Operator CRDs for ServiceMonitor (optional).
 
-No RBAC objects are created. All workloads share one ServiceAccount with `automountServiceAccountToken: false`.
+No RBAC objects are created. All workloads share one ServiceAccount with `automountServiceAccountToken: false`; `serviceAccount.annotations` (merged with `commonAnnotations`) is rendered for workload-identity or policy annotations.
 
 ## Required Secret keys
 
@@ -105,7 +119,9 @@ Per profile:
 | IM-only (`values-im.yaml`) | Core gateway/worker keys: `AUTH_JWT_SECRET`, `INTERNAL_PUSH_TOKEN`, `AGENT_WORKER_JWT_SECRET`, `AGENT_SECRET_KEY`, OpenFGA, PostgreSQL, MongoDB, Redis, Kafka. The gateway still needs OpenFGA and `AGENT_SECRET_KEY`. |
 | IM + bot (`values-im-bot.yaml`) | IM-only keys plus a dedicated `BOT_SECRET_KEY` (or a deliberate fallback to `AGENT_SECRET_KEY`). |
 | Full (`values-full.yaml`) | IM + bot keys plus an LLM provider key for the Agent worker. |
-| HA (`values-ha.yaml`) | Full keys plus a TLS Secret named by `gateway.ingress.tls`. |
+| HA IM-only (`values-im-ha.yaml`) | IM-only keys plus a TLS Secret named by `gateway.ingress.tls`. |
+| HA IM + bot (`values-im-bot-ha.yaml`) | IM + bot keys plus a TLS Secret named by `gateway.ingress.tls`. |
+| HA full (`values-ha.yaml`) | Full keys plus a TLS Secret named by `gateway.ingress.tls`. |
 | HA lab / kind lab | The lab script creates `nonoka-im-secrets` with strong values and supplies the OpenFGA store/model ids. Labs still use `NONOKA_ENV=production` in the provided profiles. |
 
 Create a complete Secret for the full/HA profile (the example is intentionally incomplete; add provider keys and optional passwords as needed):
@@ -260,7 +276,7 @@ The kind-default CNI (`kindnet`) does not enforce NetworkPolicy. The objects sti
 
 ## Ingress and Traefik
 
-The optional gateway Ingress supports any controller. Nginx WebSocket annotations are injected only when `gateway.ingress.className` contains `nginx`:
+The optional gateway Ingress supports any controller. Traefik v3 is the supported HA default in `values-ha.yaml`, `values-im-ha.yaml` and `values-im-bot-ha.yaml`, with `ingressClassName: traefik`, TLS on the `websecure` entrypoint and a NetworkPolicy scoped to `networkPolicy.ingressController.namespace: traefik` plus `app.kubernetes.io/name: traefik` pods. Nginx WebSocket annotations are injected only when `gateway.ingress.className` contains `nginx`:
 
 - `proxy-read-timeout: 3600`
 - `proxy-send-timeout: 3600`
@@ -269,6 +285,8 @@ The optional gateway Ingress supports any controller. Nginx WebSocket annotation
 - `proxy-body-size: 12m`
 
 Other controllers receive exactly `gateway.ingress.annotations` (plus `commonAnnotations`). TLS is configured with `gateway.ingress.tls`; the chart does not issue certificates.
+
+`values-ha-nginx.yaml` is an explicit legacy overlay for existing ingress-nginx installations. It sets `className: nginx`, removes the inherited Traefik annotations and switches the NetworkPolicy to the `ingress-nginx` namespace. ingress-nginx reached end of life in March 2026; do not use this overlay for a new deployment.
 
 Hostless rules (`host: ""`) are supported, which is useful for a lab ingress that accepts any host. When Ingress is enabled and no rule has a non-empty host, `gateway.publicUrl` is required.
 
@@ -299,7 +317,7 @@ networkPolicy:
     podSelector: {}
 ```
 
-Traefik handles WebSocket upgrades without the nginx annotations. For long-lived connections, check the entrypoint's transport timeouts (`respondingTimeouts.readTimeout` / `idleTimeout`) and raise them when your environment closes idle WebSockets. The HA lab exposes Traefik as NodePort 30080, mapped to host port 18000 by the kind cluster. For TLS, add a `gateway.ingress.tls` section and a cert-manager or pre-created Secret.
+Traefik handles WebSocket upgrades without the nginx annotations. For long-lived connections, check the entrypoint's transport timeouts (`respondingTimeouts.readTimeout` / `idleTimeout`) and raise them when your environment closes idle WebSockets. The HA profiles terminate TLS on the `websecure` entrypoint with the Secret named by `gateway.ingress.tls`; add cert-manager or pre-create that Secret. The HA lab exposes Traefik as NodePort 30080, mapped to host port 18000 by the kind cluster.
 
 No session affinity is configured. Each WebSocket connection stays on the gateway that accepted it; cross-node pushes go through Redis routing and the gRPC PushService. New connections may land on any gateway.
 
@@ -310,7 +328,7 @@ The migration Job is a Helm hook:
 - events: `pre-install,pre-upgrade`
 - weight: `0`
 - delete policy: `before-hook-creation`
-- `restartPolicy: Never`, `backoffLimit: 2`, `activeDeadlineSeconds: 600`
+- `restartPolicy: Never`, `backoffLimit: 2`, `activeDeadlineSeconds: 600`, `ttlSecondsAfterFinished: 3600`
 - command: `/app/nonoka-migrate`
 - same image and security context as the workloads
 - the namespace `default` ServiceAccount with token automount disabled (pre-install hooks run before the chart ServiceAccount exists; the job only needs PostgreSQL)
@@ -326,7 +344,7 @@ The hook runs before the new application pods are created. Use expand/contract m
 
 The migration runner has no automatic down migrations. A `helm rollback` only changes the application image/config; it does not reverse schema changes. Back up the database before a release with destructive DDL, and prefer separate review/approval for contract steps. Do not run migrations through a transaction-pooling PgBouncer; the runner needs session-level advisory locks. If the hook fails, fix the database or migration, then rerun `helm upgrade`; the Job is replaced on the next attempt.
 
-The migration Job is a hook, so it is not release-managed after execution; delete it manually if it remains.
+The migration Job is a hook, so it is not release-managed after execution. By default the TTL controller deletes a completed Job one hour after it finishes (`migration.ttlSecondsAfterFinished: 3600`). Set it to `null` to keep the Job for inspection, or delete it manually.
 
 ## Observability
 
@@ -371,8 +389,21 @@ All containers run as non-root with a read-only root filesystem, no privilege es
 - PDBs enabled with `maxUnavailable: 1` and `AlwaysAllow`;
 - hostname topology spread with `DoNotSchedule`; gateway and msgworker use `minDomains: 2` on Kubernetes 1.28+;
 - NetworkPolicy enabled, with RFC1918 data CIDRs as a starting point;
-- ingress enabled with `nonoka.example.com` and `nonoka-im-tls` placeholders;
+- Traefik v3 ingress on the `websecure` entrypoint with `nonoka.example.com` and `nonoka-im-tls` placeholders;
 - `NONOKA_ENV=production`, OpenFGA auto-bootstrap disabled.
+
+`values-im-ha.yaml` and `values-im-bot-ha.yaml` are the same HA reference with only the IM components (plus bot-worker in the second profile). They use the same replicas, HPA/PDB, topology spread, NetworkPolicy, Traefik ingress and production defaults for gateway and msgworker, and explicitly disable the components they do not own. Use them when the Agent platform is deployed separately or not at all.
+
+`values-ha-nginx.yaml` is a legacy overlay, not a profile. Compose it after one of the HA profiles only while migrating an existing ingress-nginx installation:
+
+```bash
+helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+  --namespace im \
+  -f deploy/helm/nonoka-im/values-ha.yaml \
+  -f deploy/helm/nonoka-im/values-ha-nginx.yaml
+```
+
+ingress-nginx reached end of life in March 2026. New installs should use the Traefik default.
 
 Replace the ingress host/TLS placeholders, the gateway `allowed_origins`/`cors_origins`, and provide the OpenFGA endpoint plus pinned store/model ids through the Secret or explicit values. Provide database endpoints through the Secret or `data.*`. If data services are outside the release namespace, populate `networkPolicy.egress.dataCIDRs` and set `networkPolicy.egress.appNamespace` correctly. With `DoNotSchedule`, `minDomains: 2` requires at least two schedulable node domains; `maxSkew: 1` alone does not prevent co-location on a single node. Size the node pool accordingly or relax the constraint to `ScheduleAnyway`.
 
@@ -392,7 +423,7 @@ The profile assumes:
 - all four workloads, PDB + HPA + NetworkPolicy enabled;
 - hostname spread with `DoNotSchedule` and `minDomains: 2`;
 - `global.nodeSelector: nonoka.io/app: "true"`;
-- fake Agent runtime with a 150 ms delay;
+- fake Agent runtime with a 2 s delay;
 - search disabled;
 - low bcrypt cost and high auth limits for load generation;
 - fast drill knobs: short preStop sleeps, 30-second grace periods and aggressive HPA windows.
@@ -431,9 +462,11 @@ make k8s-chart-test
 
 `make k8s-lint` is an alias for the same suite so CI renders every profile and edge case.
 
-The script runs `helm lint` and `helm template` for defaults and all six profile files, then asserts:
+The script runs `helm lint` and `helm template` for defaults and all nine profile files, plus the legacy nginx overlay composition, then asserts:
 
-- expected Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor/Job counts per profile;
+- expected Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor/Job/Ingress counts per profile;
+- the IM-only and IM+Bot HA profiles render only their enabled components, with no agent-worker or bot-worker objects in `values-im-ha.yaml` and no agent-worker in `values-im-bot-ha.yaml`;
+- `values-ha.yaml` and the IM HA profiles use the Traefik class and annotations, while `values-ha-nginx.yaml` switches to nginx and removes the Traefik annotations;
 - no agent/bot objects when the corresponding toggle is disabled, even if their PDB/HPA toggles remain set;
 - ConfigMap `server.http.addr` / `server.grpc.addr` follow `gateway.ports`, while `IM_HTTP_URL` follows `gateway.service.port`;
 - explicit `config.gateway.server.*.addr` overrides are preserved;
@@ -442,6 +475,8 @@ The script runs `helm lint` and `helm template` for defaults and all six profile
 - NetworkPolicy probe CIDRs, gateway public CIDRs, ingress/egress namespace split, extended data ports and the migrate policy;
 - agent-events topic consistency across msgworker, agent-worker and bot-worker;
 - migration `DB_MIGRATE=on` and application `DB_MIGRATE=off` come after `extraEnv`;
+- migration `ttlSecondsAfterFinished` renders from `migration.ttlSecondsAfterFinished`;
+- `serviceAccount.annotations` and `commonAnnotations` render on the ServiceAccount;
 - ServiceMonitor per enabled component and `namespaceSelector`;
 - `minDomains` is stripped on Kubernetes 1.27 and rendered on 1.28+;
 - Traefik/hostless ingress has no nginx annotations; nginx class gets WebSocket annotations.
@@ -450,10 +485,16 @@ Manual smoke render:
 
 ```bash
 helm lint deploy/helm/nonoka-im
-for profile in values-im values-im-bot values-full values-ha values-ha-lab values-kind; do
+for profile in values-im values-im-bot values-im-ha values-im-bot-ha values-full values-ha values-ha-lab values-kind; do
   helm lint deploy/helm/nonoka-im -f "deploy/helm/nonoka-im/$profile.yaml"
   helm template nonoka deploy/helm/nonoka-im -n nonoka -f "deploy/helm/nonoka-im/$profile.yaml" >/dev/null
 done
+helm lint deploy/helm/nonoka-im \
+  -f deploy/helm/nonoka-im/values-ha.yaml \
+  -f deploy/helm/nonoka-im/values-ha-nginx.yaml
+helm template nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-ha.yaml \
+  -f deploy/helm/nonoka-im/values-ha-nginx.yaml >/dev/null
 ```
 
 ## Caveats
@@ -464,6 +505,7 @@ done
 - HPA needs metrics-server or a custom metrics adapter. Rendering an HPA does not make the cluster able to serve metrics.
 - `metrics.serviceMonitor.enabled=true` only renders CRs; the Prometheus Operator CRDs must exist.
 - The kind-default CNI does not enforce NetworkPolicy. Validate isolation with Calico or Cilium.
+- ingress-nginx reached end of life in March 2026. `values-ha-nginx.yaml` exists only for legacy migrations; new deployments should use the Traefik default.
 - The chart does not create Secrets, TLS certificates, OpenFGA stores or model definitions.
 - The lab profiles are permissive and single-host. Do not present kind results as production HA or capacity evidence.
 
