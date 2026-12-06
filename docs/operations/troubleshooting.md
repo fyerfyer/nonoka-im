@@ -39,8 +39,9 @@ docker exec nonoka_kafka kafka-topics \
   --partitions 3 --replication-factor 1
 ```
 
-- consumer lag 不降：看 msgworker `kafka_lag`、`messages_consumed`、`messages_processed`、Mongo/Postgres 延迟。
-- DLQ 增长：看 `nonoka_msgworker_kafka_dlq_total`、`kafka_transient_retry_total`、日志里的 message key/offset；transient 类可 replay，poison 类留在 DLQ。
+- consumer lag 不降：先看 `nonoka_msgworker_kafka_lag` 是否仍新鲜（`kafka_lag_last_success_age_seconds` 超过 60s 时 lag 不可信），再看 `messages_consumed`、`messages_processed`、`last_processed_age_seconds`、`inflight_messages`、`commit_pending`、`last_commit_age_seconds`、Mongo/Postgres 延迟。fetch、handler、commit 停滞的判定和恢复脚本见 [observability.md](observability.md#41-msgworker-消费停滞-runbook)。
+- msgworker 消费停滞但 Pod 仍 Ready：确认 `kafka_transient_retry_total` 和 `kafka_dlq_write_failures_total` 没有增长，再运行 `./scripts/msgworker-recover.sh`（默认 dry-run）；确认候选后用 `--execute`。脚本有 30m 冷却和 6h/3 次预算，不会修改 Kafka offset。
+- DLQ 增长：看 `nonoka_msgworker_kafka_dlq_total`、`kafka_transient_retry_total`、`kafka_dlq_write_failures_total`、日志里的 message key/offset；transient 类可 replay，poison 类留在 DLQ。
 - rebalance 频繁：检查 consumer group 成员是否 OOM/超时，Kafka broker 是否健康。
 
 ## 4. MongoDB
