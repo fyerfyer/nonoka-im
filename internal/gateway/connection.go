@@ -260,17 +260,24 @@ func (c *Connection) writeLoop() {
 			}
 		case data := <-c.streamCh:
 			c.queuedStreamBytes.Add(-int64(len(data)))
+			// Hold the process byte budget until the socket write completes:
+			// a blocked client still pins this frame in memory.
+			ok := c.writeFrame(data)
 			c.budget.Release(int64(len(data)))
-			if !c.writeFrame(data) {
+			if !ok {
 				return
 			}
 		case data := <-c.sendCh:
 			c.queuedDataBytes.Add(-int64(len(data)))
-			c.budget.Release(int64(len(data)))
 			if !c.drainPriorityLanes() {
+				c.budget.Release(int64(len(data)))
 				return
 			}
-			if !c.writeFrame(data) {
+			// Hold the process byte budget until the socket write completes so
+			// slow clients cannot exceed the gateway-wide queue bound.
+			ok := c.writeFrame(data)
+			c.budget.Release(int64(len(data)))
+			if !ok {
 				return
 			}
 		case <-c.closeCh:
@@ -294,8 +301,10 @@ func (c *Connection) drainPriorityLanes() bool {
 	select {
 	case stream := <-c.streamCh:
 		c.queuedStreamBytes.Add(-int64(len(stream)))
+		// The budget covers the in-flight write, not just the queue.
+		ok := c.writeFrame(stream)
 		c.budget.Release(int64(len(stream)))
-		if !c.writeFrame(stream) {
+		if !ok {
 			return false
 		}
 	default:

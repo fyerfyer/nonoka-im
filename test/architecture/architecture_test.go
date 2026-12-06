@@ -114,6 +114,18 @@ var dependencyMatrix = []dependencyRule{
 		reason: "the WebSocket gateway routes messages through im/app ports and must not read storage directly.",
 	},
 	{
+		name: "kafka/no-storage-drivers",
+		packages: []string{
+			module + "/internal/kafka",
+		},
+		forbidden: []string{
+			"gorm.io",
+			"go.mongodb.org/mongo-driver",
+			"github.com/jackc/pgx",
+		},
+		reason: "the shared Kafka transport classifies only the driver-free transient sentinel; storage adapters translate Mongo/Postgres failures before they reach the consumer.",
+	},
+	{
 		name: "data/no-transport",
 		packages: []string{
 			module + "/internal/data/...",

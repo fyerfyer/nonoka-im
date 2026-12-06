@@ -47,7 +47,7 @@ func (r *groupMemberRepo) GetMembers(ctx context.Context, groupID string) ([]int
 		Order("user_id asc").
 		Find(&rows)
 	if result.Error != nil {
-		return nil, fmt.Errorf("query group members: %w", result.Error)
+		return nil, markTransient(fmt.Errorf("query group members: %w", result.Error))
 	}
 
 	ids := make([]int64, 0, len(rows))
@@ -65,7 +65,7 @@ func (r *groupMemberRepo) AddMember(ctx context.Context, groupID string, userID 
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(member)
 	if result.Error != nil {
-		return fmt.Errorf("add group member: %w", result.Error)
+		return markTransient(fmt.Errorf("add group member: %w", result.Error))
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func (r *groupMemberRepo) RemoveMember(ctx context.Context, groupID string, user
 		Where("group_id = ? AND user_id = ?", groupID, userID).
 		Delete(&GroupMember{})
 	if result.Error != nil {
-		return fmt.Errorf("remove group member: %w", result.Error)
+		return markTransient(fmt.Errorf("remove group member: %w", result.Error))
 	}
 	return nil
 }

@@ -3,12 +3,16 @@ package kafka
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
 	"github.com/segmentio/kafka-go"
+
+	agentdomain "github.com/fyerfyer/nonoka-im/internal/agent/domain"
+	"github.com/fyerfyer/nonoka-im/internal/transient"
 )
 
 func TestIsTransientHandlerError(t *testing.T) {
@@ -20,6 +24,8 @@ func TestIsTransientHandlerError(t *testing.T) {
 		{name: "deadline", err: context.DeadlineExceeded, want: true},
 		{name: "canceled", err: context.Canceled, want: true},
 		{name: "net timeout", err: &net.DNSError{IsTimeout: true}, want: true},
+		{name: "shared sentinel", err: fmt.Errorf("persist: %w", transient.ErrTransient), want: true},
+		{name: "agent domain sentinel", err: fmt.Errorf("persist: %w", agentdomain.ErrTransient), want: true},
 		{name: "poison", err: errors.New("invalid message payload"), want: false},
 	}
 	for _, tt := range tests {

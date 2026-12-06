@@ -169,7 +169,7 @@ func (r *groupRepo) IsGroupMember(ctx context.Context, groupID string, userID in
 	var count int64
 	err := r.db.WithContext(ctx).Model(&GroupMember{}).Where("group_id = ? AND user_id = ?", groupID, userID).Count(&count).Error
 	if err != nil {
-		return false, fmt.Errorf("check group membership: %w", err)
+		return false, markTransient(fmt.Errorf("check group membership: %w", err))
 	}
 	return count > 0, nil
 }

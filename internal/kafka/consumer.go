@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"runtime"
 	"strconv"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/transient"
 )
 
 // MessageHandler is the callback for processing consumed messages.
@@ -432,16 +432,14 @@ func isShutdownError(err error) bool {
 		errors.Is(err, io.ErrClosedPipe) || errors.Is(err, io.EOF)
 }
 
-// isTransientHandlerError classifies infrastructure timeouts separately from
+// isTransientHandlerError classifies infrastructure failures separately from
 // poison messages. Handlers wrap database/network calls with the per-attempt
 // context, so a failover longer than HandlerTimeout appears here as a
-// DeadlineExceeded error.
+// DeadlineExceeded error. Storage adapters translate driver-specific failures
+// (Mongo stepdown, Postgres deadlock/serialization, connection loss) into
+// transient.ErrTransient, keeping this shared transport driver-free.
 func isTransientHandlerError(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())
+	return transient.Is(err)
 }
 
 // handleMessage invokes the handler with two independent retry budgets:

@@ -131,6 +131,17 @@ func (h *Handler) handleAuth(ctx context.Context, c *Connection, packet *v1.Pack
 			c.CloseWithReason(websocket.CloseTryAgainLater, "session store unavailable")
 			return
 		}
+		// The auth timeout or a peer close can win the race while SetSession is
+		// in flight. DelSession runs as part of Close, but it may have already
+		// observed the old route; remove the route this call just wrote so Redis
+		// never points at a dead connection. DelSession is guarded by connID, so
+		// it cannot delete a newer replacement route.
+		if c.State() == ConnStateClosed {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			_ = h.sessionManager.DelSession(cleanupCtx, c.UserID(), deviceID, c.ConnID())
+			cleanupCancel()
+			return
+		}
 	}
 
 	// A device has one authoritative socket. Close older local sockets only
