@@ -35,7 +35,7 @@
 默认 sustainable 集合：`smoke,p2p-100,group-100,reconnect-storm,agent-32`。
 
 | 场景 | 配置 | Sent / Expected | ACK | 延迟 P50 / P95 / P99 | Kafka / DLQ |
-| --- | --- | ---: | ---: | --- | --- |
+| --- | --- | --: | --: | --- | --- |
 | `smoke` | 20 users × 0.5 msg/s，20s | 200 / 200 | 100% | 11.5 / 12.1 / 13.3 ms | Stable/0；0/0 |
 | `p2p-100` | 100 users × 1 msg/s，60s，SDK pipeline/32 | 6,000 / 6,000 | 100% | 25.9 / 35.8 / 89.1 ms | Stable/0；0/0 |
 | `group-100` | 100 users × 0.25 msg/s，60s | 1,500 / 1,500 | 100% | 12.2 / 13.8 / 16.1 ms | Stable/0；0/0 |
@@ -52,16 +52,16 @@
 
 ## 4. Gate / 关键行为
 
-| Gate | 结果 |
-| --- | --- |
-| `offered_load_delivered` | 全部通过；`p2p-100` 和 `group-100` 都是 0% deficit |
-| `publish_ack_ratio` | 全部 100%（阈值 99%） |
-| IM `client_failures` | 全部 0 |
-| `kafka_im_group_stable_lag_zero` | 全部通过 |
-| `dlq_unchanged` | 全部通过 |
-| `agent_terminal_accounting` | 192 completed + 0 failed + 0 cancelled + 0 timed_out = 192 |
-| `agent_no_duplicate_replies` | 0 |
-| HPA frozen | gateway 2、msgworker 3；结束后恢复 min/max |
+| Gate                             | 结果                                                       |
+| -------------------------------- | ---------------------------------------------------------- |
+| `offered_load_delivered`         | 全部通过；`p2p-100` 和 `group-100` 都是 0% deficit         |
+| `publish_ack_ratio`              | 全部 100%（阈值 99%）                                      |
+| IM `client_failures`             | 全部 0                                                     |
+| `kafka_im_group_stable_lag_zero` | 全部通过                                                   |
+| `dlq_unchanged`                  | 全部通过                                                   |
+| `agent_terminal_accounting`      | 192 completed + 0 failed + 0 cancelled + 0 timed_out = 192 |
+| `agent_no_duplicate_replies`     | 0                                                          |
+| HPA frozen                       | gateway 2、msgworker 3；结束后恢复 min/max                 |
 
 这轮同时确认了旧报告的关键问题：`p2p-300` 当时只发送 3,922/18,000（78.2% deficit）却标记 PASS。现在：
 
