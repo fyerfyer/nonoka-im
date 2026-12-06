@@ -247,6 +247,11 @@ done <"$TMP_DIR/samples"
 if ((max_lag_age > LAG_STALE_SECONDS)); then
   skip "broker lag data is stale (age=${max_lag_age}s > ${LAG_STALE_SECONDS}s)"
 fi
+# A pod restart or replacement during sampling lowers the summed counter; that
+# is not a stall, and restarting the whole Deployment would make it worse.
+if ((last_processed < first_processed)); then
+  skip "processed counter reset during sampling (pod replacement); not a stall"
+fi
 if ((last_retry > first_retry)); then
   skip "transient retry counter is increasing; dependencies are recovering"
 fi

@@ -75,6 +75,11 @@ fake_metrics() {
       lag=42
       dlq=$((calls * 10))
       ;;
+    counter_reset)
+      # A pod replacement between samples lowers the summed process counter.
+      if ((calls == 1)); then processed=100; else processed=50; fi
+      lag=42
+      ;;
     *)
       echo "unknown fake scenario: $scenario" >&2
       exit 2
@@ -280,6 +285,10 @@ assert_no_log "max restarts no restart" "$CASE_LOG" "rollout restart"
 begin_case stale-lag
 run_recover stale_lag
 assert_output "stale lag skip" "lag data is stale"
+
+begin_case counter-reset
+run_recover counter_reset
+assert_output "counter reset skip" "processed counter reset during sampling"
 
 begin_case transient-storm
 run_recover transient_storm
