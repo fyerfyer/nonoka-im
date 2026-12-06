@@ -212,6 +212,34 @@ $(cat "$ERR")"
 fi
 assert_contains "SDK flags are overridable in the plan" "$OUT" "SDK_PIPELINE=0 SDK_INFLIGHT=8"
 
+run_bench profile env DRY_RUN=1 PROFILE=1 PROFILE_SECONDS=20 \
+  OBSERVABILITY_PPROF_TOKEN=super-secret-token SCENARIOS=smoke "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "PROFILE=1 dry run exits 0" "$OUT" "$ERR"
+else
+  failed "PROFILE=1 dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_contains "profile plan shows the sample window" "$OUT" \
+  "PROFILE=1 PROFILE_SECONDS=20"
+assert_contains "profile plan reports a token without printing it" "$OUT" \
+  "set via OBSERVABILITY_PPROF_TOKEN"
+assert_not_contains "profile plan never prints the pprof token" "$OUT" \
+  "super-secret-token"
+
+run_bench cgroup-off env DRY_RUN=1 CAPTURE_CGROUP=0 SCENARIOS=smoke "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "CAPTURE_CGROUP=0 dry run exits 0" "$OUT" "$ERR"
+else
+  failed "CAPTURE_CGROUP=0 dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_contains "cgroup evidence can be disabled in the plan" "$OUT" "CAPTURE_CGROUP=0"
+
 run_bench deficit-override env DRY_RUN=1 MAX_SENT_DEFICIT_PCT=10 "$BENCH"
 OUT="$LAST_OUT"
 ERR="$LAST_ERR"
@@ -337,6 +365,14 @@ if awk '/^run_sdk_scenario\(\)/,/^}/' "$BENCH" | grep -F -- '-sdk-inflight' >/de
 else
   failed "SDK scenarios pass -sdk-inflight"
 fi
+assert_contains "k8s-bench.sh captures the node cAdvisor proxy" "$BENCH" \
+  "/api/v1/nodes/\${node}/proxy/metrics/cadvisor"
+assert_contains "k8s-bench.sh captures CPU profiles" "$BENCH" \
+  "/debug/pprof/profile?seconds="
+assert_contains "k8s-bench.sh includes the resource evidence gate" "$BENCH" \
+  "resource_evidence"
+assert_contains "k8s-bench.sh writes resources.json" "$BENCH" \
+  "resources.json"
 
 # Exercise the real gate function (extracted from the script) with synthetic
 # reports. This proves the pass/fail/saturated status transitions, not just
@@ -391,6 +427,63 @@ assert_contains "deficit gate still passes a 4% stress deficit" "$TMP_DIR/gate.o
 assert_contains "deficit gate skips when expected_sends is zero" "$TMP_DIR/gate.out" \
   "sustainable 0 0 skip"
 
+# Exercise the resource gate with synthetic summaries. High throttling must
+# stay a pass: throttling is evidence, not an application regression.
+RESOURCE_HARNESS="$TMP_DIR/resource-harness.sh"
+{
+  echo '#!/usr/bin/env bash'
+  echo 'set -euo pipefail'
+  echo 'BENCH_GATE_NAMES=(); BENCH_GATE_STATUSES=(); BENCH_GATE_DETAILS=()'
+  echo 'add_gate() { BENCH_GATE_NAMES+=("$1"); BENCH_GATE_STATUSES+=("$2"); BENCH_GATE_DETAILS+=("$3"); }'
+  sed -n '/^resource_gate()/,/^}/p' "$BENCH"
+  cat <<'EOF'
+run_case() {
+  local name="$1" file="$2"
+  BENCH_GATE_NAMES=(); BENCH_GATE_STATUSES=(); BENCH_GATE_DETAILS=()
+  resource_gate "$file"
+  printf '%s %s %s\n' "$name" "${BENCH_GATE_STATUSES[0]}" "${BENCH_GATE_DETAILS[0]}"
+}
+EOF
+} >"$RESOURCE_HARNESS"
+mkdir -p "$TMP_DIR/resources/pass" "$TMP_DIR/resources/skip" "$TMP_DIR/resources/missing"
+cat >"$TMP_DIR/resources/pass/resources.json" <<'EOF'
+{
+  "status": "pass",
+  "reason": "captured cAdvisor evidence for: gateway, msgworker",
+  "captured_components": ["gateway", "msgworker"],
+  "components": {
+    "gateway": {"cpu_actual_pct_of_limit_max": 180.0, "cpu_throttled_ratio_max": 0.42},
+    "msgworker": {"cpu_actual_pct_of_limit_max": 96.0, "cpu_throttled_ratio_max": 0.31}
+  }
+}
+EOF
+cat >"$TMP_DIR/resources/skip/resources.json" <<'EOF'
+{"status":"skip","reason":"kubelet /metrics/cadvisor before/after snapshots were unavailable","components":{}}
+EOF
+cat >>"$RESOURCE_HARNESS" <<EOF
+run_case throttled "$TMP_DIR/resources/pass"
+run_case unavailable "$TMP_DIR/resources/skip"
+run_case missing "$TMP_DIR/resources/missing"
+EOF
+set +e
+bash "$RESOURCE_HARNESS" >"$TMP_DIR/resources.out" 2>"$TMP_DIR/resources.err"
+RESOURCE_RC=$?
+set -e
+if (( RESOURCE_RC == 0 )); then
+  pass "resource gate harness runs"
+else
+  failed "resource gate harness runs" "rc=$RESOURCE_RC
+$(cat "$TMP_DIR/resources.err")"
+fi
+assert_contains "resource gate passes captured evidence even when throttled" "$TMP_DIR/resources.out" \
+  "throttled pass"
+assert_contains "resource gate marks unavailable cAdvisor evidence skipped" "$TMP_DIR/resources.out" \
+  "unavailable skip"
+assert_contains "resource gate marks missing resources.json skipped" "$TMP_DIR/resources.out" \
+  "missing skip"
+assert_not_contains "resource gate never fails a throttled healthy run" "$TMP_DIR/resources.out" \
+  "throttled fail"
+
 # ---------------------------------------------------------------------------
 # 4. Required environment and validation
 # ---------------------------------------------------------------------------
@@ -427,6 +520,18 @@ assert_failure "SDK_PIPELINE must be 0/1" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
 run_bench bad-sdk-inflight env DRY_RUN=1 SDK_INFLIGHT=-1 "$BENCH"
 assert_failure "SDK_INFLIGHT must be non-negative" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
   "SDK_INFLIGHT must be a non-negative integer"
+
+run_bench bad-profile env DRY_RUN=1 PROFILE=2 "$BENCH"
+assert_failure "PROFILE must be 0/1" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "PROFILE must be 0 or 1"
+
+run_bench bad-profile-seconds env DRY_RUN=1 PROFILE_SECONDS=0 "$BENCH"
+assert_failure "PROFILE_SECONDS must be >= 1" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "PROFILE_SECONDS must be >= 1"
+
+run_bench bad-cgroup env DRY_RUN=1 CAPTURE_CGROUP=yes "$BENCH"
+assert_failure "CAPTURE_CGROUP must be 0/1" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "CAPTURE_CGROUP must be 0 or 1"
 
 # ---------------------------------------------------------------------------
 # 5. Overrides and paths
@@ -487,6 +592,9 @@ assert_contains "--help documents BENCH_MODE" "$OUT" "BENCH_MODE"
 assert_contains "--help documents MAX_SENT_DEFICIT_PCT" "$OUT" "MAX_SENT_DEFICIT_PCT"
 assert_contains "--help documents SDK_PIPELINE" "$OUT" "SDK_PIPELINE"
 assert_contains "--help documents FREEZE_HPA" "$OUT" "FREEZE_HPA"
+assert_contains "--help documents CAPTURE_CGROUP" "$OUT" "CAPTURE_CGROUP"
+assert_contains "--help documents PROFILE" "$OUT" "PROFILE=1"
+assert_contains "--help documents OBSERVABILITY_PPROF_TOKEN" "$OUT" "OBSERVABILITY_PPROF_TOKEN"
 assert_contains "--help documents saturation exit semantics" "$OUT" "saturated"
 
 # ---------------------------------------------------------------------------
