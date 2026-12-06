@@ -12,6 +12,10 @@ TEST_OPENFGA_TOKEN := OPENFGA_API_TOKEN=nonoka-openfga-test-key
 # barrier, so --wait now covers every long-running dependency.
 TEST_DEPS_WAIT_TIMEOUT ?= 300
 
+# Full integration suite budget. The suite shares one host with kind/Compose
+# labs and can exceed 30m on a loaded developer machine without a code failure.
+INTEGRATION_TIMEOUT ?= 45m
+
 ifeq ($(GOHOSTOS), windows)
 	#the `find.exe` is different from `find` in bash/shell.
 	#to see https://docs.microsoft.com/en-us/windows-server/administration/windows-commands/find.
@@ -146,6 +150,16 @@ test-bots:
 test-sdk-import:
 	@./scripts/sdk-import-smoke.sh
 
+.PHONY: msgworker-recover
+# bounded msgworker stall recovery; dry-run by default (ARGS="--execute" to run)
+msgworker-recover:
+	@./scripts/msgworker-recover.sh $(ARGS)
+
+.PHONY: alert-rules-test
+# parse and assert deploy/observability/alerts.yml (python3 + PyYAML)
+alert-rules-test:
+	@./scripts/alert-rules-test.sh
+
 .PHONY: test-sdk
 # run SDK unit + end-to-end tests
 test-sdk:
@@ -185,7 +199,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Full Integration Suite    ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout 30m; \
+	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout $(INTEGRATION_TIMEOUT); \
 	status=$$?; $(MAKE) test-deps-down; exit $$status
 
 .PHONY: loadtest
@@ -315,6 +329,16 @@ k8s-ha-drill:
 # run the K8s benchmark scenarios (implemented by scripts/k8s-bench.sh)
 k8s-bench:
 	@./scripts/k8s-bench.sh $(ARGS)
+
+.PHONY: k8s-bench-test
+# cluster-free self-test for scripts/k8s-bench.sh
+k8s-bench-test:
+	@./scripts/k8s-bench-test.sh
+
+.PHONY: k8s-bench-sweep
+# msgworker CPU/concurrency sweep; dry-run by default (ARGS="DRY_RUN=0" to run)
+k8s-bench-sweep:
+	@./scripts/k8s-bench-sweep.sh $(ARGS)
 
 .PHONY: k8s-plan k8s-plan-test
 # validate a node/replica/PDB/topology plan and print the Helm command
