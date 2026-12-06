@@ -68,21 +68,10 @@ web/app/.env*.local
 /msgworker
 /agent-bench
 # Local load/benchmark artifacts. Curated reports live under
-# docs/benchmarks/reports/; raw evidence under test/loadtest/reports/ is tracked
-# only when a report links it. New runs are ignored. Do not add new raw
-# artifacts without a report/index entry.
-test/loadtest/reports/**/tokens-*.csv
-test/loadtest/reports/**/*.prof
-test/loadtest/reports/*_metrics.txt
-test/loadtest/reports/loadtest_*.json
-test/loadtest/reports/agent-perf-*/
-test/loadtest/reports/baseline-*/
-test/loadtest/reports/manual-*/
-test/loadtest/reports/perf-gates-*/
-test/loadtest/reports/k8s-fault-*/
-test/loadtest/reports/k8s-ha-drill-*/
-test/loadtest/reports/k8s-ha-agent-*/
-test/loadtest/reports/k8s-bench-*/
+# docs/benchmarks/reports/; every raw run under test/loadtest/reports/ is local
+# evidence and is not committed. Keep only the directory README.
+test/loadtest/reports/*
+!test/loadtest/reports/README.md
 
 # Python helper bytecode (scripts/lib/cgroup_summary.py tests)
 __pycache__/

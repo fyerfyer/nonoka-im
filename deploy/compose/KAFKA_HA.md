@@ -119,7 +119,7 @@ METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metric
 REUSE_LOADTEST=1 ./scripts/fault-kafka.sh
 ```
 
-Outputs go to `test/loadtest/reports/fault-kafka-<timestamp>/`:
+Outputs go to `test/loadtest/reports/fault-kafka-<timestamp>/` (local evidence, not committed):
 
 - `summary.json` and `summary.md` — gates, group state, metric deltas, failures;
 - `metrics/before/*.prom`, `metrics/after/*.prom` — raw Prometheus snapshots;

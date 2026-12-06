@@ -174,7 +174,7 @@ Kafka CLI 发现顺序：容器内 `kafka-consumer-groups`、`kafka-consumer-gro
 
 环境变量：`REPLICAS`、`PARTITIONS`、`USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`、`HOT_AGENTS`、`AGENTS`、`AGENT_FAKE_RUNTIME_DELAY`、`BASE_URL`、`GATEWAYS`、`MSG_WORKERS`、`AGENT_EVENTS_GROUP`、`KAFKA_CONTAINER`、`KAFKA_BOOTSTRAP`、`SETUP_CONCURRENCY`、`LAG_WAIT_TIMEOUT`、`QUEUE_DRAIN_TIMEOUT`、`REQUIRE_LAG_ZERO`、`REQUIRE_QUEUE_IDLE`、`SETTLE_SECS`、`OUT_DIR`、`KEEP`、`REUSE_STACK`、`BUILD`、`POSTGRES_MAX_CONNECTIONS`。
 
-输出目录 `test/loadtest/reports/agent-matrix-YYYYMMDD-HHMMSS/`：
+输出目录 `test/loadtest/reports/agent-matrix-YYYYMMDD-HHMMSS/`（本地证据，不随仓库提交）：
 
 - `replicas-<n>-partitions-<p>.json` — 每个组合的生成器 report。
 - `...log` — 生成器 stderr/stdout。

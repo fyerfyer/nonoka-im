@@ -4,7 +4,7 @@
 
 ## 1. 2026-12-01 reference run（12 vCPU host）
 
-环境：`config.scale.yaml`（search enabled，2 gateways，3 msgworkers，nginx，12 Kafka partitions，`acks=all`，MongoDB 3-node majority），1000 users，8 shards。Raw report：`test/loadtest/reports/perf-gates-20261201-002136/`。
+环境：`config.scale.yaml`（search enabled，2 gateways，3 msgworkers，nginx，12 Kafka partitions，`acks=all`，MongoDB 3-node majority），1000 users，8 shards。本地 raw run（不提交）：`test/loadtest/reports/perf-gates-20261201-002136/`。
 
 | Scenario | Offered msg/s | Expected push/s | Gateway push/s | Sent | Publish ACK % | Push P99 | ACK P99 | Receipt P99 | Drops | DLQ | Lag after | Status |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --- |
@@ -15,7 +15,7 @@ Cgroup snapshots：gateway 和 hot msgworker 0 throttled periods；Kafka 141 per
 
 ## 2. 2026-12-03 revalidation（12 vCPU host）
 
-相同 `config.scale.yaml` profile（2 gateways、3 msgworkers、12 Kafka partitions、3-node MongoDB majority），1000 users，8 shards，120s measured window，无 CPU profiling。Raw report：`test/loadtest/reports/perf-gates-20261203-153404/`。
+相同 `config.scale.yaml` profile（2 gateways、3 msgworkers、12 Kafka partitions、3-node MongoDB majority），1000 users，8 shards，120s measured window，无 CPU profiling。本地 raw run（不提交）：`test/loadtest/reports/perf-gates-20261203-153404/`。
 
 | Scenario   |  Sent | Gateway push/s | ACK ratio | Drops | DLQ | Lag after | Status |
 | ---------- | ----: | -------------: | --------: | ----: | --: | --------: | ------ |
@@ -26,7 +26,7 @@ Cgroup snapshots：gateway 和 hot msgworker 0 throttled periods；Kafka 141 per
 
 ## 3. Post-hardening smoke（2026-12-03）
 
-gateway admission/ACK 改动后，用 `DURATION=30s WARMUP=5s COOLDOWN=10s SCENARIOS=ack-50k` 在 `config.perf.yaml` 上跑短 smoke（2 gateways、3 msgworkers、1000 users、8 shards）。Raw report：`test/loadtest/reports/perf-gates-20261203-195022/`。
+gateway admission/ACK 改动后，用 `DURATION=30s WARMUP=5s COOLDOWN=10s SCENARIOS=ack-50k` 在 `config.perf.yaml` 上跑短 smoke（2 gateways、3 msgworkers、1000 users、8 shards）。本地 raw run（不提交）：`test/loadtest/reports/perf-gates-20261203-195022/`。
 
 | Scenario  | Sent | Gateway push/s | ACK ratio | Drops | DLQ | Lag after | Status |
 | --------- | ---: | -------------: | --------: | ----- | --- | --------: | ------ |
@@ -36,7 +36,7 @@ gateway admission/ACK 改动后，用 `DURATION=30s WARMUP=5s COOLDOWN=10s SCENA
 
 ## 4. Post-P0 hardening smoke（2026-12-03 23:22 UTC）
 
-durable sequencing、ACK-by-topic-seq、queue-budget 和 Agent lifecycle 改动后，lean stack 用 `DURATION=30s WARMUP=5s COOLDOWN=5s SCENARIOS=ack-50k` 加一个短 P2P baseline（300 users @1 msg/s/user，20s，3s cooldown）。Raw report：`test/loadtest/reports/perf-gates-20261203-232200/`。
+durable sequencing、ACK-by-topic-seq、queue-budget 和 Agent lifecycle 改动后，lean stack 用 `DURATION=30s WARMUP=5s COOLDOWN=5s SCENARIOS=ack-50k` 加一个短 P2P baseline（300 users @1 msg/s/user，20s，3s cooldown）。本地 raw run（不提交）：`test/loadtest/reports/perf-gates-20261203-232200/`。
 
 | Scenario                       | Offered/s | Gateway push/s |              ACK | Drops / DLQ | Lag |
 | ------------------------------ | --------: | -------------: | ---------------: | ----------- | --: |
@@ -47,7 +47,7 @@ durable sequencing、ACK-by-topic-seq、queue-budget 和 Agent lifecycle 改动�
 
 ## 5. Final release revalidation（2026-12-04）
 
-所有 audit fixes（包括 agent/bot group-read wiring）后的 30s final release revalidation：1000-member `ack-50k` 通过，100% publish ACK，1,753,500 fan-out pushes，zero drops/DLQ/lag。Raw report：`test/loadtest/reports/perf-gates-20261204-091434/`。这是 smoke/回归检查，不是容量 run。
+所有 audit fixes（包括 agent/bot group-read wiring）后的 30s final release revalidation：1000-member `ack-50k` 通过，100% publish ACK，1,753,500 fan-out pushes，zero drops/DLQ/lag。本地 raw run（不提交）：`test/loadtest/reports/perf-gates-20261204-091434/`。这是 smoke/回归检查，不是容量 run。
 
 ## 6. 2026-11-30 baseline（scale stack，production durability）
 
@@ -106,6 +106,8 @@ Follow-up 更精确地隔离了 primary blocker：
 所以 100k/50k gate 失败在 **hot-group fan-out shape + resource-limited single Kafka broker**，不是 ACK receipt amplification。真正修复需要：split hot group into ordered delivery lanes、protocol-level notify batching，或 dedicated/HA Kafka broker + 更大 msgworker CPU budget。
 
 ## 8. 原始报告索引
+
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。下表是当时的本地目录名，不代表仓库里仍有这些文件。
 
 | 报告目录                                            | 内容                                                    |
 | --------------------------------------------------- | ------------------------------------------------------- |
