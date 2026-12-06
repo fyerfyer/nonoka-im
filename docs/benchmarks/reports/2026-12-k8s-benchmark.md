@@ -25,7 +25,7 @@
 | 负载生成器 | 宿主机 `bin/loadtest` / `bin/agent-load`，不占 Pod 资源 |
 | setup | token / group / Agent 创建在测量窗口之外；本轮 group 和 Agent 使用独立 `STATE_DIR` 重新 setup |
 
-环境原文：`test/loadtest/reports/k8s-bench-20261206-013852/environment.txt`。
+环境原文：`test/loadtest/reports/k8s-bench-20261206-013852/environment.txt`（本地证据，不随仓库提交）。
 
 ## 3. 场景与结果
 
@@ -73,7 +73,7 @@ Agent 的 `timed_out` 是 fake runtime + 10s lab `run_timeout` + 单 PG/Mongo �
 
 ## 5. 原始数据
 
-本地原始目录（不提交）：
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。本地原始目录：
 
 - `test/loadtest/reports/k8s-bench-20261206-013852/` — smoke、p2p-300、reconnect-storm 的通过 run；同目录 agent-32 默认速率失败。
 - `test/loadtest/reports/k8s-bench-20261206-011542/` — group-100 默认 1.0 失败 run；p2p-300 等也在此前 run 中通过。

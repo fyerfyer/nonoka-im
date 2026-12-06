@@ -12,7 +12,7 @@
 | 参与开发 | [development.md](development.md) | [architecture.md](architecture.md)、[AGENTS.md](../AGENTS.md) |
 | 负责部署/运维 | [operations/README.md](operations/README.md) | [operations/deployment-matrix.md](operations/deployment-matrix.md)、[operations/deployment.md](operations/deployment.md)、[operations/kubernetes.md](operations/kubernetes.md) |
 | 对接 API / SDK | [reference/README.md](reference/README.md) | [reference/http-api.md](reference/http-api.md)、[reference/websocket.md](reference/websocket.md) |
-| 理解内部设计 | [design/README.md](design/README.md) | [design/guarantees-and-limits.md](design/guarantees-and-limits.md)、[design/message-delivery.md](design/message-delivery.md)、[design/agent-runtime.md](design/agent-runtime.md) |
+| 理解内部设计 | [design/README.md](design/README.md) | [design/guarantees-and-limits.md](design/guarantees-and-limits.md)、[design/known-limitations.md](design/known-limitations.md)、[design/message-delivery.md](design/message-delivery.md)、[design/agent-runtime.md](design/agent-runtime.md) |
 | 做性能测试 | [benchmarks/README.md](benchmarks/README.md) | [benchmarks/perf-gates.md](benchmarks/perf-gates.md) |
 | 查历史方案 | [archive/README.md](archive/README.md) | 对应归档文档 |
 
@@ -36,6 +36,7 @@
 
 - [architecture.md](architecture.md) — 进程拓扑、bounded context、依赖方向、消息/Agent/Bot 主流程、存储职责。
 - [design/guarantees-and-limits.md](design/guarantees-and-limits.md) — 数据归属/一致性矩阵、at-least-once 投递、故障模型、容量边界和非目标。
+- [design/known-limitations.md](design/known-limitations.md) — Kafka consumer/commit tracker、gateway readiness、bot/PeerBus/coalescer 等已知限制、检测信号和人工恢复边界。
 - [design/message-delivery.md](design/message-delivery.md) — topic/seq/msg_id、幂等、回执、撤回、pull/gap、群 fan-out。
 - [design/hot-group-fanout.md](design/hot-group-fanout.md) — 群消息批量持久化、`CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`、有序 lane。
 - [design/agent-runtime.md](design/agent-runtime.md) — model catalog、run 生命周期、claim、审批、工具/MCP/Skill、stream/replay。
@@ -71,7 +72,7 @@
 - [benchmarks/im-loadtest.md](benchmarks/im-loadtest.md) — IM WebSocket 压测快速入口。
 - [benchmarks/agent-loadtest.md](benchmarks/agent-loadtest.md) — Agent 端到端压测与 replica matrix。
 - [benchmarks/perf-gates.md](benchmarks/perf-gates.md) — 群 fan-out / ACK gate、Kafka drill、Mongo write benchmark 的 runbook。
-- [benchmarks/reports/](benchmarks/reports/) — 按时间归档的原始结果摘要。
+- [benchmarks/reports/](benchmarks/reports/) — 按时间归档的 curated 结果摘要；原始 run 为本地证据，不随仓库提交。
 
 ### 归档
 

@@ -71,7 +71,7 @@ Harness note：第一次 gateway drill 使用了旧的 `bin/loadtest`，没有�
 
 ## 6. 原始数据
 
-本地原始报告（`.gitignore` 忽略，不提交）：
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。当时的本地目录（`.gitignore` 忽略）：
 
 - `test/loadtest/reports/k8s-fault-20261204-210207/` — gateway drill（`summary.json`、`gateway.json`、`loadtest.log`、`metrics/`）；
 - `test/loadtest/reports/k8s-fault-20261204-210525/` — msgworker drill（同上）。

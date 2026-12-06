@@ -52,6 +52,8 @@ helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
 
 依赖端点和凭据优先放在 `existingSecret`；`data.*` values 只是 lab 便利方式，写入 values 的内容会进入 Helm release，不应视为机密。
 
+[`deploy/observability/alerts.yml`](../../deploy/observability/alerts.yml) 是独立的 Prometheus 规则文件，chart 不安装 Prometheus 或这些规则；由监控栈自行加载。`scripts/msgworker-recover.sh`（`make msgworker-recover`）需要 `kubectl` 能访问目标 namespace 的 Deployment/Pod，默认 dry-run，且只做 rollout restart，不修改 Kafka offset 或依赖状态。
+
 ## 4. Required Secret
 
 `existingSecret` 的 key 是应用环境变量名；chart 不创建 Secret。所有 profile 至少需要：

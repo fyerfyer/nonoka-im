@@ -168,7 +168,7 @@ setup/                           token / group / agent setup 日志
 
 `summary.md` 的 **Resource pressure** 表直接列每个场景的 gateway/msgworker 实际 cores、CPU limit、最大 util、最大 throttle 和 working set；`summary.json` 对应 `resource_pressure` 数组。per-container 细节在场景目录的 `resources.md`。这张表是压力证据，不改变 pass/fail；高 throttle 不能单独写成应用退化。
 
-原始目录是本地证据，按仓库约定不提交（通常由 `.gitignore` 忽略）；需要长期保留的结果应整理成 curated report，而不是直接提交整个 `k8s-bench-*` 目录。
+原始目录是本地证据，按仓库约定不提交（由 `.gitignore` 忽略）；需要长期保留的结果应整理成 curated report，而不是直接提交整个 `k8s-bench-*` 目录。
 
 ## 6. msgworker CPU / concurrency sweep
 
@@ -184,12 +184,12 @@ DRY_RUN=0 ./scripts/k8s-bench-sweep.sh
 
 默认矩阵：
 
-| Variant | CPU request / limit | `consumer_workers` | `group_batch_size` | `group_fanout_lanes` |
-| --- | --- | --: | --: | --: |
-| `baseline` | 200m / 500m | 16 | 16 | 4 |
-| `cpu1` | 500m / 1 | 16 | 16 | 4 |
-| `cpu2` | 1 / 2 | 16 | 16 | 4 |
-| `cpu2-wide` | 1 / 2 | 32 | 32 | 8 |
+| Variant     | CPU request / limit | `consumer_workers` | `group_batch_size` | `group_fanout_lanes` |
+| ----------- | ------------------- | -----------------: | -----------------: | -------------------: |
+| `baseline`  | 200m / 500m         |                 16 |                 16 |                    4 |
+| `cpu1`      | 500m / 1            |                 16 |                 16 |                    4 |
+| `cpu2`      | 1 / 2               |                 16 |                 16 |                    4 |
+| `cpu2-wide` | 1 / 2               |                 32 |                 32 |                    8 |
 
 固定场景默认 `group-100`、`BENCH_MODE=sustainable`、`RATE=0.5`、60s measured、10s warmup、15s cooldown；`USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`、`SHARDS`、`SCENARIO`、`SWEEP_VARIANTS` 都可覆盖。每个 variant 用 `helm upgrade --reuse-values` 改活 release 的 `msgworker.resources.*` 和 `config.msgworker.msgworker.*`，等待 rollout，然后以 `BUILD=0 SKIP_SETUP=1 FREEZE_HPA=1` 调用 `scripts/k8s-bench.sh`。因为用了 `SKIP_SETUP=1`，跑 sweep 前必须已经有上一次 bench 的 token/group state。
 

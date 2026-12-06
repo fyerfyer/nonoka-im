@@ -9,7 +9,7 @@ nonoka-im 是一个 Go 实现的即时通讯（IM）系统，使用 Kratos v2 �
 ## 服务入口（cmd/）
 
 - `cmd/nonoka-im` — 网关主服务：gRPC + HTTP server、WebSocket server、Redis 心跳节点注册，wire 依赖注入。
-- `cmd/msgworker` — Kafka 消费者：消费 `im-messages` → keyed dispatcher 按 topic 保序并发；群消息按 `msgworker.group_batch_size` 批量 drain 成一次 `SaveGroupBatch` InsertMany（部分失败回退单条重试/DLQ）→ 生成 `topic_seq` / `msg_id` → MongoDB 落库 → 会话摘要按 batch 入队 → 按 `group_fanout_lanes` 的 recipient hash 有序 lane 并发推送。Gateway 每个 batch 只给每个用户发一个 `CMD_NOTIFY_BATCH` frame，客户端回一个 `CMD_ACK_BATCH`。
+- `cmd/msgworker` — Kafka 消费者：消费 `im-messages` → keyed dispatcher 按 topic 保序并发；群消息按 `msgworker.group_batch_size` 批量 drain 成一次 `SaveGroupBatch` InsertMany（部分失败回退单条重试/DLQ）→ 生成 `topic_seq` / `msg_id` → MongoDB 落库 → 会话摘要按 batch 入队 → 按 `group_fanout_lanes` 的 recipient hash 有序 lane 并发推送。Gateway 每个 batch 只给每个用户发一个 `CMD_NOTIFY_BATCH` frame，客户端回一个 `CMD_ACK_BATCH`。暴露 broker committed lag、fetch/processed/commit age、inflight、`commit_pending` 和失败计数；消费停滞用 `NonokaMsgworker*Stalled` 告警检测，`scripts/msgworker-recover.sh`（默认 dry-run）做有界人工恢复。
 - `cmd/agent-worker` — AI agent worker：消费 Kafka `agent-events`，用 CloudWeGo Eino 直连 OpenAI-compatible provider 执行 agent，经 OpenFGA 鉴权后通过内部 HTTP 把回复发回 IM。consumer 只把触发事件批量落成 queued run（`agent_runs`），interactive / batch 两个 worker pool 通过 `ClaimRunsWithQuota` 批量 claim；`agent_runs.run_class` 决定 pool；`agent-events` 以 topic 为 Kafka key，保证同一会话的触发在 dispatch 前保序；replay 使用 `agent_queue_heads` 做 per-agent 公平轮转。
 - `cmd/bot-worker` — 外部 bot 投递 worker：消费 Kafka `agent-events`，为 mention/DM 解析外部 bot、落 `bot_deliveries`、签名 POST Webhook、重试/清理。
 - `cmd/nonoka-migrate` / `cmd/authz-migrate` / `cmd/search-index` / `cmd/im-retention` — 一次性迁移、回填、索引重建与保留期清理工具。
@@ -114,11 +114,15 @@ Go 1.25，Kratos v2.9.2，wire（DI），gorm + PostgreSQL，go-redis v9，mongo
 - `make build` — 构建生产二进制到 `bin/`。
 - `make tools` — 构建开发/压测工具到 `bin/`。
 - `make docs-format` / `make docs-check` — 格式化/检查 Markdown。
-- `make k8s-lint` / `make k8s-chart-test` — 所有 profile 的 helm lint/template + 131 项 chart 断言；需要 Helm v3。
+- `make alert-rules-test` — 用 Python3 + PyYAML 解析并断言 `deploy/observability/alerts.yml`，不需要 Prometheus。
+- `make msgworker-recover` — 检测 msgworker 消费/commit 停滞并做有界恢复；默认 dry-run，`ARGS="--execute"` 才重启 Deployment。
+- `make k8s-lint` / `make k8s-chart-test` — 所有 profile 的 helm lint/template + 185 项 chart 断言；需要 Helm v3。
 - `make k8s-up` / `make k8s-down` — 1 control-plane + 3 workers 的 kind HA lab（Calico + metrics-server + Traefik）；`make k8s-kind-up` 是单节点快速 lab 的别名。
 - `make k8s-fault-gateway` / `k8s-fault-msgworker` / `k8s-fault-agent` — SDK/Agent 负载下的 Pod kill、sweeper、持久化和重复回复 gate。
 - `make k8s-drill-pdb` / `drain` / `rollout` / `hpa` / `ingress` / `netpol` / `topology` / `k8s-ha-drill` — 多节点 HA 行为演练。
-- `make k8s-bench` — K8s 部署回归压测（P2P/group/reconnect/agent；kind 单宿主不是生产容量）。
+- `make k8s-bench` — K8s 部署回归压测（P2P/group/reconnect/agent；kind 单宿主不是生产容量）；默认抓 cAdvisor `resources.json`/`resource_pressure`，`PROFILE=1` 抓 token-protected pprof。
+- `make k8s-bench-test` — `scripts/k8s-bench.sh` 的 cluster-free 自测。
+- `make k8s-bench-sweep` — msgworker CPU/并发 sweep；默认 dry-run，`ARGS="DRY_RUN=0"` 才改 Helm release 并在结束时 rollback。
 - `./scripts/k8s-plan.sh` — 节点数、副本、PDB/HPA、topology spread 的拓扑规划校验。
 - 无 lint target；CI 跑 gofmt、`go mod tidy -diff`、`make compose-config`、`make k8s-lint`、wire 校验、架构/集成/race/release-gate 测试，并单独跑 `go vet ./...`。前端：`pnpm lint` / `pnpm format`，CI 还会校验 `pnpm proto:gen` 生成物无 diff。
 
@@ -148,7 +152,7 @@ Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 管理 gateway、msgwork
 - addons：`deploy/k8s/lab/addons/` 提供 vendored Calico、metrics-server 和 Traefik chart/values；HA lab 用 Calico 真实执行 NetworkPolicy。
 - 操作手册：`docs/operations/kubernetes.md`，包含探针/排空、PDB/HPA/Ingress、NetworkPolicy、kind quickstart、fault drill 和 runbook。
 - 数据归属、投递保证、故障模型、容量边界和非目标：`docs/design/guarantees-and-limits.md`。不要把 kind/Compose 结果写成生产 HA、SLA 或容量。
-- 本地验证：`make k8s-up` → `make k8s-ha-drill` / `make k8s-bench` → `make k8s-down`；单节点快速验证用 `make k8s-kind-up`。不要用这些 lab 结果声称生产 HA：kind 是单 Docker host，依赖仍是单节点 emptyDir，没有 multi-AZ、TLS/SASL 或持久化证明。
+- 本地验证：`make k8s-up` → `make k8s-ha-drill` / `make k8s-bench` → `make k8s-down`；单节点快速验证用 `make k8s-kind-up`。调 msgworker CPU/并发时用 `make k8s-bench-sweep`（默认 dry-run）。k8s-bench 默认抓 cAdvisor resource evidence，`PROFILE=1` 抓 lab-only、token-protected pprof；`resource_evidence` skip 不等于 pass。不要用这些 lab 结果声称生产 HA：kind 是单 Docker host，依赖仍是单节点 emptyDir，没有 multi-AZ、TLS/SASL 或持久化证明。
 - 测试：`test/k8se2e` 是 opt-in Go e2e（`NONOKA_K8S_E2E=1`），驱动真实 lab drill；`scripts/k8s-chart-test.sh` 和 `scripts/k8s-plan-test.sh` 不需要集群。
 
 ## 测试规范（重要）
@@ -165,7 +169,7 @@ make test-release-gate # 发布前 claim/sweeper/outbox/shutdown/search 门禁
 make test-deps-down  # 清理
 ```
 
-集成测试代码在 `test/integration/`。新增功能应在该目录补充对应的集成测试。
+集成测试代码在 `test/integration/`。新增功能应在该目录补充对应的集成测试。`docker-compose.test.yml` 使用独立端口（PostgreSQL 5433、Redis 6381、MongoDB 27018、Kafka 9093、Meilisearch 7701、OpenFGA 8081），与 demo 的 5432/6380/27017/9092/7700/8080 分离；完整 integration 预算由 `INTEGRATION_TIMEOUT=45m` 控制。
 
 ### AI / agent 相关测试
 
@@ -190,10 +194,11 @@ make test-deps-down  # 清理
 ## 文档规范
 
 - 当前文档在 `docs/`，历史文档在 `docs/archive/`；`docs/README.md` 是总入口。
-- 范围、数据归属、投递保证和非目标以 `docs/design/guarantees-and-limits.md` 为准；部署 profile/依赖/Secret 以 `docs/operations/deployment-matrix.md` 为准。
+- 范围、数据归属、投递保证、容量边界和非目标以 `docs/design/guarantees-and-limits.md` 为准；仍存在的实现限制、检测信号和人工恢复边界以 `docs/design/known-limitations.md` 为准；部署 profile/依赖/Secret 以 `docs/operations/deployment-matrix.md` 为准。
 - 当前文档以中文为主；代码、命令、API 字段、指标名保留英文。
 - Markdown 一段一行，不要按固定列宽手动换行；提交前运行 `make docs-format`。
 - 行为、配置、部署或公共 API 变化时，同一个 PR 更新对应文档。
+- benchmark 原始 run 只保存在本地 `test/loadtest/reports/`，`.gitignore` 忽略且不提交；长期结果整理成 `docs/benchmarks/reports/` 下的 curated report。不要在报告里放指向仓库内原始文件的 Markdown 链接。
 - 不要新增“当前文档 + 历史文档混在一起”的 dated 文件；日期只放在 `docs/benchmarks/reports/`、`docs/archive/` 和 `CHANGELOG.md`。
 - 旧文档不要直接删除；移到 `docs/archive/` 并加“历史文档”banner，更新 `docs/README.md` 的旧路径映射。
 

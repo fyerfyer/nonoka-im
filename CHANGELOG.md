@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Lightweight closure v3 (2026-12)
+
+- MsgWorker now exposes broker-side committed group lag, per-partition lag, fetch/processed/commit ages, in-flight/oldest-in-flight messages, `commit_pending`, and fetch/commit/DLQ-write failure counters. New Prometheus alerts cover consumer, commit and handler stalls plus stale lag data; `scripts/msgworker-recover.sh` provides bounded manual recovery (dry-run by default, sample agreement, 30m cooldown, 3 restarts per 6h) without changing Kafka offsets. There is still no in-process auto-restart.
+- Job probe `/metrics` endpoints honor `OBSERVABILITY_METRICS_TOKEN`; msgworker and bot-worker expose `nonoka_db_pool_*` metrics, with saturation/wait-growth alerts.
+- Wired previously registered IM push and idempotency counters, and added a bounded dynamic gateway-connection GC that closes stale/non-ready/shut-down connections and clears expired dial-failure cooldowns.
+- K8s bench captures cAdvisor CPU/memory evidence as `resources.json` / `resource_pressure`, adds a `resource_evidence` gate, and supports optional token-protected pprof with `PROFILE=1`. `scripts/k8s-bench-sweep.sh` runs msgworker CPU/concurrency sweeps with dry-run default and automatic Helm rollback; chart assertions now total 185.
+- Test dependencies now use dedicated host ports (PostgreSQL 5433, Redis 6381, MongoDB 27018, Kafka 9093, Meilisearch 7701, OpenFGA 8081) so integration tests can run beside the demo stack; demo ports remain 5432/6380/27017/9092/7700/8080.
+- Added `make msgworker-recover`, `make alert-rules-test`, `make k8s-bench-test`, `make k8s-bench-sweep`, and a 45m `INTEGRATION_TIMEOUT`.
+- Removed all tracked raw load-test reports. `test/loadtest/reports/` is now local-only and ignored except for its README; curated results remain in `docs/benchmarks/reports/`. No new benchmark numbers were produced in this round.
+- Documented the remaining implementation limits and manual recovery boundaries in `docs/design/known-limitations.md`.
+
 ### Kubernetes HA closure (2026-12)
 
 - Helm chart now has component flags and explicit profiles: IM-only (default), IM + external Bot, full Agent platform, production HA, multi-node kind HA lab and single-node quick lab. Disabled components render no dangling Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor.

@@ -2,6 +2,8 @@
 
 > 文档索引见 [`docs/benchmarks/im-loadtest.md`](../../docs/benchmarks/im-loadtest.md) 和 [`docs/benchmarks/README.md`](../../docs/benchmarks/README.md)。本文是 harness 的完整使用说明。
 
+Raw runs are written under [`reports/`](reports/README.md), which is local-only and not committed; curated results live in [`docs/benchmarks/reports/`](../../docs/benchmarks/reports/).
+
 WebSocket load generator for Nonoka IM. It registers/logs in users over HTTP, connects them to one or more gateways, sends messages in a ring at a fixed per-user rate, and reports ACK / push / send-receipt counts and latencies.
 
 By default sends use a **smooth absolute-deadline scheduler**: each user's first send is spread across one interval using a global phase (`phase = interval * originalTokenIndex / totalUsers`) and missed ticks are skipped instead of bursted. Use `-smooth=false` only to reproduce the legacy per-user ticker for comparison.

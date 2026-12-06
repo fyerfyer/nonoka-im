@@ -137,7 +137,7 @@
 
 ## 6. 原始数据
 
-本地原始报告默认被 `.gitignore` 忽略，不提交：
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。当时写入的本地目录（`.gitignore` 忽略）：
 
 - `test/loadtest/reports/k8s-ha-drill-20261206-001806/drain/`
 - `test/loadtest/reports/k8s-ha-drill-20261206-004917/rollout/`

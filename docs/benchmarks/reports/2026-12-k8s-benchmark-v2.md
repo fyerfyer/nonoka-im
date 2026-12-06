@@ -28,7 +28,7 @@
 | 模式 | `BENCH_MODE=sustainable`；默认 `MAX_SENT_DEFICIT_PCT=5`，reconnect-storm 25% |
 | Agent | fake runtime，2 s delay；`AGENT_FAILURES_MAX=1`（吸收一次瞬时发送错误，避免把环境抖动当功能失败） |
 
-原始环境：`test/loadtest/reports/k8s-bench-20261206-124628/environment.txt`。
+原始环境：`test/loadtest/reports/k8s-bench-20261206-124628/environment.txt`（本地证据，不随仓库提交）。
 
 ## 3. 场景与结果
 
@@ -88,4 +88,4 @@ make k8s-bench ARGS="SKIP_SETUP=1"
 make k8s-bench ARGS="BENCH_MODE=stress SCENARIOS=p2p-300"
 ```
 
-原始数据：`test/loadtest/reports/k8s-bench-20261206-124628/`（本地证据，不提交）。
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。当时的目录为 `test/loadtest/reports/k8s-bench-20261206-124628/`。

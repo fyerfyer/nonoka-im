@@ -170,5 +170,5 @@ Redis 8.7% 的 CPU 占比最高，与 MsgWorker 路由（`HGetAll`、`SMembers`�
 
 - 压测工具：`test/loadtest/main.go`
 - 测试配置：`configs/loadtest/config.yaml`
-- 指标与 profile：`test/loadtest/reports/`
+- 指标与 profile：`test/loadtest/reports/`（本地证据，不随仓库提交；当前 raw run 已按仓库策略清理）
 - 测试报告：`docs/archive/performance-report-2026-06.md`

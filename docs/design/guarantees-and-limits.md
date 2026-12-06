@@ -93,7 +93,7 @@ Bot Webhook 投递是 at-least-once，顺序是 best-effort；`webhook-id` 在�
 - 不提供端到端 exactly-once，也不保证外部工具/Webhook 副作用只执行一次。
 - 不以 10k 连接、长时间 soak、Bot 大规模 fan-out 或 1000 人群 50 msg/s 为目标；这些没有当前证据。
 - 不提供多租户、cell 路由、跨集群复制或按租户隔离的容量模型。
-- **已知 lab 限制：** 2026-12-06 的并发 rollout drill 中观察到一次 kafka-go consumer 停止 fetch、Kafka lag 不再下降；重启 msgworker pod 后恢复，ACK/Mongo 持久化和可用性门禁仍通过。生产需要 lag 告警和消费者重启/自愈策略；本轮不自动重启消费者。
+- **已知限制与恢复边界：** Kafka consumer 在并发 rebalance/leader change 后可能停止 fetch。现在用 broker committed lag、fetch/processed/commit age、inflight、`commit_pending` 和失败计数配合 `NonokaMsgworker*Stalled` 告警检测；`scripts/msgworker-recover.sh`（默认 dry-run，30 分钟冷却 + 6 小时/3 次预算）提供有界的人工恢复，但**没有进程内自动重启**。commit tracker 的 rebalance pending、gateway readiness 深度、bot-worker 指标、conversation coalescer、reply reconciler、PeerBus 等限制见 [known-limitations.md](known-limitations.md)。
 
 ## 7. 如何验证这些说法
 

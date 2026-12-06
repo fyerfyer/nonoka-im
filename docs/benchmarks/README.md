@@ -10,7 +10,7 @@
 4. **warmup → measure → drain。** 使用 warmup、固定测量窗口和足够长的 cooldown，让 Kafka lag 和 receipts 归零。
 5. **负载生成器不要占服务预算。** `bin/loadtest` / `cmd/agent-load` 跑在宿主机，不要塞进 gateway/msgworker 容器；给生成器留 CPU。
 6. **抓服务端证据。** 保存 `/metrics`、Kafka consumer lag、MongoDB `serverStatus`；调优 run 还要 pprof/cgroup。`PROFILE=1 ./scripts/perf-gates.sh` 会在 Compose 上抓这些；`scripts/k8s-bench.sh` 默认抓 cAdvisor 到 `<scenario>/resources.json`，`PROFILE=1` 时再抓 gateway/msgworker CPU profile。
-7. **发布原始报告。** JSON/CSV 和短 `summary.md` 放一起；没有底层报告的手写数字不是证据。
+7. **保留本地原始证据，提交 curated 摘要。** JSON/CSV 和短 `summary.md` 留在运行机器的 `test/loadtest/reports/`，不随仓库提交；把环境、场景、gate 和解释整理成 `docs/benchmarks/reports/` 下的报告。没有底层运行记录的 hand-written 数字不是证据。
 
 多个 load-generator shard 的 latency percentile 不做统计合并：group harness 报告最大 shard p95/p99，作为保守上界。Push counter 是 per client process，只覆盖该进程自己的消息。
 
@@ -46,21 +46,21 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 | [reports/2026-12-k8s-ha-drills.md](reports/2026-12-k8s-ha-drills.md) | 1 CP + 3 workers kind lab 的 PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent 演练；应用层 HA 行为，不是生产容量。 |
 | [reports/2026-12-k8s-benchmark.md](reports/2026-12-k8s-benchmark.md) | 历史 K8s 回归 run（HPA freeze 之前）：smoke/p2p/reconnect 通过；默认 group-100 1.0 与 agent-32 0.5 超过单宿主容量；记录但不再作为当前默认口径。 |
 | [reports/2026-12-k8s-benchmark-v2.md](reports/2026-12-k8s-benchmark-v2.md) | 当前 sustainable 默认口径：HPA 冻结、`p2p-100` 100 msg/s 零 deficit、group-100 0.25、reconnect-storm、fake Agent 全部通过；明确 `p2p-300` 是 stress probe。不是生产容量。 |
-| `test/loadtest/reports/` | 原始 JSON/CSV、`summary.md`、metrics/profile snapshots。文件内嵌环境信息；比较前先读。 |
+| `test/loadtest/reports/` | 本地原始 JSON/CSV、`summary.md`、metrics/profile snapshots；不随仓库提交，见 [reports/README.md](../../test/loadtest/reports/README.md)。 |
 | [../archive/performance-report-2026-06.md](../archive/performance-report-2026-06.md) | 2026-06 单节点 baseline；已被 2026-11 报告取代，只作历史背景。 |
 | [../archive/agent-concurrency-2026-12.md](../archive/agent-concurrency-2026-12.md) | 历史 Agent queue/concurrency probe notes。 |
 
-`test/loadtest/reports/` 里较早的非结构化 JSON 是本地实验产物，不是 curated result。根目录遗留的 `*_metrics.txt` / `loadtest_*.json` 也是历史快照；需要带环境和 summary 的报告时，使用上表目录。已被污染或过期的 pprof/agent matrix 在发布清理中删除，不再作为证据引用。
+`test/loadtest/reports/` 里的原始 JSON/CSV、`summary.md`、metrics/profile 是**本地证据，不随仓库提交**；`.gitignore` 只保留该目录的 `README.md`，新 run 默认被忽略。`docs/benchmarks/reports/` 下的报告才是 curated 结果；历史报告里的 `test/loadtest/reports/...` 是当时的本地目录名，不代表仓库里仍有这些文件。
 
-已跟踪但未被当前报告引用的原始证据暂不删除，后续清理候选包括 `test/loadtest/reports/loadtest_*.json`、`test/loadtest/reports/gateway_metrics.txt`、`test/loadtest/reports/msgworker_metrics.txt`、`test/loadtest/reports/manual-*`、`test/loadtest/reports/baseline-*`、`test/loadtest/reports/cluster-final/`，以及 `test/loadtest/reports/perf-gates-20261130-155442/`、`test/loadtest/reports/perf-gates-20261201-002136/` 等较旧快照。删除前先确认没有 report 或 PR 链接引用它们，并保留至少一份可复现的 curated summary。
+新增 report 时只提交 curated Markdown，不提交原始目录；需要比较历史 run 时，先确认本机是否还保留对应证据。
 
 ## 4. 新增报告
 
-创建 `docs/benchmarks/reports/<topic>-<YYYYMM>.md`，并在 `test/loadtest/reports/<topic>-<YYYYMMDD-HHMMSS>/` 放原始数据：
+创建 `docs/benchmarks/reports/<topic>-<YYYYMM>.md`，原始 run 放在本地 `test/loadtest/reports/<topic>-<YYYYMMDD-HHMMSS>/`（不提交）：
 
 - `environment.txt` — commit、宿主、容器限制、Kafka/Mongo 设置；
 - 原始 `*.json` / `*.csv`；
-- `summary.md` — 问题、场景表、gate pass/fail、原始文件链接；
+- `summary.md` — 问题、场景表、gate pass/fail、本地原始文件路径；
 - 可选 `metrics/` 和 `profiles/`。
 
 报告开头写：
@@ -93,6 +93,8 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 - 高 throttle 不是应用回归；只有和同宿主 baseline 的 percentile/deficit 一起读才有意义。
 
 ## 原始数据
+
+原始 run 为本地证据，不随仓库提交；这里写本地目录名、关键文件和采集时间，不要放会失效的仓库内链接。
 
 ## 限制
 ```

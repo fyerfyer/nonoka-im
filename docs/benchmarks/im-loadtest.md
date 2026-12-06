@@ -45,6 +45,8 @@ bcrypt/login 很吃 CPU。先只做 setup：
   -out test/loadtest/reports/group-100u-rate1.json
 ```
 
+原始报告写入本地 `test/loadtest/reports/`，不随仓库提交；长期结果整理到 [reports/](reports/)。
+
 ## 4. 多进程 group
 
 单个进程会先 CPU/连接饱和。用 `scripts/loadtest-group.sh`：
