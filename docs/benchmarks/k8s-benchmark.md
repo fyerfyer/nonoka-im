@@ -19,21 +19,31 @@ Compose baseline 用同一套 `bin/loadtest` / `cmd/agent-load` 场景，在 `ma
 
 `scripts/k8s-bench.sh` 只驱动 kind 集群；Compose 对比可使用 `scripts/perf-gates.sh`、`scripts/loadtest-group.sh` 和已有的 Agent matrix 文档，注意保持 users/rate/duration/warmup/cooldown 一致。
 
-## 2. 场景
+## 2. 场景与模式
 
-默认集合是 `smoke,p2p-300,group-100,reconnect-storm,agent-32`；`group-1000` 和 `ack-50k` 是显式 opt-in，只有写进 `SCENARIOS` 才会跑。`SCENARIOS=all` 会跑全部 7 个场景。
+`BENCH_MODE` 决定默认负载档位：
+
+| 模式 | 默认集合 | group-100 rate | agent-32 rate | 用途 |
+| --- | --- | --: | --: | --- |
+| `sustainable`（默认） | `smoke,p2p-100,group-100,reconnect-storm,agent-32` | 0.5 msg/s | 0.1 msg/s | 可重复的部署回归；offered load 必须基本跑满 |
+| `stress` | `smoke,p2p-300,group-100,reconnect-storm,agent-32` | 1.0 msg/s | 0.5 msg/s | 容量边界探测；允许出现 saturated，但不算 pass |
+
+`SCENARIOS=all` 会跑全部 8 个场景，并自动选择 stress 档位；如果显式写了 `BENCH_MODE=sustainable SCENARIOS=all`，脚本会报错而不是悄悄把压力场景当可持续结果。`p2p-300`、`group-1000`、`ack-50k` 是 stress-only：在 sustainable 模式下必须显式设置 `BENCH_MODE=stress` 才能运行。`p2p-300` 是压力探针，不是默认回归场景。
 
 | 场景 | 用户 | rate/user | 窗口 | shards | 客户端 | 用途 |
 | --- | --: | --: | --- | --: | --- | --- |
 | `smoke` | 20 | 0.5 msg/s | 20s | 1 | raw p2p | 最短的 auth/connect/persist 冒烟 |
-| `p2p-300` | 300 | 1 msg/s | 60s | 1 | SDK p2p | 公开 SDK 路径的 P2P ring |
-| `group-100` | 100 | 1 msg/s | 60s | 1 | raw group | 100 人群 fan-out / ACK |
-| `group-1000` | 1000 | 0.05 msg/s | 60s | 4 | raw group | 1000 人群、约 50 msg/s 入站 |
-| `ack-50k` | 1000 | 0.05 msg/s | 60s | 8 | raw group + `-auto-ack` | 约 50k notify ACK/s 的 receipt/control lane |
-| `reconnect-storm` | 100 | 1 msg/s | 60s | 1 | SDK p2p | 每 10s 强制 10 个用户重连 |
-| `agent-32` | 32 | 0.5 msg/s | 60s | 1 | `cmd/agent-load` | fake runtime 的 Agent 端到端 run/reply |
+| `p2p-100` | 100 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | sustainable 默认的公开 SDK P2P ring |
+| `p2p-300` | 300 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | stress-only：300 msg/s 的 SDK P2P 探针 |
+| `group-100` | 100 | 0.5 / 1.0 msg/s | 60s | 1 | raw group | 100 人群 fan-out / ACK；stress 用 1.0 |
+| `group-1000` | 1000 | 0.05 msg/s | 60s | 4 | raw group | stress-only：1000 人群、约 50 msg/s 入站 |
+| `ack-50k` | 1000 | 0.05 msg/s | 60s | 8 | raw group + `-auto-ack` | stress-only：约 50k notify ACK/s 的 receipt/control lane |
+| `reconnect-storm` | 100 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | 每 10s 强制 10 个用户重连；允许 25% deficit |
+| `agent-32` | 32 | 0.1 / 0.5 msg/s | 60s | 1 | `cmd/agent-load` | fake runtime 的 Agent 端到端 run/reply |
 
-环境变量可覆盖所有选中场景的 `USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`；`SHARDS` 和 `AUTO_ACK` 只作用于 group 场景。覆盖后仍会校验 `users >= shards`、rate > 0 等约束。Agent setup 默认 `AGENT_HOT_AGENTS=0`（每用户一个 Agent），避免共享 Agent 的 run quota 影响测量；需要 hot shared-agent 路径时显式覆盖。
+SDK p2p 场景默认加 `-sdk-pipeline -sdk-inflight 32`，避免 SDK 发送端退化成“一次只发一条”的 closed-loop，从而把 offered load 卡在 generator 侧。可用 `SDK_PIPELINE=0` 关闭，或用 `SDK_INFLIGHT=<n>` 改并发上限；JSON 报告的 `sdk_pipeline` / `sdk_inflight` 记录实际使用的值（非 SDK 或未启用 pipeline 时为 `false` / `0`）。`-sdk-inflight 0` 仍表示按 rate 自动推导，并只对自动值保留 16 的上限。
+
+环境变量可覆盖所有选中场景的 `USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`；`SHARDS` 和 `AUTO_ACK` 只作用于 group 场景。覆盖后仍会校验 `users >= shards`、rate > 0、deficit 阈值在 0–100 等约束。Agent setup 默认 `AGENT_HOT_AGENTS=0`（每用户一个 Agent），避免共享 Agent 的 run quota 影响测量；需要 hot shared-agent 路径时显式覆盖。
 
 ## 3. Gate
 
@@ -41,6 +51,7 @@ Compose baseline 用同一套 `bin/loadtest` / `cmd/agent-load` 场景，在 `ma
 | --- | --- |
 | load generator / report | 进程 exit 0 且写出合法 JSON |
 | sends completed | `total_sent > 0`（Agent 为 `sent > 0`） |
+| offered load delivered | `expected_sends`、`total_sent` 和 `sent_deficit_pct` 满足 deficit 阈值；sustainable 超限为 fail，stress 超限为 saturated |
 | publish ACK ratio | `total_acked / total_sent >= ACK_RATIO_MIN`（默认 99%） |
 | client failures | `send + connect + auth`（Agent 为 `send_errors + connect_errors`）不超过 `FAILURES_MAX`（默认 0） |
 | reconnects positive | 仅 `reconnect-storm`，`reconnects > 0` |
@@ -53,7 +64,14 @@ Compose baseline 用同一套 `bin/loadtest` / `cmd/agent-load` 场景，在 `ma
 | component metrics | gateway/msgworker（Agent 场景再加 agent-worker）before+after `/metrics` 都存在 |
 | kubectl top | before+after `kubectl top pods/nodes` 都成功 |
 
-Kafka、MongoDB、PostgreSQL 或 metrics-server 不可用时，对应 gate 标记为 **skip**，并写明原因。**skip 不是 pass**：只要没有 fail 但存在 skip，整体状态是 `incomplete`，脚本 exit 2。Exit code：0 全部 gate pass；1 有 fail 或场景无法运行；2 无 fail 但有 skip。
+### 3.1 Deficit 与饱和语义
+
+`offered_load_delivered` 用 `expected_sends`（scheduler 在 measured window 内应产生的发送数）和 `total_sent`（实际完成的发送）计算 deficit；aggregate 报告里的 `sent_deficit_pct` 会作为辅助证据写入 gate detail，但 gate 以两列原始计数重新计算，避免旧报告字段缺失或不一致时误判。默认 `MAX_SENT_DEFICIT_PCT=5`；`reconnect-storm` 会主动断开连接，默认放宽到 25%。显式设置 `MAX_SENT_DEFICIT_PCT` 后对所有场景生效。Agent 场景没有 `expected_sends`，不套用该 gate，仍由 `agent_terminal_accounting` / `agent_queue_idle` / duplicate-reply gate 负责。
+
+- **sustainable**：deficit > 阈值是 `fail`。ACK 了实际发出的消息不代表跑满了 offered load，所以 3922/18000 这类结果不会被判 pass。
+- **stress**：deficit > 阈值时 gate 记为 `saturated`，场景状态也是 `saturated`。saturated 不是 pass：脚本 exit 2，整体 summary 会单列饱和场景和 gate detail。只有 deficit 在阈值内，stress 场景才可能 pass。
+
+Kafka、MongoDB、PostgreSQL 或 metrics-server 不可用时，对应 gate 标记为 **skip**，并写明原因。**skip 不是 pass**：只要没有 fail 但存在 skip，整体状态是 `incomplete`，脚本 exit 2。`saturated` 同样不是 pass，也走 exit 2。Exit code：0 全部 gate pass；1 有 fail 或场景无法运行；2 无 fail 但有 skip 或 saturated。
 
 ## 4. 运行
 
@@ -67,26 +85,30 @@ Kafka、MongoDB、PostgreSQL 或 metrics-server 不可用时，对应 gate 标�
 # 创建 HA lab
 make k8s-up
 
-# 默认场景（smoke + p2p + group-100 + reconnect + agent）
+# 默认 sustainable 场景（smoke + p2p-100 + group-100@0.5 + reconnect + agent@0.1）
 make k8s-bench
 
-# 只跑一个场景
-make k8s-bench ARGS="SCENARIOS=p2p-300"
+# 压力探针：p2p-300（显式 stress）
+make k8s-bench ARGS="BENCH_MODE=stress SCENARIOS=p2p-300"
 
-# opt-in 的大场景
-make k8s-bench ARGS="SCENARIOS=group-1000,ack-50k"
+# stress 的 opt-in 大场景
+make k8s-bench ARGS="BENCH_MODE=stress SCENARIOS=group-1000,ack-50k"
+
+# 全部场景（自动选择 stress 档位；结果不是可持续回归）
+make k8s-bench ARGS="SCENARIOS=all"
 
 # 复用 token/group/agent state，不重新注册
 make k8s-bench ARGS="SKIP_SETUP=1"
 
 # 先看计划，不碰集群、不构建
 DRY_RUN=1 ./scripts/k8s-bench.sh
+DRY_RUN=1 BENCH_MODE=stress ./scripts/k8s-bench.sh
 
 # 清理
 make k8s-down
 ```
 
-`make k8s-bench` 会把 `ARGS` 原样传给脚本。直接调用时同样支持 `SCENARIOS`、`USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`、`SHARDS`、`MIN_NODES`、`BUILD=0`、`OUT_DIR` 等环境变量。完整列表见脚本头部 `--help`。
+`make k8s-bench` 会把 `ARGS` 原样传给脚本。直接调用时同样支持 `BENCH_MODE`、`SCENARIOS`、`MAX_SENT_DEFICIT_PCT`、`SDK_PIPELINE`、`SDK_INFLIGHT`、`USERS`、`RATE`、`DURATION`、`WARMUP`、`COOLDOWN`、`SHARDS`、`MIN_NODES`、`BUILD=0`、`OUT_DIR` 等环境变量。完整列表见脚本头部 `--help`。
 
 单节点快速 lab 可以用 `make k8s-kind-up`，但 benchmark 默认要求 4 个 Ready 节点；仅当明确只做功能冒烟时设置 `MIN_NODES=1`，并在报告里标注这不是 HA lab 结果。
 
@@ -109,11 +131,13 @@ setup/                           token / group / agent setup 日志
 <scenario>/kafka/                group describe、state/lag、DLQ offsets
 ```
 
+`summary.md` 的场景表包含 Offered / Sent / Deficit %，stress 饱和场景会额外列出 `saturated` gate detail。SDK 报告里的 `sdk_pipeline` / `sdk_inflight` 记录 generator 是否启用 pipelined 发送以及每用户并发上限；它们为 false/0 时，SDK 路径仍是 closed-loop，不能把 sent 当作 generator 不受限的证据。
+
 原始目录是本地证据，按仓库约定不提交（通常由 `.gitignore` 忽略）；需要长期保留的结果应整理成 curated report，而不是直接提交整个 `k8s-bench-*` 目录。
 
 ## 6. 新增 curated report
 
-1. 先完成一次真实运行。`summary.json` 有 `fail` 时不要隐藏；先判断是应用回归还是 lab 容量上限，并在报告里给出独立复跑或可持续速率证据。只有 `incomplete` 时逐条说明哪些 gate skipped、为什么。
+1. 先完成一次真实运行。`summary.json` 有 `fail`、`saturated` 或 `incomplete` 时都不要隐藏：`fail` 先判断是应用回归还是 lab 容量上限；`saturated` 表示 stress 下 offered load 没跑满，应写成容量边界而不是通过结果；`incomplete` 逐条说明哪些 gate skipped、为什么。
 2. 复制 `docs/benchmarks/reports/2026-12-k8s-benchmark.md` 模板，改成实际日期和 topic。
 3. 从运行目录摘录 **同一份** 环境、场景表、gate 和 percentile，附上原始目录/commit；不要手写未出现在报告里的数字。
 4. 在 [README.md](README.md) 的报告索引中登记，并写明 kind 单宿主限制。
