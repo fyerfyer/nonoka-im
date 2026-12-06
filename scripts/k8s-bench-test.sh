@@ -162,31 +162,98 @@ else
   pass "DRY_RUN=1 never invokes kubectl/docker"
 fi
 assert_contains "default plan includes smoke" "$OUT" "smoke"
-assert_contains "default plan includes p2p-300" "$OUT" "p2p-300"
+assert_contains "default plan includes p2p-100" "$OUT" "p2p-100"
+assert_not_contains "default plan excludes stress-only p2p-300" "$OUT" "p2p-300"
 assert_contains "default plan includes group-100" "$OUT" "group-100"
 assert_contains "default plan includes reconnect-storm" "$OUT" "reconnect-storm"
 assert_contains "default plan includes agent-32" "$OUT" "agent-32"
 assert_not_contains "default plan excludes opt-in group-1000" "$OUT" "group-1000"
 assert_not_contains "default plan excludes opt-in ack-50k" "$OUT" "ack-50k"
+assert_contains "default plan is sustainable" "$OUT" "BENCH_MODE=sustainable"
+assert_matches "sustainable group-100 defaults to rate 0.5" "$OUT" \
+  'group-100 +kind=group +mode=raw +users=100 +rate=0\.5'
+assert_matches "sustainable agent-32 defaults to rate 0.1" "$OUT" \
+  'agent-32 +kind=agent +mode=agent +users=32 +rate=0\.1'
+assert_matches "sustainable p2p-100 uses the SDK" "$OUT" \
+  'p2p-100 +kind=p2p +mode=sdk'
+assert_matches "default deficit gate is 5% except reconnect-storm" "$OUT" \
+  'smoke +kind=p2p +mode=raw.*deficit_max=5%'
+assert_matches "reconnect-storm allows a 25% deficit" "$OUT" \
+  'reconnect-storm +kind=reconnect +mode=sdk.*deficit_max=25%'
+assert_contains "default plan enables SDK pipeline" "$OUT" "SDK_PIPELINE=1 SDK_INFLIGHT=32"
 assert_matches "default OUT_DIR uses test/loadtest/reports/k8s-bench-<timestamp>" "$OUT" \
   'test/loadtest/reports/k8s-bench-[0-9]{8}-[0-9]{6}'
+
+run_bench stress-default env DRY_RUN=1 BENCH_MODE=stress "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "BENCH_MODE=stress default dry run exits 0" "$OUT" "$ERR"
+else
+  failed "BENCH_MODE=stress default dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_contains "stress default plan is stress" "$OUT" "BENCH_MODE=stress"
+assert_contains "stress default plan includes p2p-300" "$OUT" "p2p-300"
+assert_not_contains "stress default plan excludes p2p-100" "$OUT" "p2p-100"
+assert_matches "stress group-100 defaults to rate 1.0" "$OUT" \
+  'group-100 +kind=group +mode=raw +users=100 +rate=1'
+assert_matches "stress agent-32 defaults to rate 0.5" "$OUT" \
+  'agent-32 +kind=agent +mode=agent +users=32 +rate=0\.5'
+
+run_bench sdk-off env DRY_RUN=1 SDK_PIPELINE=0 SDK_INFLIGHT=8 "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "SDK_PIPELINE=0/SDK_INFLIGHT=8 dry run exits 0" "$OUT" "$ERR"
+else
+  failed "SDK_PIPELINE=0/SDK_INFLIGHT=8 dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_contains "SDK flags are overridable in the plan" "$OUT" "SDK_PIPELINE=0 SDK_INFLIGHT=8"
+
+run_bench deficit-override env DRY_RUN=1 MAX_SENT_DEFICIT_PCT=10 "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "MAX_SENT_DEFICIT_PCT=10 dry run exits 0" "$OUT" "$ERR"
+else
+  failed "MAX_SENT_DEFICIT_PCT=10 dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_contains "explicit deficit threshold is applied to every scenario" "$OUT" \
+  "10% for every scenario (explicit override)"
+assert_matches "reconnect-storm follows the explicit deficit override" "$OUT" \
+  'reconnect-storm .*deficit_max=10%'
 
 # ---------------------------------------------------------------------------
 # 3. Scenario selection and parsing
 # ---------------------------------------------------------------------------
-run_bench p2p env DRY_RUN=1 SCENARIOS=p2p-300 "$BENCH"
+run_bench p2p env DRY_RUN=1 BENCH_MODE=stress SCENARIOS=p2p-300 "$BENCH"
 OUT="$LAST_OUT"
 ERR="$LAST_ERR"
 if (( LAST_RC == 0 )); then
-  assert_success "SCENARIOS=p2p-300 dry run exits 0" "$OUT" "$ERR"
+  assert_success "BENCH_MODE=stress SCENARIOS=p2p-300 dry run exits 0" "$OUT" "$ERR"
 else
-  failed "SCENARIOS=p2p-300 dry run exits 0" "rc=$LAST_RC
+  failed "BENCH_MODE=stress SCENARIOS=p2p-300 dry run exits 0" "rc=$LAST_RC
 $(cat "$ERR")"
 fi
 assert_contains "SCENARIOS=p2p-300 includes p2p-300" "$OUT" "p2p-300"
 assert_not_contains "SCENARIOS=p2p-300 excludes smoke" "$OUT" "smoke"
 
-run_bench spaced env DRY_RUN=1 SCENARIOS='smoke, p2p-300' "$BENCH"
+run_bench p2p100 env DRY_RUN=1 SCENARIOS=p2p-100 "$BENCH"
+OUT="$LAST_OUT"
+ERR="$LAST_ERR"
+if (( LAST_RC == 0 )); then
+  assert_success "SCENARIOS=p2p-100 dry run exits 0" "$OUT" "$ERR"
+else
+  failed "SCENARIOS=p2p-100 dry run exits 0" "rc=$LAST_RC
+$(cat "$ERR")"
+fi
+assert_matches "p2p-100 plan uses SDK pipeline defaults" "$OUT" \
+  'p2p-100 +kind=p2p +mode=sdk +users=100 +rate=1 .*deficit_max=5%'
+
+run_bench spaced env DRY_RUN=1 SCENARIOS='smoke, p2p-100' "$BENCH"
 OUT="$LAST_OUT"
 ERR="$LAST_ERR"
 if (( LAST_RC == 0 )); then
@@ -196,7 +263,7 @@ else
 $(cat "$ERR")"
 fi
 assert_contains "spaced list includes smoke" "$OUT" "smoke"
-assert_contains "spaced list includes p2p-300" "$OUT" "p2p-300"
+assert_contains "spaced list includes p2p-100" "$OUT" "p2p-100"
 
 run_bench all env DRY_RUN=1 SCENARIOS=all "$BENCH"
 OUT="$LAST_OUT"
@@ -207,6 +274,7 @@ else
   failed "SCENARIOS=all dry run exits 0" "rc=$LAST_RC
 $(cat "$ERR")"
 fi
+assert_contains "SCENARIOS=all auto-selects the stress profile" "$OUT" "BENCH_MODE=stress"
 # Group mode must explicitly pass the WebSocket endpoint; -base-url only covers
 # HTTP login/setup, and the raw client otherwise defaults to localhost:8000.
 if awk '/^run_group_scenario\(\)/,/^}/' "$BENCH" | grep -F -- '-gateways "$WS_URL"' >/dev/null; then
@@ -215,11 +283,11 @@ else
   failed "group scenario passes -gateways"
 fi
 
-for scenario in smoke p2p-300 group-100 group-1000 ack-50k reconnect-storm agent-32; do
+for scenario in smoke p2p-100 p2p-300 group-100 group-1000 ack-50k reconnect-storm agent-32; do
   assert_contains "SCENARIOS=all includes $scenario" "$OUT" "$scenario"
 done
 
-run_bench optin env DRY_RUN=1 SCENARIOS=group-1000,ack-50k "$BENCH"
+run_bench optin env DRY_RUN=1 BENCH_MODE=stress SCENARIOS=group-1000,ack-50k "$BENCH"
 OUT="$LAST_OUT"
 ERR="$LAST_ERR"
 if (( LAST_RC == 0 )); then
@@ -231,7 +299,7 @@ fi
 assert_contains "opt-in list includes group-1000" "$OUT" "group-1000"
 assert_contains "opt-in list includes ack-50k" "$OUT" "ack-50k"
 
-run_bench make-args "$BENCH" DRY_RUN=1 SCENARIOS=p2p-300
+run_bench make-args "$BENCH" DRY_RUN=1 BENCH_MODE=stress SCENARIOS=p2p-300
 OUT="$LAST_OUT"
 ERR="$LAST_ERR"
 if (( LAST_RC == 0 )); then
@@ -245,6 +313,83 @@ assert_not_contains "Makefile-style args do not include smoke" "$OUT" "smoke"
 
 run_bench bogus env DRY_RUN=1 SCENARIOS=bogus "$BENCH"
 assert_failure "unknown scenario fails" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" "unknown scenario 'bogus'"
+
+run_bench sustainable-stress-probe env DRY_RUN=1 SCENARIOS=p2p-300 "$BENCH"
+assert_failure "stress-only scenario requires BENCH_MODE=stress" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "p2p-300 is a stress probe; set BENCH_MODE=stress"
+
+run_bench all-conflict env DRY_RUN=1 BENCH_MODE=sustainable SCENARIOS=all "$BENCH"
+assert_failure "SCENARIOS=all rejects an explicit sustainable mode" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "SCENARIOS=all includes stress-only scenarios"
+
+# The deficit gate must be real code: dry runs cannot exercise a load report,
+# so assert the gate and its saturated (exit 2) branch are present.
+assert_contains "k8s-bench.sh defines the offered_load_delivered gate" "$BENCH" \
+  "offered_load_delivered"
+assert_contains "k8s-bench.sh reports stress saturation" "$BENCH" '"saturated"'
+if awk '/^run_sdk_scenario\(\)/,/^}/' "$BENCH" | grep -F -- '-sdk-pipeline' >/dev/null; then
+  pass "SDK scenarios pass -sdk-pipeline"
+else
+  failed "SDK scenarios pass -sdk-pipeline"
+fi
+if awk '/^run_sdk_scenario\(\)/,/^}/' "$BENCH" | grep -F -- '-sdk-inflight' >/dev/null; then
+  pass "SDK scenarios pass -sdk-inflight"
+else
+  failed "SDK scenarios pass -sdk-inflight"
+fi
+
+# Exercise the real gate function (extracted from the script) with synthetic
+# reports. This proves the pass/fail/saturated status transitions, not just
+# that the gate name exists.
+GATE_HARNESS="$TMP_DIR/gate-harness.sh"
+{
+  echo '#!/usr/bin/env bash'
+  echo 'set -euo pipefail'
+  sed -n '/^is_uint()/p' "$BENCH"
+  sed -n '/^is_number()/p' "$BENCH"
+  echo 'BENCH_GATE_NAMES=(); BENCH_GATE_STATUSES=(); BENCH_GATE_DETAILS=()'
+  echo 'add_gate() { BENCH_GATE_NAMES+=("$1"); BENCH_GATE_STATUSES+=("$2"); BENCH_GATE_DETAILS+=("$3"); }'
+  sed -n '/^evaluate_offered_load_gate()/,/^}/p' "$BENCH"
+  cat <<'EOF'
+run_case() {
+  local mode="$1" max="$2" expected="$3" sent="$4" file
+  BENCH_MODE="$mode"
+  SC_DEFICIT_PCT="$max"
+  SCENARIO_NAME="gate-harness"
+  BENCH_GATE_NAMES=(); BENCH_GATE_STATUSES=(); BENCH_GATE_DETAILS=()
+  file="$(mktemp "${TMPDIR:-/tmp}/nonoka-gate-case.XXXXXX")"
+  printf '{"expected_sends":%s,"total_sent":%s}\n' "$expected" "$sent" >"$file"
+  evaluate_offered_load_gate "$file"
+  printf '%s %s %s %s\n' "$mode" "$expected" "$sent" "${BENCH_GATE_STATUSES[0]}"
+  rm -f "$file"
+}
+run_case sustainable 5 1000 960
+run_case sustainable 5 1000 900
+run_case stress 5 1000 900
+run_case stress 5 1000 960
+run_case sustainable 5 0 0
+EOF
+} >"$GATE_HARNESS"
+set +e
+bash "$GATE_HARNESS" >"$TMP_DIR/gate.out" 2>"$TMP_DIR/gate.err"
+GATE_RC=$?
+set -e
+if (( GATE_RC == 0 )); then
+  pass "deficit gate harness runs"
+else
+  failed "deficit gate harness runs" "rc=$GATE_RC
+$(cat "$TMP_DIR/gate.err")"
+fi
+assert_contains "deficit gate passes a 4% sustainable deficit" "$TMP_DIR/gate.out" \
+  "sustainable 1000 960 pass"
+assert_contains "deficit gate fails a 10% sustainable deficit" "$TMP_DIR/gate.out" \
+  "sustainable 1000 900 fail"
+assert_contains "deficit gate marks a 10% stress deficit saturated" "$TMP_DIR/gate.out" \
+  "stress 1000 900 saturated"
+assert_contains "deficit gate still passes a 4% stress deficit" "$TMP_DIR/gate.out" \
+  "stress 1000 960 pass"
+assert_contains "deficit gate skips when expected_sends is zero" "$TMP_DIR/gate.out" \
+  "sustainable 0 0 skip"
 
 # ---------------------------------------------------------------------------
 # 4. Required environment and validation
@@ -266,6 +411,22 @@ assert_failure "invalid AUTO_ACK fails" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" "AUTO
 
 run_bench bad-shards env DRY_RUN=1 SCENARIOS=group-100 SHARDS=200 "$BENCH"
 assert_failure "group shards greater than users fails" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" "must be >= shards"
+
+run_bench bad-mode env DRY_RUN=1 BENCH_MODE=fast "$BENCH"
+assert_failure "invalid BENCH_MODE fails" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "BENCH_MODE must be sustainable or stress"
+
+run_bench bad-deficit env DRY_RUN=1 MAX_SENT_DEFICIT_PCT=101 "$BENCH"
+assert_failure "MAX_SENT_DEFICIT_PCT above 100 fails" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "MAX_SENT_DEFICIT_PCT must be between 0 and 100"
+
+run_bench bad-sdk-pipeline env DRY_RUN=1 SDK_PIPELINE=2 "$BENCH"
+assert_failure "SDK_PIPELINE must be 0/1" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "SDK_PIPELINE must be 0 or 1"
+
+run_bench bad-sdk-inflight env DRY_RUN=1 SDK_INFLIGHT=-1 "$BENCH"
+assert_failure "SDK_INFLIGHT must be non-negative" "$LAST_RC" "$LAST_OUT" "$LAST_ERR" \
+  "SDK_INFLIGHT must be a non-negative integer"
 
 # ---------------------------------------------------------------------------
 # 5. Overrides and paths
@@ -322,6 +483,10 @@ $(cat "$ERR")"
 fi
 assert_contains "--help prints usage" "$OUT" "Usage:"
 assert_contains "--help documents DRY_RUN" "$OUT" "DRY_RUN=1"
+assert_contains "--help documents BENCH_MODE" "$OUT" "BENCH_MODE"
+assert_contains "--help documents MAX_SENT_DEFICIT_PCT" "$OUT" "MAX_SENT_DEFICIT_PCT"
+assert_contains "--help documents SDK_PIPELINE" "$OUT" "SDK_PIPELINE"
+assert_contains "--help documents saturation exit semantics" "$OUT" "saturated"
 
 # ---------------------------------------------------------------------------
 # Result

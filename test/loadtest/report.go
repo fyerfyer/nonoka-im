@@ -44,6 +44,8 @@ type summary struct {
 	ShardIndex        int             `json:"shard_index"`
 	ShardCount        int             `json:"shard_count"`
 	Smooth            bool            `json:"smooth"`
+	SDKPipeline       bool            `json:"sdk_pipeline"`
+	SDKInflight       int             `json:"sdk_inflight"`
 	PushCountingScope string          `json:"push_counting_scope"`
 	DurationSec       float64         `json:"duration_sec"`
 	MsgRatePerUser    float64         `json:"msg_rate_per_user"`
@@ -84,6 +86,11 @@ func newSummary(activeUsers, totalUsers, assignedUsers int, reconnects, authFail
 	if sched.Expected > 0 {
 		deficitPct = round(float64(deficit) / float64(sched.Expected) * 100)
 	}
+	pipeline := sdkPipelineActive()
+	inflight := 0
+	if pipeline {
+		inflight = effectiveSDKInflight(*sdkInflight, *msgRate)
+	}
 	return summary{
 		Users:             activeUsers,
 		ActiveUsers:       activeUsers,
@@ -92,6 +99,8 @@ func newSummary(activeUsers, totalUsers, assignedUsers int, reconnects, authFail
 		ShardIndex:        *shardIndex,
 		ShardCount:        *shardCount,
 		Smooth:            *smooth,
+		SDKPipeline:       pipeline,
+		SDKInflight:       inflight,
 		PushCountingScope: pushCountingScope,
 		DurationSec:       duration.Seconds(),
 		MsgRatePerUser:    *msgRate,
@@ -187,6 +196,9 @@ func printReport(r summary) {
 		fmt.Printf("Cooldown:            %.1fs (counters below read after drain)\n", r.CooldownSec)
 	}
 	fmt.Printf("Scheduler:           smooth=%t skipped_ticks=%d\n", r.Smooth, r.SkippedTicks)
+	if *mode == "sdk" {
+		fmt.Printf("SDK pipeline:        %t inflight_per_user=%d\n", r.SDKPipeline, r.SDKInflight)
+	}
 	fmt.Printf("Sends scheduled:     %d (deficit %d, %.2f%%)\n",
 		r.ExpectedSends, r.SentDeficit, r.SentDeficitPct)
 	fmt.Printf("Messages sent:       %d\n", r.TotalSent)
