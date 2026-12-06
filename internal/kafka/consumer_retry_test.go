@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/transient"
 )
 
 type captureDLQWriter struct {
@@ -144,6 +146,43 @@ func TestPoisonFailureIsClassifiedSeparately(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(m.KafkaDLQTotal.WithLabelValues(DLQClassPoison)); got != 1 {
 		t.Fatalf("poison DLQ metric = %v, want 1", got)
+	}
+}
+
+func TestTransientFailureDoesNotConsumePoisonBudget(t *testing.T) {
+	var calls int
+	consumer := newRetryTestConsumer(func(context.Context, []byte, []byte, map[string]string) error {
+		calls++
+		if calls <= 2 {
+			// A replica-set stepdown is marked transient by the storage adapter
+			// and must be retried as infrastructure, not treated as evidence
+			// that the payload itself is poison.
+			return fmt.Errorf("mongo stepdown: %w", transient.ErrTransient)
+		}
+		return errors.New("invalid payload")
+	}, &captureDLQWriter{}, nil)
+	// No retries for poison: if the transient failures had consumed the poison
+	// budget the message would already be in the DLQ, and the final poison
+	// failure would be recorded as transient.
+	consumer.maxRetries = 0
+
+	msg := kafka.Message{Topic: "im-messages", Partition: 2, Offset: 11, Key: []byte("grp_3"), Value: []byte("bad")}
+	if !consumer.handleMessage(context.Background(), msg) {
+		t.Fatal("handleMessage = false, want true after DLQ write")
+	}
+	if calls != 3 {
+		t.Fatalf("handler calls = %d, want 3", calls)
+	}
+	msgs := consumer.dlqWriter.(*captureDLQWriter).messages()
+	if len(msgs) != 1 {
+		t.Fatalf("DLQ messages = %d, want 1", len(msgs))
+	}
+	headers := headersToMap(msgs[0].Headers)
+	if headers[DLQClassHeader] != DLQClassPoison {
+		t.Fatalf("dlq class = %q, want %q", headers[DLQClassHeader], DLQClassPoison)
+	}
+	if headers[RetryCountHeader] != "0" {
+		t.Fatalf("retry count = %q, want 0 (poison budget untouched)", headers[RetryCountHeader])
 	}
 }
 

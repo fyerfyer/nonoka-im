@@ -6,6 +6,8 @@ package domain
 import (
 	"errors"
 	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/transient"
 )
 
 var (
@@ -37,7 +39,9 @@ var (
 	// ErrTransient marks an infrastructure failure that may succeed on retry.
 	// Persistence adapters wrap DB/network errors with it so the run executor
 	// does not mistake a temporary outage for a permanent configuration error.
-	ErrTransient = errors.New("transient infrastructure error")
+	// It aliases the shared sentinel so infrastructure adapters (Kafka, data)
+	// can classify these failures without importing the agent domain.
+	ErrTransient = transient.ErrTransient
 	// ErrSideEffectCommitted marks a run that already executed a write tool.
 	// Such a run must not be retried automatically because the external side
 	// effect cannot be undone safely.

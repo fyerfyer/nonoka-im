@@ -45,7 +45,7 @@ func (s *Store) AllocateRange(ctx context.Context, topic string, size int, floor
 			break
 		}
 		if !IsDuplicateError(err) {
-			return 0, 0, fmt.Errorf("allocate topic seq range: %w", err)
+			return 0, 0, markTransient(fmt.Errorf("allocate topic seq range: %w", err))
 		}
 		// First-message bursts for a new topic make concurrent upserts pay a
 		// duplicate-key race. Back off briefly and retry; the pipeline itself is
@@ -57,7 +57,7 @@ func (s *Store) AllocateRange(ctx context.Context, topic string, size int, floor
 		}
 	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("allocate topic seq range: %w", err)
+		return 0, 0, markTransient(fmt.Errorf("allocate topic seq range: %w", err))
 	}
 	if row.MaxSeq < uint64(size) {
 		return 0, 0, fmt.Errorf("topic seq allocator returned invalid max %d for size %d", row.MaxSeq, size)

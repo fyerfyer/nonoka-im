@@ -362,7 +362,7 @@ func (s *Store) CountUnreadMessages(ctx context.Context, userID int64, topic str
 	s.incMongoOp(collection, "count")
 	count, err := s.collection(collection).CountDocuments(ctx, filter)
 	if err != nil {
-		return 0, fmt.Errorf("count unread messages: %w", err)
+		return 0, markTransient(fmt.Errorf("count unread messages: %w", err))
 	}
 	if count > int64(^uint32(0)>>1) {
 		return int32(^uint32(0) >> 1), nil
@@ -391,7 +391,7 @@ func (s *Store) GetTopicMaxSeq(ctx context.Context, topic string) (uint64, error
 	).Decode(&row)
 	var actual uint64
 	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
-		return 0, fmt.Errorf("get topic max seq from %s: %w", collection, err)
+		return 0, markTransient(fmt.Errorf("get topic max seq from %s: %w", collection, err))
 	}
 	if err == nil {
 		actual = row.TopicSeq
@@ -402,7 +402,7 @@ func (s *Store) GetTopicMaxSeq(ctx context.Context, topic string) (uint64, error
 	var backup topicSeqBackupRow
 	berr := s.collection(CollectionTopicSeqs).FindOne(ctx, bson.M{"topic": topic}).Decode(&backup)
 	if berr != nil && !errors.Is(berr, mongo.ErrNoDocuments) {
-		return 0, fmt.Errorf("get topic seq backup: %w", berr)
+		return 0, markTransient(fmt.Errorf("get topic seq backup: %w", berr))
 	}
 	if berr == nil && backup.MaxSeq > actual {
 		actual = backup.MaxSeq
@@ -413,7 +413,7 @@ func (s *Store) GetTopicMaxSeq(ctx context.Context, topic string) (uint64, error
 func (s *Store) GetOfflineMessages(ctx context.Context, userID int64, topic string, lastSeq uint64, limit int) ([]domain.InboxMessage, error) {
 	rows, err := s.getOfflineMessages(ctx, userID, topic, lastSeq, limit)
 	if err != nil {
-		return nil, err
+		return nil, markTransient(err)
 	}
 	out := make([]domain.InboxMessage, 0, len(rows))
 	for _, row := range rows {
@@ -427,7 +427,7 @@ func (s *Store) GetOfflineMessages(ctx context.Context, userID int64, topic stri
 func (s *Store) GetGroupMessages(ctx context.Context, topic string, lastSeq uint64, limit int) ([]domain.Message, error) {
 	rows, err := s.getGroupMessages(ctx, topic, lastSeq, limit)
 	if err != nil {
-		return nil, err
+		return nil, markTransient(err)
 	}
 	out := make([]domain.Message, 0, len(rows))
 	for _, row := range rows {
@@ -441,7 +441,7 @@ func (s *Store) GetGroupMessages(ctx context.Context, topic string, lastSeq uint
 func (s *Store) GetHistoryMessages(ctx context.Context, userID int64, topic string, endSeq uint64, limit int) ([]domain.InboxMessage, bool, error) {
 	rows, hasMore, err := s.getHistoryMessages(ctx, userID, topic, endSeq, limit)
 	if err != nil {
-		return nil, false, err
+		return nil, false, markTransient(err)
 	}
 	out := make([]domain.InboxMessage, 0, len(rows))
 	for _, row := range rows {
@@ -455,7 +455,7 @@ func (s *Store) GetHistoryMessages(ctx context.Context, userID int64, topic stri
 func (s *Store) GetRecentMessages(ctx context.Context, userID int64, topic string, limit int) ([]domain.InboxMessage, error) {
 	rows, err := s.getRecentMessages(ctx, userID, topic, limit)
 	if err != nil {
-		return nil, err
+		return nil, markTransient(err)
 	}
 	out := make([]domain.InboxMessage, 0, len(rows))
 	for _, row := range rows {
@@ -469,7 +469,7 @@ func (s *Store) GetRecentMessages(ctx context.Context, userID int64, topic strin
 func (s *Store) GetMessageForUser(ctx context.Context, userID int64, topic string, msgID int64) (domain.InboxMessage, error) {
 	row, err := s.getMessageForUser(ctx, userID, topic, msgID)
 	if err != nil {
-		return domain.InboxMessage{}, err
+		return domain.InboxMessage{}, markTransient(err)
 	}
 	return toDomainInbox(row), nil
 }
@@ -498,7 +498,7 @@ func (s *Store) GetMessageForUserBySeq(ctx context.Context, userID int64, topic 
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return domain.InboxMessage{}, domain.ErrNotFound
 		}
-		return domain.InboxMessage{}, fmt.Errorf("load message by seq: %w", err)
+		return domain.InboxMessage{}, markTransient(fmt.Errorf("load message by seq: %w", err))
 	}
 	return toDomainInbox(&row), nil
 }
@@ -521,7 +521,7 @@ func (s *Store) GetMessageByClientID(ctx context.Context, userID int64, topic, c
 			return domain.InboxMessage{}, domain.ErrNotFound
 		}
 		if err != nil {
-			return domain.InboxMessage{}, fmt.Errorf("find message by client id: %w", err)
+			return domain.InboxMessage{}, markTransient(fmt.Errorf("find message by client id: %w", err))
 		}
 		return toDomainInbox(&row), nil
 	case domain.TopicTypeGroup:
@@ -534,7 +534,7 @@ func (s *Store) GetMessageByClientID(ctx context.Context, userID int64, topic, c
 			return domain.InboxMessage{}, domain.ErrNotFound
 		}
 		if err != nil {
-			return domain.InboxMessage{}, fmt.Errorf("find group message by client id: %w", err)
+			return domain.InboxMessage{}, markTransient(fmt.Errorf("find group message by client id: %w", err))
 		}
 		return domain.InboxMessage{Message: toDomainMessage(&row), UserID: userID}, nil
 	default:
@@ -545,7 +545,7 @@ func (s *Store) GetMessageByClientID(ctx context.Context, userID int64, topic, c
 func (s *Store) GetMentionMessages(ctx context.Context, userID int64, topic string, lastSeq uint64, limit int) ([]domain.MentionMessage, error) {
 	rows, err := s.getMentionMessages(ctx, userID, topic, lastSeq, limit)
 	if err != nil {
-		return nil, err
+		return nil, markTransient(err)
 	}
 	out := make([]domain.MentionMessage, 0, len(rows))
 	for _, row := range rows {
