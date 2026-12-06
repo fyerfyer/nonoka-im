@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/go-kratos/kratos/v2/log"
@@ -47,7 +49,7 @@ func NewProbeServer(name, addr string, metrics http.Handler, ready func(context.
 		_, _ = w.Write([]byte("ready"))
 	})
 	if metrics != nil {
-		mux.Handle("/metrics", metrics)
+		mux.Handle("/metrics", protectMetrics(metrics))
 	}
 	// Job workers expose the same CPU/heap profile endpoints as the gateway
 	// on their internal probe port.
@@ -81,4 +83,23 @@ func (s *ProbeServer) Stop(ctx context.Context) error {
 		return nil
 	}
 	return s.server.Shutdown(ctx)
+}
+
+// protectMetrics applies OBSERVABILITY_METRICS_TOKEN to job probe servers
+// (msgworker/agent-worker/bot-worker). The gateway wires the same check into
+// its HTTP server. Health and readiness probes stay unauthenticated so the
+// kubelet never needs the token.
+func protectMetrics(handler http.Handler) http.Handler {
+	token := strings.TrimSpace(os.Getenv("OBSERVABILITY_METRICS_TOKEN"))
+	if token == "" {
+		return handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !pprofTokenMatches(r, token) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
 }

@@ -110,6 +110,10 @@ func main() {
 		fmt.Println("-msg-rate must be > 0")
 		os.Exit(2)
 	}
+	if *sdkInflight < 0 {
+		fmt.Println("-sdk-inflight must be >= 0")
+		os.Exit(2)
+	}
 	if *shardCount < 1 {
 		fmt.Println("-shard-count must be >= 1")
 		os.Exit(2)

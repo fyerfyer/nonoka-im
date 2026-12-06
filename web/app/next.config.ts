@@ -1,12 +1,15 @@
 import type { NextConfig } from "next";
 
+import { normalizeGatewayOrigin } from "./lib/gateway-url";
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
 const isDev = process.env.NODE_ENV !== "production";
 
 // connect-src must cover both the HTTP API and its WebSocket gateway. The
-// gateway URL is normally derived from the same host; custom deployments that
-// dispatch to a different origin need to list it in NEXT_PUBLIC_API_BASE_URL.
+// gateway URL is normally derived from the same host; custom deployments with
+// dispatch.gateways must list their HTTP/WS origins in
+// NEXT_PUBLIC_GATEWAY_ORIGINS (comma-separated).
 function apiOrigins(): { http: string; ws: string } {
   try {
     const url = new URL(API_BASE_URL);
@@ -21,7 +24,12 @@ function apiOrigins(): { http: string; ws: string } {
 }
 
 const origins = apiOrigins();
-const connectSrc = ["'self'", origins.http, origins.ws]
+const gatewayOrigins = (process.env.NEXT_PUBLIC_GATEWAY_ORIGINS || "")
+  .split(",")
+  .flatMap(normalizeGatewayOrigin);
+const connectSrc = Array.from(
+  new Set(["'self'", origins.http, origins.ws, ...gatewayOrigins])
+)
   .filter(Boolean)
   .join(" ");
 
@@ -46,6 +54,9 @@ const csp = [
 const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
+  // Keep local development working when the app is opened through either
+  // localhost or 127.0.0.1; Next blocks cross-origin dev/HMR resources.
+  allowedDevOrigins: ["localhost", "127.0.0.1"],
   async headers() {
     return [
       {

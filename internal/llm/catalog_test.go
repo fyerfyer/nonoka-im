@@ -206,6 +206,27 @@ func TestResolveForRunMissingKey(t *testing.T) {
 	}
 }
 
+func TestResolveForRunAllowsMissingKeyForFakeRuntime(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store, allowAuthorizer{}, StaticKeyResolver{}, Config{
+		AllowedKeyRefs:  []string{"MISSING_KEY"},
+		AllowMissingKey: true,
+	})
+	id := uint64(1)
+	store.models[id] = domain.Model{
+		ID: id, ModelKey: "m", Provider: "p", BaseURL: "https://example.com/v1",
+		KeyRef: "MISSING_KEY", MaxTokensField: domain.MaxTokensFieldMaxTokens,
+		Enabled: true, Curated: true,
+	}
+	endpoint, err := svc.ResolveForRun(context.Background(), 1, int64(id))
+	if err != nil {
+		t.Fatalf("resolve with missing key allowed: %v", err)
+	}
+	if endpoint.APIKey != "" {
+		t.Fatalf("fake-runtime endpoint API key = %q, want empty", endpoint.APIKey)
+	}
+}
+
 func TestProbeOpenAICompatibleProvider(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-test" {

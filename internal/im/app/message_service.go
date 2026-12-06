@@ -219,6 +219,16 @@ func mapAuthzError(authorizer TopicAuthorizer, err error) error {
 	return fmt.Errorf("%w: %v", ErrTopicDenied, err)
 }
 
+// observeIdempotencyConflict counts a storage-level client_msg_id conflict.
+// Batch writes are deliberately not counted here: the consumer falls back to
+// the per-message path, which counts the conflict exactly once when the
+// single-message Save* call reports it.
+func (s *MessageService) observeIdempotencyConflict(err error) {
+	if err != nil && s.Metrics != nil && errors.Is(err, domain.ErrIdempotencyConflict) {
+		s.Metrics.IncIdempotencyConflict()
+	}
+}
+
 // HandleIncoming persists one message consumed from Kafka and returns the
 // delivery task for the async push pipeline.
 func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) (HandleResult, error) {
@@ -271,15 +281,18 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 	case domain.TopicTypeP2P:
 		recipients, duplicate, err = s.Writer.SaveP2P(ctx, &in, outbox)
 		if err != nil {
+			s.observeIdempotencyConflict(err)
 			return HandleResult{}, fmt.Errorf("save p2p message: %w", err)
 		}
 	case domain.TopicTypeGroup:
 		duplicate, err = s.Writer.SaveGroup(ctx, &in, outbox)
 		if err != nil {
+			s.observeIdempotencyConflict(err)
 			return HandleResult{}, fmt.Errorf("save group message: %w", err)
 		}
 		if len(in.MentionedUserIDs) > 0 {
 			if err := s.Writer.SaveMentionInbox(ctx, &in, in.MentionedUserIDs); err != nil {
+				s.observeIdempotencyConflict(err)
 				return HandleResult{}, fmt.Errorf("save mention inbox: %w", err)
 			}
 		}
@@ -290,6 +303,7 @@ func (s *MessageService) HandleIncoming(ctx context.Context, in domain.Message) 
 	case domain.TopicTypeSystem:
 		recipients, duplicate, err = s.Writer.SaveSystem(ctx, &in)
 		if err != nil {
+			s.observeIdempotencyConflict(err)
 			return HandleResult{}, fmt.Errorf("save system message: %w", err)
 		}
 	default:

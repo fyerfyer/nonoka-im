@@ -51,9 +51,12 @@ egress:
 {{- end -}}
 
 {{- if .Values.networkPolicy.enabled }}
+{{- $ingressNamespace := default .Release.Namespace .Values.networkPolicy.ingressNamespace -}}
 {{- $appNamespace := default .Release.Namespace .Values.networkPolicy.egress.appNamespace -}}
 {{- $ingressSelector := .Values.networkPolicy.ingressController.podSelector -}}
 {{- $monitoringSelector := .Values.networkPolicy.monitoring.podSelector -}}
+
+{{- if .Values.gateway.enabled }}
 {{- $gatewaySelector := include "nonoka.selectorLabels" (dict "root" $ "component" "gateway") | fromYaml -}}
 {{- $gatewayLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "gateway") | fromYaml) }}
 ---
@@ -81,7 +84,16 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressController.namespace | quote }}
           podSelector:
-            {{- toYaml $ingressSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $ingressSelector) | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.gateway.ports.http }}
+    {{- else if and (or (eq .Values.gateway.service.type "NodePort") (eq .Values.gateway.service.type "LoadBalancer")) .Values.networkPolicy.gatewayPublicCIDRs }}
+    - from:
+        {{- range .Values.networkPolicy.gatewayPublicCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: {{ .Values.gateway.ports.http }}
@@ -89,7 +101,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+              kubernetes.io/metadata.name: {{ $ingressNamespace | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.gateway.ports.http }}
@@ -100,12 +112,15 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
-          port: {{ .Values.gateway.ports.metrics }}
+          port: {{ .Values.gateway.ports.http }}
+    {{- include "nonoka.networkPolicyProbeIngress" (dict "root" $ "ports" (list .Values.gateway.ports.http)) | nindent 4 }}
   {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+{{- end }}
 
+{{- if .Values.msgworker.enabled }}
 {{- $msgworkerSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "msgworker") | fromYaml -}}
 {{- $msgworkerLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "msgworker") | fromYaml) }}
 ---
@@ -130,7 +145,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+              kubernetes.io/metadata.name: {{ $ingressNamespace | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.msgworker.ports.metrics }}
@@ -139,12 +154,15 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.msgworker.ports.metrics }}
+    {{- include "nonoka.networkPolicyProbeIngress" (dict "root" $ "ports" (list .Values.msgworker.ports.metrics)) | nindent 4 }}
   {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+{{- end }}
 
+{{- if .Values.agentWorker.enabled }}
 {{- $agentSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "agent-worker") | fromYaml -}}
 {{- $agentLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "agent-worker") | fromYaml) }}
 ---
@@ -169,7 +187,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+              kubernetes.io/metadata.name: {{ $ingressNamespace | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.agentWorker.ports.health }}
@@ -180,14 +198,17 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.agentWorker.ports.health }}
         - protocol: TCP
           port: {{ .Values.agentWorker.ports.metrics }}
+    {{- include "nonoka.networkPolicyProbeIngress" (dict "root" $ "ports" (list .Values.agentWorker.ports.health .Values.agentWorker.ports.metrics)) | nindent 4 }}
   {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+{{- end }}
 
+{{- if .Values.botWorker.enabled }}
 {{- $botSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "bot-worker") | fromYaml -}}
 {{- $botLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "bot-worker") | fromYaml) }}
 ---
@@ -212,7 +233,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+              kubernetes.io/metadata.name: {{ $ingressNamespace | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.botWorker.ports.health }}
@@ -223,11 +244,67 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoring.namespace | quote }}
           podSelector:
-            {{- toYaml $monitoringSelector | nindent 12 }}
+            {{- include "nonoka.labelSelector" (dict "selector" $monitoringSelector) | nindent 12 }}
       ports:
         - protocol: TCP
           port: {{ .Values.botWorker.ports.health }}
         - protocol: TCP
           port: {{ .Values.botWorker.ports.metrics }}
+    {{- include "nonoka.networkPolicyProbeIngress" (dict "root" $ "ports" (list .Values.botWorker.ports.health .Values.botWorker.ports.metrics)) | nindent 4 }}
   {{- include "nonoka.networkPolicyEgress" . | nindent 2 }}
+{{- end }}
+
+{{- if and (include "nonoka.anyComponentEnabled" .) .Values.migration.enabled }}
+{{- $migrateSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "migrate") | fromYaml -}}
+{{- $migrateLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "migrate") | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nonoka.componentName" (dict "root" $ "component" "migrate") }}
+  labels:
+    {{- toYaml $migrateLabels | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $migrateSelector | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    {{- if .Values.networkPolicy.egress.allowAllEgress }}
+    - {}
+    {{- else }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.egress.dnsNamespace | quote }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $appNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- if .Values.networkPolicy.egress.dataCIDRs }}
+    - to:
+        {{- range .Values.networkPolicy.egress.dataCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+    {{- end }}
+{{- end }}
+
 {{- end }}

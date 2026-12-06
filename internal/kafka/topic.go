@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 )
@@ -60,6 +61,15 @@ func EnsureTopicAtLeast(ctx context.Context, brokers []string, spec TopicSpec) e
 	return ensureTopic(ctx, brokers, spec, ensureAtLeast)
 }
 
+const (
+	// A topic created by a concurrent replica can take a few metadata
+	// propagation cycles before this broker sees it. Retry the lookup instead
+	// of turning a normal multi-replica startup race into a fatal error.
+	topicCreateRetryAttempts = 8
+	topicCreateRetryBase     = 200 * time.Millisecond
+	topicCreateRetryMax      = 2 * time.Second
+)
+
 func ensureTopic(ctx context.Context, brokers []string, spec TopicSpec, mode topicEnsureMode) error {
 	if len(brokers) == 0 || spec.Topic == "" {
 		return fmt.Errorf("brokers and topic are required")
@@ -67,11 +77,7 @@ func ensureTopic(ctx context.Context, brokers []string, spec TopicSpec, mode top
 	spec = normalizeTopicSpec(spec)
 	client, addr := newTopicClient(brokers)
 
-	// The second pass resolves a CreateTopics race: another worker may have
-	// created the topic between our metadata check and the create request.
-	// Re-reading lets the mode-specific policy (exact validation or safe
-	// growth) still apply to the winner's topic.
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < topicCreateRetryAttempts; attempt++ {
 		meta, exists, err := lookupTopic(ctx, client, addr, spec.Topic)
 		if err != nil {
 			return err
@@ -85,6 +91,21 @@ func ensureTopic(ctx context.Context, brokers []string, spec TopicSpec, mode top
 		}
 		if created {
 			return nil
+		}
+		// Another replica owns the create. Wait for its metadata to
+		// propagate, then re-read so the mode-specific shape policy still
+		// applies to the winner's topic.
+		if attempt == topicCreateRetryAttempts-1 {
+			break
+		}
+		delay := topicCreateRetryBase << min(attempt, 4)
+		if delay > topicCreateRetryMax {
+			delay = topicCreateRetryMax
+		}
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	return fmt.Errorf("topic %s is still missing after concurrent create", spec.Topic)

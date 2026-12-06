@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,5 +138,60 @@ func TestHandleAuthFailsClosedWhenSessionStoreIsUnavailable(t *testing.T) {
 	h.handleAuth(context.Background(), c, authPacket(1, testJWT(t, "secret", 1), "dev-1"))
 	if c.State() != ConnStateClosed {
 		t.Fatalf("state = %v, want closed when the session route cannot be written", c.State())
+	}
+}
+
+// closeOnSetSessionClient closes the connection while the SetSession Lua
+// script is in flight, simulating an auth timeout or peer close that lands
+// between the connection auth and the Redis route write.
+type closeOnSetSessionClient struct {
+	redis.UniversalClient
+	conn *Connection
+	once sync.Once
+}
+
+func (c *closeOnSetSessionClient) Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd {
+	if strings.Contains(script, "redis.call('set'") {
+		c.once.Do(func() { c.conn.Close() })
+	}
+	return c.UniversalClient.Eval(ctx, script, keys, args...)
+}
+
+func TestHandleAuthRemovesSessionRouteWhenConnectionClosesDuringSetSession(t *testing.T) {
+	mr := miniredis.RunT(t)
+	base := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = base.Close() })
+
+	logger := log.NewStdLogger(io.Discard)
+	m := metrics.NewMetrics()
+	manager := NewManager(logger, m)
+	c := NewConnection(nil, "close-during-set", 0, 0, func(closed *Connection) {
+		manager.Remove(closed)
+	})
+	sessions := NewSessionManager(&closeOnSetSessionClient{
+		UniversalClient: base,
+		conn:            c,
+	}, "gateway-a")
+	h := NewHandler(manager, sessions, nil, nil, []byte("secret"),
+		HeartbeatConfig{Interval: 30 * time.Second, Timeout: 90 * time.Second}, logger, m)
+	h.SetMaxDevicesPerUser(0)
+
+	h.handleAuth(context.Background(), c, authPacket(1, testJWT(t, "secret", 1), "dev-1"))
+
+	if c.State() != ConnStateClosed {
+		t.Fatalf("state = %v, want closed connection", c.State())
+	}
+	devices, err := sessions.GetDevices(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("GetDevices: %v", err)
+	}
+	if len(devices) != 0 {
+		t.Fatalf("device routes = %v, want none for a closed connection", devices)
+	}
+	if _, err := sessions.GetSession(context.Background(), 1); err != redis.Nil {
+		t.Fatalf("GetSession err = %v, want redis.Nil (route removed)", err)
+	}
+	if got := manager.Count(); got != 0 {
+		t.Fatalf("manager connections = %d, want 0", got)
 	}
 }

@@ -159,7 +159,7 @@ Kafka uses a 1 GiB heap. Actual idle usage is much lower, but Kafka and MongoDB 
 
 ## Measured results (2026-11-28)
 
-Production durability: MongoDB `majority` + journal, Kafka `acks=all`, `async=false`. Reports are in `test/loadtest/reports/cluster-final/`.
+Production durability: MongoDB `majority` + journal, Kafka `acks=all`, `async=false`. 原始 run 为本地证据，不随仓库提交；当时的目录为 `test/loadtest/reports/cluster-final/`，curated 结果见 [2026-11-im-baseline.md](../../docs/benchmarks/reports/2026-11-im-baseline.md)。
 
 | Scenario                            | Offered | ACK P99 | Push P99 | Delivery                         |
 | ----------------------------------- | ------: | ------: | -------: | -------------------------------- |

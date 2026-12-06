@@ -26,6 +26,7 @@ import (
 	"github.com/fyerfyer/nonoka-im/internal/logging"
 	messagingkafka "github.com/fyerfyer/nonoka-im/internal/messaging/kafka"
 	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/fyerfyer/nonoka-im/internal/metrics/dbpool"
 	"github.com/fyerfyer/nonoka-im/internal/realtime"
 	"github.com/fyerfyer/nonoka-im/internal/server"
 
@@ -112,6 +113,9 @@ func main() {
 	mongoDB := mongoClient.Database(bc.Data.Mongodb.Database)
 
 	m := metrics.NewMetrics()
+	if sqlDB, err := dataLayer.DB().DB(); err == nil {
+		_ = dbpool.RegisterPoolMetrics(m.Registry(), sqlDB, "msgworker")
+	}
 	storage := mongostore.NewStore(mongoDB, logger, m)
 	if bc.Data.Mongodb.WriteConcern != "" {
 		storage.SetWriteConcern(bc.Data.Mongodb.WriteConcern)
@@ -340,18 +344,6 @@ func main() {
 		// SetBatchHandler treats values below 2 as disabled.
 		consumer.SetBatchHandler(worker.HandleBatch, int(bc.Msgworker.GetGroupBatchSize()))
 	}
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				m.SetKafkaLag(consumer.Lag())
-			}
-		}
-	}()
 	var dlqReplayer *kafkax.DLQReplayer
 	if bc.Data.Kafka.GetDlqReplayEnabled() {
 		dlqReplayer = kafkax.NewDLQReplayer(kafkax.DLQReplayerConfig{
@@ -361,6 +353,7 @@ func main() {
 			ParkTopic:   bc.Data.Kafka.GetDlqParkTopic(),
 			MaxReplays:  int(bc.Data.Kafka.GetDlqMaxReplays()),
 			Interval:    durationOrZeroKafka(bc.Data.Kafka.DlqReplayInterval),
+			ReadTimeout: durationOrZeroKafka(bc.Data.Kafka.GetReadTimeout()),
 			Metrics:     m,
 		}, logger)
 	}
@@ -520,6 +513,9 @@ func kafkaConsumerConfig(kc *conf.Data_Kafka) kafkax.ConsumerConfig {
 	}
 	if kc.GetMaxWait() != nil {
 		cfg.MaxWait = kc.GetMaxWait().AsDuration()
+	}
+	if kc.GetReadTimeout() != nil {
+		cfg.ReadTimeout = kc.GetReadTimeout().AsDuration()
 	}
 	if kc.GetCommitInterval() != nil {
 		cfg.CommitInterval = kc.GetCommitInterval().AsDuration()

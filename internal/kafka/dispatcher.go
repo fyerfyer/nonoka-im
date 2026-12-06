@@ -33,6 +33,7 @@ type keyedDispatcher struct {
 	// for a hot topic while preserving per-topic order.
 	batchHandler func(context.Context, []kafka.Message) bool
 	batchSize    int
+	onStart      func(kafka.Message)
 	onDone       func(kafka.Message, bool)
 	log          *log.Helper
 	ctx          context.Context
@@ -133,6 +134,10 @@ func (d *keyedDispatcher) dispatch(ctx context.Context, msg kafka.Message) bool 
 	d.inflight.Add(1)
 	d.mu.Unlock()
 
+	if d.onStart != nil {
+		d.onStart(msg)
+	}
+
 	if toReady {
 		// Capacity is maxInflight and each busy mailbox contributes at most one
 		// entry, so this send normally cannot block. The stop branch protects a
@@ -144,6 +149,9 @@ func (d *keyedDispatcher) dispatch(ctx context.Context, msg kafka.Message) bool 
 			// the budget so drain does not wait for an unowned mailbox.
 			<-d.slots
 			d.inflight.Done()
+			if d.onDone != nil {
+				d.onDone(msg, false)
+			}
 			return false
 		}
 	}

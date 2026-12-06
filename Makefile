@@ -12,6 +12,10 @@ TEST_OPENFGA_TOKEN := OPENFGA_API_TOKEN=nonoka-openfga-test-key
 # barrier, so --wait now covers every long-running dependency.
 TEST_DEPS_WAIT_TIMEOUT ?= 300
 
+# Full integration suite budget. The suite shares one host with kind/Compose
+# labs and can exceed 30m on a loaded developer machine without a code failure.
+INTEGRATION_TIMEOUT ?= 45m
+
 ifeq ($(GOHOSTOS), windows)
 	#the `find.exe` is different from `find` in bash/shell.
 	#to see https://docs.microsoft.com/en-us/windows-server/administration/windows-commands/find.
@@ -146,6 +150,16 @@ test-bots:
 test-sdk-import:
 	@./scripts/sdk-import-smoke.sh
 
+.PHONY: msgworker-recover
+# bounded msgworker stall recovery; dry-run by default (ARGS="--execute" to run)
+msgworker-recover:
+	@./scripts/msgworker-recover.sh $(ARGS)
+
+.PHONY: alert-rules-test
+# parse and assert deploy/observability/alerts.yml (python3 + PyYAML)
+alert-rules-test:
+	@./scripts/alert-rules-test.sh
+
 .PHONY: test-sdk
 # run SDK unit + end-to-end tests
 test-sdk:
@@ -185,7 +199,7 @@ test: test-deps-up
 	@echo "\n========================================"
 	@echo "=== Running Full Integration Suite    ==="
 	@echo "========================================"
-	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout 30m; \
+	@$(TEST_OPENFGA_TOKEN) go test -p 1 ./test/integration/... ./test/loadtest/... -count=1 -timeout $(INTEGRATION_TIMEOUT); \
 	status=$$?; $(MAKE) test-deps-down; exit $$status
 
 .PHONY: loadtest
@@ -228,35 +242,33 @@ compose-config:
 K8S_CHART ?= deploy/helm/nonoka-im
 HELM ?= helm
 
-.PHONY: k8s-lint
-# lint/render the Helm chart with default, HA and kind values (requires helm)
-k8s-lint:
-	@command -v $(HELM) >/dev/null 2>&1 || { echo "$(HELM) not found in PATH; install Helm v3 first"; exit 1; }
-	@test -f $(K8S_CHART)/Chart.yaml || { echo "Helm chart not found at $(K8S_CHART); merge the k8s-helm change first"; exit 1; }
-	@test -f $(K8S_CHART)/values-ha.yaml || { echo "$(K8S_CHART)/values-ha.yaml is missing"; exit 1; }
-	@test -f $(K8S_CHART)/values-kind.yaml || { echo "$(K8S_CHART)/values-kind.yaml is missing"; exit 1; }
-	@echo "==> helm lint $(K8S_CHART) (defaults)"
-	@$(HELM) lint $(K8S_CHART)
-	@echo "==> helm lint $(K8S_CHART) (values-ha.yaml)"
-	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-ha.yaml
-	@echo "==> helm lint $(K8S_CHART) (values-kind.yaml)"
-	@$(HELM) lint $(K8S_CHART) -f $(K8S_CHART)/values-kind.yaml
-	@echo "==> helm template (defaults)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka >/dev/null
-	@echo "==> helm template (values-ha.yaml)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-ha.yaml >/dev/null
-	@echo "==> helm template (values-kind.yaml)"
-	@$(HELM) template nonoka $(K8S_CHART) --namespace nonoka -f $(K8S_CHART)/values-kind.yaml >/dev/null
+.PHONY: k8s-lint k8s-chart-test
+# lint/render every Helm profile plus component/HA/NetworkPolicy edge cases
+k8s-lint: k8s-chart-test
+
+# chart assertion tests (requires helm; no cluster or Docker needed)
+k8s-chart-test:
+	@K8S_CHART=$(K8S_CHART) HELM=$(HELM) ./scripts/k8s-chart-test.sh
+
+.PHONY: k8s-up
+# create the multi-node kind HA lab (Calico/metrics-server/Traefik + app)
+k8s-up:
+	@./scripts/k8s-up.sh $(ARGS)
+
+.PHONY: k8s-down
+# delete the HA lab (ARGS="--keep-cluster" or "--keep-namespace")
+k8s-down:
+	@./scripts/k8s-down.sh $(ARGS)
 
 .PHONY: k8s-kind-up
 # build/load the image and install the Helm chart on a single-node kind lab
 k8s-kind-up:
-	@./scripts/k8s-kind-up.sh
+	@MODE=single ./scripts/k8s-up.sh $(ARGS)
 
 .PHONY: k8s-kind-down
-# uninstall the kind lab (ARGS="--keep-cluster" or "--keep-namespace")
+# uninstall the single-node kind lab (kept as an alias for older docs)
 k8s-kind-down:
-	@./scripts/k8s-kind-down.sh $(ARGS)
+	@./scripts/k8s-down.sh $(ARGS)
 
 .PHONY: k8s-fault-gateway
 # kill one gateway pod under SDK load and gate reconnects/ACK/Mongo persistence
@@ -267,6 +279,75 @@ k8s-fault-gateway:
 # kill one msgworker pod under load and gate Kafka lag, Mongo persistence and DLQ
 k8s-fault-msgworker:
 	@./scripts/k8s-fault.sh msgworker $(ARGS)
+
+.PHONY: k8s-fault-agent
+# agent D1 graceful + D2 SIGKILL under agent load; gate drains/retries/replies
+k8s-fault-agent:
+	@./scripts/k8s-fault.sh agent $(ARGS)
+
+.PHONY: k8s-drill-pdb
+# Eviction API drill: first gateway eviction allowed, second denied by PDB
+k8s-drill-pdb:
+	@./scripts/k8s-ha-drill.sh pdb
+
+.PHONY: k8s-drill-drain
+# drain a worker node under SDK load and gate PDB/evictions/ACK/Mongo/Kafka
+k8s-drill-drain:
+	@./scripts/k8s-ha-drill.sh drain
+
+.PHONY: k8s-drill-rollout
+# rolling restart gateway/msgworker/agent under load; unavailableReplicas must stay 0
+k8s-drill-rollout:
+	@./scripts/k8s-ha-drill.sh rollout
+
+.PHONY: k8s-drill-hpa
+# drive gateway/msgworker HPA scale-up and require one-at-a-time scale-down
+k8s-drill-hpa:
+	@./scripts/k8s-ha-drill.sh hpa
+
+.PHONY: k8s-drill-ingress
+# roll Traefik under load through the Ingress and require reconnects + ACK
+k8s-drill-ingress:
+	@./scripts/k8s-ha-drill.sh ingress
+
+.PHONY: k8s-drill-netpol
+# verify allowed/denied NetworkPolicy paths with netshoot clients
+k8s-drill-netpol:
+	@./scripts/k8s-ha-drill.sh netpol
+
+.PHONY: k8s-drill-topology
+# assert max pod skew <= 1 across app nodes
+k8s-drill-topology:
+	@./scripts/k8s-ha-drill.sh topology
+
+.PHONY: k8s-ha-drill
+# run every HA drill (pdb/drain/rollout/hpa/ingress/netpol/topology/agent)
+k8s-ha-drill:
+	@./scripts/k8s-ha-drill.sh all $(ARGS)
+
+.PHONY: k8s-bench
+# run the K8s benchmark scenarios (implemented by scripts/k8s-bench.sh)
+k8s-bench:
+	@./scripts/k8s-bench.sh $(ARGS)
+
+.PHONY: k8s-bench-test
+# cluster-free self-test for scripts/k8s-bench.sh
+k8s-bench-test:
+	@./scripts/k8s-bench-test.sh
+
+.PHONY: k8s-bench-sweep
+# msgworker CPU/concurrency sweep; dry-run by default (ARGS="DRY_RUN=0" to run)
+k8s-bench-sweep:
+	@./scripts/k8s-bench-sweep.sh $(ARGS)
+
+.PHONY: k8s-plan k8s-plan-test
+# validate a node/replica/PDB/topology plan and print the Helm command
+k8s-plan:
+	@./scripts/k8s-plan.sh $(ARGS)
+
+# cluster-free self-test for scripts/k8s-plan.sh
+k8s-plan-test:
+	@./scripts/k8s-plan-test.sh
 
 
 .PHONY: demo

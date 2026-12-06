@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -70,6 +71,74 @@ func TestCloseWaitsForInflightTimeoutSender(t *testing.T) {
 	if got := b.Used(); got != 0 {
 		t.Fatalf("budget used=%d want 0 after close", got)
 	}
+}
+
+func TestWriteLoopHoldsBudgetUntilWriteCompletes(t *testing.T) {
+	b := newQueueBudget(1024)
+	c := newBudgetTestConnection(t, b)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	c.writeFn = func([]byte) error {
+		startOnce.Do(func() { close(started) })
+		<-release
+		return nil
+	}
+	go c.writeLoop()
+
+	payload := []byte("payload")
+	if err := c.SendRawBytes(payload); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeLoop did not start writing")
+	}
+	if got, want := b.Used(), int64(len(payload)); got != want {
+		t.Fatalf("budget used=%d while write blocked, want %d", got, want)
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for b.Used() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := b.Used(); got != 0 {
+		t.Fatalf("budget used=%d after write completed, want 0", got)
+	}
+}
+
+func TestSlowWriterCannotExceedProcessBudget(t *testing.T) {
+	payload := []byte("0123456789")
+	b := newQueueBudget(int64(len(payload)))
+	c := newBudgetTestConnection(t, b)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	c.writeFn = func([]byte) error {
+		startOnce.Do(func() { close(started) })
+		<-release
+		return nil
+	}
+	go c.writeLoop()
+
+	if err := c.SendRawBytes(payload); err != nil {
+		t.Fatalf("send first frame: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeLoop did not start writing")
+	}
+
+	// The first frame is no longer queued but is still blocked in
+	// WriteMessage, so it must keep its budget reservation. A second frame
+	// would exceed the process budget and must be rejected.
+	if err := c.SendRawBytes([]byte("x")); err != ErrSendChannelFull {
+		t.Fatalf("second send err=%v, want ErrSendChannelFull", err)
+	}
+	close(release)
 }
 
 func TestQueueBudgetReserveAndRelease(t *testing.T) {

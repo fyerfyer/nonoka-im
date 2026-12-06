@@ -4,7 +4,7 @@
 
 > 这些 Compose 拓扑是开发 / lab 参考，不是生产编排。生产应把同样的拓扑翻译成 Kubernetes、Nomad 或云托管服务。
 
-Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgworker/agent-worker/bot-worker 和迁移 Job，不包含任何数据库或 Kafka。kind app-HA lab、PDB/HPA/Ingress、连接排空和故障演练见 [kubernetes.md](kubernetes.md)。
+Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgworker/agent-worker/bot-worker 和迁移 Job，不包含任何数据库或 Kafka。chart 提供 IM-only / IM+Bot / Full 的 single 与 HA profile；组件选择、依赖/Secret 和 IM-only API 范围见 [deployment-matrix.md](deployment-matrix.md)，kind HA lab、PDB/HPA/Ingress、连接排空和多节点故障演练见 [kubernetes.md](kubernetes.md)。
 
 ## 1. 拓扑
 
@@ -14,7 +14,7 @@ Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgwor
 | `make demo-scale` | nginx → 2 gateways、N msgworkers、可选 agent replicas、3 节点 Mongo RS | nginx `:18000`、gateways `:8001`/`:8002`、web `:3001` | `configs/config.scale.yaml`、`agent-worker.yaml`、`bot-worker.yaml` |
 | `make demo-perf` | 2 gateways + N msgworkers 的 lean 栈；不启动 web/agent/bot/search/Jaeger | nginx `:18000`、gateways `:8001`/`:8002` | `configs/config.perf.yaml` |
 | `make demo-cluster` | Redis Cluster benchmark 拓扑 | nginx `:18000`、gateways `:8001`/`:8002` | `configs/config.cluster.yaml` |
-| `make test-deps-up` | 集成测试依赖：PostgreSQL、Redis、MongoDB、Kafka、Meilisearch、OpenFGA | 5433 / 6380 / 27018 / 9092 / 7700 / 8081 | `deploy/compose/test.yml` |
+| `make test-deps-up` | 集成测试依赖：PostgreSQL、Redis、MongoDB、Kafka、Meilisearch、OpenFGA | 5433 / 6381 / 27018 / 9093 / 7701 / 8081 | `deploy/compose/test.yml` |
 
 ```bash
 make demo
@@ -91,11 +91,11 @@ docker run --rm -p 8000:8000 -p 9002:9002 \
 
 ## 6. 多 Gateway
 
-1. 每个节点 `node_id` 唯一（默认 hostname）。
-2. 配置 `dispatch.gateways` 静态列表，或依赖 Redis 心跳自动发现。
+1. 每个节点 `node_id` 唯一（默认 hostname，或 `-node-id`/`GATEWAY_NODE_ID`）。
+2. Redis 心跳是主发现路径；`dispatch.gateways` 静态列表是 Redis 无 alive node 时的 fallback，不再只是“二选一”。
 3. 动态 node id 必须提供自己的 `GATEWAY_WS_ADDR` / `GATEWAY_GRPC_ADDR`；缺失时启动失败，避免静默广告 gateway-1 的地址。
-4. 前端调用 `/v1/dispatch/gateway` 获取应连接的 gateway。
-5. MsgWorker 配置 `GATEWAY_GRPC_ADDR` 指向可用 gateway gRPC 地址。
+4. 前端/SDK 调用 `/v1/dispatch/gateway` 获取 `gatewayUrl` + 去重后的 `gatewayUrls`；SDK 和 Web 客户端会在候选列表内轮换。
+5. MsgWorker 配置 `GATEWAY_GRPC_ADDR` 指向可用 gateway gRPC 地址；生产用 headless Service/per-pod 地址，不要把会话路由假设成 ClusterIP 负载均衡。
 6. 所有 gateway 共享 `INTERNAL_PUSH_TOKEN`；PushService fail closed。
 
 ## 7. 水平扩展
@@ -131,7 +131,11 @@ docker run --rm -p 8000:8000 -p 9002:9002 \
 
 ```bash
 make compose-config
-make k8s-lint
+make k8s-lint            # chart 断言 + 所有 profile 的 lint/template
+make k8s-chart-test      # 只跑 chart 断言，不需要集群
+./scripts/k8s-plan-test.sh
+make k8s-up              # 多节点 kind HA lab（需要 Docker）
+make k8s-ha-drill        # PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills
 docker compose -f docker-compose.scale.yml config --quiet
 docker compose -f docker-compose.scale.yml --profile pgbouncer config --quiet
 docker compose -f deploy/compose/mongo-sharded.yml config --quiet

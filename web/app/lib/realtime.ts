@@ -3,6 +3,7 @@ import { dispatchApi, refreshAuth, forceReLogin } from "@/lib/api";
 import type { RunCitation, RunEvent } from "@/lib/api/agents";
 import { generateClientMsgId } from "@/lib/uuid";
 import { idString } from "@/lib/ids";
+import { mergeGatewayUrls, rotateGatewayUrls } from "@/lib/gateway-url";
 
 const { Packet, Command, AgentRunEventType, BotStreamEventType } = api.im.v1;
 
@@ -158,6 +159,8 @@ export class RealtimeClient extends EventTarget {
   private heartbeatTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private gatewayURLs: string[] = [];
+  private gatewayCursor = 0;
   private closed = false;
   private didTokenRefresh = false;
   private authResolver: (() => void) | null = null;
@@ -178,92 +181,156 @@ export class RealtimeClient extends EventTarget {
     this.token = token;
     this.closed = false;
     this.didTokenRefresh = false;
+    this.gatewayCursor = 0;
     return this.doConnect();
   }
 
   private async doConnect(): Promise<void> {
     if (this.closed) return;
 
+    this.userId = this.extractUserId(this.token!);
     try {
-      this.userId = this.extractUserId(this.token!);
-      const { gatewayUrl } = await dispatchApi.getGateway(this.userId);
-      const url = gatewayUrl || this.inferGatewayUrl();
-
-      return new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(url);
-        ws.binaryType = "arraybuffer";
-        this.ws = ws;
-
-        const onOpen = () => {
-          this.dispatch("connected");
-          this.sendAuth()
-            .then(() => {
-              this.reconnectAttempt = 0;
-              this.startHeartbeat();
-              this.dispatch("authed");
-              resolve();
-            })
-            .catch((err) => {
-              // Expired access token: swap it via the refresh token once,
-              // then reconnect. If the refresh token is also dead, the
-              // session is over — stop reconnecting and force re-login.
-              if (!this.didTokenRefresh && isTokenError(err)) {
-                this.didTokenRefresh = true;
-                cleanup();
-                try {
-                  ws.close();
-                } catch {
-                  // ignore
-                }
-                this.ws = null;
-                refreshAuth()
-                  .then((newToken) => {
-                    this.token = newToken;
-                    resolve(this.doConnect());
-                  })
-                  .catch((refreshErr) => {
-                    this.closed = true;
-                    forceReLogin();
-                    reject(refreshErr);
-                  });
-                return;
-              }
-              reject(err);
-            });
-        };
-
-        const onMessage = (ev: MessageEvent) => {
-          this.handleMessage(ev.data as ArrayBuffer);
-        };
-
-        const onClose = () => {
-          cleanup();
-          this.handleDisconnect();
-        };
-
-        const onError = () => {
-          cleanup();
-          reject(new Error("websocket error"));
-        };
-
-        const cleanup = () => {
-          ws.removeEventListener("open", onOpen);
-          ws.removeEventListener("message", onMessage);
-          ws.removeEventListener("close", onClose);
-          ws.removeEventListener("error", onError);
-        };
-
-        ws.addEventListener("open", onOpen);
-        ws.addEventListener("message", onMessage);
-        ws.addEventListener("close", onClose);
-        ws.addEventListener("error", onError);
-      });
+      const { gatewayUrl, gatewayUrls } = await dispatchApi.getGateway(
+        this.userId
+      );
+      // Always keep the server-selected URL first, then the rest of the live
+      // list. Requests are only refreshed when the dispatch call succeeds.
+      this.gatewayURLs = mergeGatewayUrls(gatewayUrl, gatewayUrls);
     } catch (err) {
-      if (!this.closed) {
-        this.scheduleReconnect();
+      // Keep the last known candidate list during a dispatch outage. Without
+      // one there is nowhere to connect, so retry with backoff.
+      if (this.gatewayURLs.length === 0) {
+        if (!this.closed) this.scheduleReconnect();
+        throw err;
       }
-      throw err;
     }
+
+    const urls =
+      this.gatewayURLs.length > 0 ? this.gatewayURLs : [this.inferGatewayUrl()];
+    const ordered = rotateGatewayUrls(urls, this.gatewayCursor);
+
+    let lastErr: unknown;
+    for (const url of ordered) {
+      if (this.closed) return;
+      try {
+        await this.openGateway(url);
+        const index = urls.indexOf(url);
+        // Start the next reconnect on a different gateway so a dead endpoint
+        // is not retried first forever.
+        this.gatewayCursor = index >= 0 ? (index + 1) % urls.length : 0;
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (this.closed) throw err;
+        // Fall through to the next candidate. One dead gateway must not block
+        // the client while the dispatch response lists a healthy one.
+      }
+    }
+
+    if (!this.closed) this.scheduleReconnect();
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error("all gateway URLs failed");
+  }
+
+  private openGateway(url: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      this.ws = ws;
+
+      let authenticated = false;
+
+      const cleanup = () => {
+        ws.removeEventListener("open", onOpen);
+        ws.removeEventListener("message", onMessage);
+        ws.removeEventListener("close", onClose);
+        ws.removeEventListener("error", onError);
+      };
+
+      const fail = (err: Error) => {
+        cleanup();
+        if (this.ws === ws) this.ws = null;
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        reject(err);
+      };
+
+      const onOpen = () => {
+        this.dispatch("connected");
+        this.sendAuth()
+          .then(() => {
+            authenticated = true;
+            this.reconnectAttempt = 0;
+            ws.removeEventListener("open", onOpen);
+            this.startHeartbeat();
+            this.dispatch("authed");
+            resolve();
+          })
+          .catch((err) => {
+            // Expired access token: swap it via the refresh token once,
+            // then reconnect. If the refresh token is also dead, the
+            // session is over — stop reconnecting and force re-login.
+            if (!this.didTokenRefresh && isTokenError(err)) {
+              this.didTokenRefresh = true;
+              cleanup();
+              try {
+                ws.close();
+              } catch {
+                // ignore
+              }
+              if (this.ws === ws) this.ws = null;
+              refreshAuth()
+                .then((newToken) => {
+                  this.token = newToken;
+                  resolve(this.doConnect());
+                })
+                .catch((refreshErr) => {
+                  this.closed = true;
+                  forceReLogin();
+                  reject(refreshErr);
+                });
+              return;
+            }
+            fail(err instanceof Error ? err : new Error(String(err)));
+          });
+      };
+
+      const onMessage = (ev: MessageEvent) => {
+        this.handleMessage(ev.data as ArrayBuffer);
+      };
+
+      const onClose = () => {
+        cleanup();
+        if (this.ws === ws) this.ws = null;
+        if (!authenticated) {
+          reject(new Error("websocket closed before authentication"));
+          return;
+        }
+        this.handleDisconnect();
+      };
+
+      const onError = () => {
+        if (!authenticated) {
+          fail(new Error("websocket error"));
+          return;
+        }
+        // Let onClose run the normal disconnect/reconnect path.
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("message", onMessage);
+      ws.addEventListener("close", onClose);
+      ws.addEventListener("error", onError);
+    });
   }
 
   disconnect() {

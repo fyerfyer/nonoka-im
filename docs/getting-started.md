@@ -119,18 +119,35 @@ make build
 OPENFGA_API_URL=http://127.0.0.1:8080 \
 OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
 OPENFGA_AUTO_BOOTSTRAP=true \
+INTERNAL_PUSH_TOKEN=dev-internal-push-token-0123456789abcdef \
+AGENT_SECRET_KEY=dev-agent-secret-key-0123456789abcdef \
 ./bin/nonoka-im -conf ./configs/config.local-infra.yaml
 
 # 终端 2：消息消费、落库与推送
+INTERNAL_PUSH_TOKEN=dev-internal-push-token-0123456789abcdef \
 ./bin/msgworker -conf ./configs/config.local-infra.yaml
 ```
 
-Agent / bot worker 使用各自配置：
+`INTERNAL_PUSH_TOKEN` 由 Gateway、MsgWorker 和 AgentWorker 共享；`AGENT_SECRET_KEY` 用于 Gateway 的签名媒体 URL 和 Agent credential 加密，即使只跑 IM 也要配置。Agent / bot worker 使用各自配置：
 
 ```bash
+OPENFGA_API_URL=http://127.0.0.1:8080 \
+OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
+OPENFGA_AUTO_BOOTSTRAP=true \
+INTERNAL_PUSH_TOKEN=dev-internal-push-token-0123456789abcdef \
+AGENT_WORKER_JWT_SECRET=dev-agent-worker-jwt-secret-0123456789abcdef \
+AGENT_SECRET_KEY=dev-agent-secret-key-0123456789abcdef \
 ./bin/agent-worker -conf ./configs/agent-worker.yaml
+
+# bot-worker 优先使用 BOT_SECRET_KEY；未设置时回退到 AGENT_SECRET_KEY。
+OPENFGA_API_URL=http://127.0.0.1:8080 \
+OPENFGA_API_TOKEN=nonoka-openfga-dev-key \
+OPENFGA_AUTO_BOOTSTRAP=true \
+BOT_SECRET_KEY=dev-bot-secret-key-0123456789abcdef \
 ./bin/bot-worker -conf ./configs/bot-worker.yaml
 ```
+
+生产环境请用 `openssl rand -hex 32` 生成这些值；仓库里的 demo 值和 `change-me` 占位符会被 `NONOKA_ENV=production` 拒绝。
 
 MsgWorker 通过 `server.grpc.addr` 或 `GATEWAY_GRPC_ADDR` 找到 Gateway。OpenFGA 的开发 Compose 会自动创建或复用名为 `nonoka-im` 的 store，并写入仓库内的授权模型。生产环境应关闭 `OPENFGA_AUTO_BOOTSTRAP`，改用部署 Secret 固定 `OPENFGA_STORE_ID` 和 `OPENFGA_MODEL_ID`。
 

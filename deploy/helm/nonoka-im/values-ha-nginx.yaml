@@ -1,0 +1,25 @@
+# Legacy ingress-nginx overlay for the HA reference. Do not use this as the
+# default: ingress-nginx reached end of life in March 2026 and no longer
+# receives fixes. The supported HA profile (values-ha.yaml) uses Traefik v3.
+#
+# Compose this file after values-ha.yaml (or values-im-ha.yaml /
+# values-im-bot-ha.yaml) only while migrating an existing ingress-nginx
+# installation:
+#
+#   helm upgrade --install nonoka-im deploy/helm/nonoka-im \
+#     -f deploy/helm/nonoka-im/values-ha.yaml \
+#     -f deploy/helm/nonoka-im/values-ha-nginx.yaml
+#
+# The chart injects the WebSocket-safe nginx annotations automatically when the
+# class name contains "nginx". Explicit nulls remove the Traefik annotations and
+# selector inherited from the base HA profile.
+
+gateway:
+  ingress:
+    className: nginx
+    annotations: null
+
+networkPolicy:
+  ingressController:
+    namespace: ingress-nginx
+    podSelector: null

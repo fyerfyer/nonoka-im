@@ -115,19 +115,14 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-12}
     healthcheck:
-      test:
-        [
-          "CMD",
-          "kafka-broker-api-versions",
-          "--bootstrap-server",
-          "localhost:9092",
-        ]
+      # A JVM-based probe starts a second Kafka client on every check and can
+      # exceed the timeout on a loaded developer host. The TCP probe proves the
+      # broker listener is up; `kafka-init`/tests still fail on real broker
+      # errors. A fresh volume gets a 30s start period for formatting.
+      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/9092'"]
       interval: 5s
-      timeout: 10s
-      retries: 20
-      # A fresh volume has to format the log dirs and create internal topics;
-      # 10 failed probes could kill the first `make demo` before the broker
-      # answered.
+      timeout: 5s
+      retries: 24
       start_period: 30s
 
   # OpenFGA stores authorization tuples in its own PostgreSQL database. The

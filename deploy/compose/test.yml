@@ -1,6 +1,13 @@
 # Integration-test dependencies: PostgreSQL, OpenFGA, Redis, MongoDB,
 # Meilisearch and a single-node KRaft Kafka broker.
 #
+# Host ports are intentionally disjoint from the demo stack so
+# `make test-deps-up` and `make demo` can run side by side:
+#   test: PostgreSQL 5433, Redis 6381, MongoDB 27018, Kafka 9093,
+#         Meilisearch 7701, OpenFGA 8081
+#   demo: PostgreSQL 5432, Redis 6380, MongoDB 27017, Kafka 9092,
+#         Meilisearch 7700, OpenFGA 8080
+#
 # The repository-root `docker-compose.test.yml` is a thin include that pins this
 # same `nonoka-im-test` project name and reads the root `.env`; CI and
 # `make test-deps-*` use that wrapper. Running this file directly is useful for
@@ -95,7 +102,7 @@ services:
     image: redis:7-alpine
     container_name: nonoka_redis_test
     ports:
-      - "127.0.0.1:6380:6379"
+      - "127.0.0.1:6381:6379"
     volumes:
       - redisdata_test:/data
     healthcheck:
@@ -130,7 +137,7 @@ services:
       MEILI_ENV: development
       MEILI_NO_ANALYTICS: "true"
     ports:
-      - "127.0.0.1:7700:7700"
+      - "127.0.0.1:7701:7700"
     volumes:
       - meilisearchdata_test:/meili_data
     healthcheck:
@@ -146,13 +153,13 @@ services:
     image: apache/kafka:3.8.1
     container_name: nonoka_kafka_test
     ports:
-      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:9093:9093"
     environment:
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:29092,PLAINTEXT_HOST://:9092,CONTROLLER://:29093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-test:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENERS: PLAINTEXT://:29092,PLAINTEXT_HOST://:9093,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-test:29092,PLAINTEXT_HOST://localhost:9093
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-test:29093
@@ -160,10 +167,15 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_NUM_PARTITIONS: 6
     healthcheck:
-      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      # A JVM-based probe spawns a second Kafka client on every health check
+      # and can exceed a short timeout on a loaded developer host. A TCP probe
+      # proves the broker listener is up; Kafka's own startup wait covers
+      # metadata readiness, and tests still fail on real broker errors.
+      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/9093'"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 24
+      start_period: 20s
 
 volumes:
   pgdata_test:

@@ -67,14 +67,12 @@ web/app/.env*.local
 # Locally built job binaries at repo root
 /msgworker
 /agent-bench
-# Local load/benchmark artifacts. Curated reports already tracked under
-# test/loadtest/reports/ stay in the repository; new raw runs are ignored.
-test/loadtest/reports/**/tokens-*.csv
-test/loadtest/reports/**/*.prof
-test/loadtest/reports/*_metrics.txt
-test/loadtest/reports/loadtest_*.json
-test/loadtest/reports/agent-perf-*/
-test/loadtest/reports/baseline-*/
-test/loadtest/reports/manual-*/
-test/loadtest/reports/perf-gates-*/
-test/loadtest/reports/k8s-fault-*/
+# Local load/benchmark artifacts. Curated reports live under
+# docs/benchmarks/reports/; every raw run under test/loadtest/reports/ is local
+# evidence and is not committed. Keep only the directory README.
+test/loadtest/reports/*
+!test/loadtest/reports/README.md
+
+# Python helper bytecode (scripts/lib/cgroup_summary.py tests)
+__pycache__/
+*.pyc

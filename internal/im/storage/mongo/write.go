@@ -392,7 +392,7 @@ func (s *Store) saveGroup(ctx context.Context, msg *domain.Message) (bool, error
 func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]int, bool, error) {
 	inserted, duplicate, err := s.saveGroupBatch(ctx, msgs)
 	if duplicate {
-		return inserted, duplicate, err
+		return inserted, duplicate, markTransient(err)
 	}
 	if len(inserted) > 0 {
 		batch := make([]*domain.Message, 0, len(inserted))
@@ -406,7 +406,7 @@ func (s *Store) SaveGroupBatch(ctx context.Context, msgs []*domain.Message) ([]i
 		// it is safe to enqueue even when the batch reports a partial failure.
 		s.enqueueSearchTasksBestEffort(ctx, batch)
 	}
-	return inserted, false, err
+	return inserted, false, markTransient(err)
 }
 
 // canonicalizeGroupBatchDuplicates repairs every duplicate row in a mixed
@@ -588,7 +588,7 @@ func (s *Store) SaveSystem(ctx context.Context, msg *domain.Message) ([]int64, b
 					return []int64{targetUID}, true, nil
 				}
 				if !errors.Is(findErr, mongo.ErrNoDocuments) {
-					return nil, false, fmt.Errorf("find canonical system message: %w", findErr)
+					return nil, false, markTransient(fmt.Errorf("find canonical system message: %w", findErr))
 				}
 			}
 			// Messages persisted without a client id can still be identified by
@@ -606,7 +606,7 @@ func (s *Store) SaveSystem(ctx context.Context, msg *domain.Message) ([]int64, b
 			return nil, false, fmt.Errorf("insert system inbox message: conflicting duplicate topic=%s seq=%d msg_id=%d: %w",
 				msg.GetTopic(), topicSeq, msgID, err)
 		}
-		return nil, false, fmt.Errorf("insert system inbox message: %w", err)
+		return nil, false, markTransient(fmt.Errorf("insert system inbox message: %w", err))
 	}
 
 	s.enqueueSearchBestEffort(ctx, msg)
@@ -626,7 +626,7 @@ func (s *Store) BackupTopicSeq(ctx context.Context, topic string, seq uint64) er
 		},
 		options.UpdateOne().SetUpsert(true))
 	if err != nil {
-		return fmt.Errorf("backup topic seq: %w", err)
+		return markTransient(fmt.Errorf("backup topic seq: %w", err))
 	}
 	return nil
 }
@@ -692,7 +692,7 @@ func (s *Store) SaveMentionInbox(ctx context.Context, msg *domain.Message, menti
 					"user_id": bson.M{"$in": unique}, "topic": msg.GetTopic(), "client_msg_id": msg.GetClientMsgId(),
 				})
 				if countErr != nil {
-					return fmt.Errorf("verify duplicate mention inbox: %w", countErr)
+					return markTransient(fmt.Errorf("verify duplicate mention inbox: %w", countErr))
 				}
 				if existing != int64(len(unique)) {
 					return fmt.Errorf("duplicate mention inbox is incomplete: topic=%s seq=%d expected=%d existing=%d",
@@ -703,7 +703,7 @@ func (s *Store) SaveMentionInbox(ctx context.Context, msg *domain.Message, menti
 				return nil
 			}
 		}
-		return fmt.Errorf("insert mention inbox: %w", err)
+		return markTransient(fmt.Errorf("insert mention inbox: %w", err))
 	}
 
 	s.log.Debugf("mention inbox saved: msg_id=%d, topic=%s, users=%v", msgID, msg.GetTopic(), unique)

@@ -1,0 +1,340 @@
+# Multi-node kind HA lab: one control-plane + three workers. All four
+# workloads run with fake Agent runtime, Traefik ingress, PDB, HPA and
+# NetworkPolicy. The lab script installs the dependencies and Traefik, labels
+# app-eligible nodes with nonoka.io/app=true, creates nonoka-im-secrets, and
+# passes the OpenFGA store/model ids.
+#
+# External URL: http://127.0.0.1:18000 (HTTP) and ws://127.0.0.1:18000/ws.
+# Traefik is exposed through NodePort 30080 mapped to host 18000. The gateway
+# Service is ClusterIP because traffic enters through the Ingress.
+#
+# This is a lab overlay, not a production capacity claim: single host, fake
+# model runtime, low bcrypt cost, permissive auth limits and single-broker
+# Kafka replication.
+
+image:
+  repository: nonoka-im
+  tag: dev
+  pullPolicy: IfNotPresent
+
+nonokaEnv: production
+
+# Lab only: pprof stays token-protected. k8s-up.sh generates
+# OBSERVABILITY_PPROF_TOKEN in the lab Secret so the production pprof gate
+# passes. Production/default profiles keep pprof disabled.
+observability:
+  pprofDisabled: false
+
+global:
+  nodeSelector:
+    nonoka.io/app: "true"
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+openfga:
+  apiUrl: "http://openfga:8080"
+  autoBootstrap: false
+  # Filled in by the lab script.
+  storeId: ""
+  modelId: ""
+
+data:
+  postgres:
+    dsn: ""
+  mongodb:
+    uri: ""
+    database: nonoka_im
+  redis:
+    mode: single
+    addr: "redis:6379"
+  kafka:
+    brokers: "kafka:9092"
+    topic: im-messages
+    consumerGroup: msgworker-group
+    ensureTopics: true
+    strictPartitions: false
+    replicationFactor: 1
+    agentEventsTopic: agent-events
+
+gateway:
+  enabled: true
+  replicas: 2
+  service:
+    type: ClusterIP
+    port: 8000
+  publicUrl: "ws://127.0.0.1:18000/ws"
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: web
+    hosts:
+      - host: ""
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+      # matchLabelKeys keeps rollouts balanced across nodes (Kubernetes 1.27+).
+      matchLabelKeys:
+        - pod-template-hash
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 60
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 30
+      scaleDown:
+        stabilizationWindowSeconds: 60
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 30
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+msgworker:
+  enabled: true
+  replicas: 3
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 60
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        selectPolicy: Max
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 30
+      scaleDown:
+        stabilizationWindowSeconds: 60
+        selectPolicy: Min
+        policies:
+          - type: Pods
+            value: 1
+            periodSeconds: 30
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
+  resources:
+    # Kafka consumer polling has a non-trivial idle floor. A 100m request made
+    # idle usage ~60% of request, so the 60% CPU HPA never scaled back to min.
+    # Keep the 60% target and raise the request so idle is ~30%.
+    requests:
+      cpu: 200m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+agentWorker:
+  enabled: true
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  fakeRuntime:
+    enabled: true
+    delay: 2s
+  kafka:
+    # topic defaults to data.kafka.agentEventsTopic; this worker owns broker
+    # topic creation in the lab.
+    consumerGroup: nonoka-agent-worker
+    dlqTopic: agent-events-dlq
+    partitions: 12
+    workerCount: 16
+    ensureTopics: true
+    strictPartitions: false
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
+  extraEnv:
+    - name: AGENT_SHUTDOWN_GRACE
+      value: "10s"
+    - name: AGENT_TERMINAL_EVENT_RECONCILE_INTERVAL
+      value: "5s"
+    - name: AGENT_REPLY_RECONCILE_INTERVAL
+      value: "2s"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+botWorker:
+  enabled: true
+  replicas: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+  webhook:
+    allowPrivate: true
+    allowInsecureHTTP: true
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+    unhealthyPodEvictionPolicy: AlwaysAllow
+  hpa:
+    enabled: false
+  preStopSleepSeconds: 3
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ""
+  ingressController:
+    namespace: traefik
+    podSelector:
+      # NetworkPolicyPeer.podSelector is a LabelSelector, not a bare map.
+      # The chart template renders this value as-is; using matchLabels keeps the
+      # policy scoped to Traefik pods instead of silently becoming {} (all pods).
+      matchLabels:
+        app.kubernetes.io/name: traefik
+  monitoring:
+    namespace: monitoring
+    podSelector: {}
+  # Kind's docker network and pod CIDR. Adjust when the lab host uses different
+  # ranges or when the CNI enforces probe traffic.
+  probeCIDRs:
+    # Kubelet probes originate from the node (kind's docker network), not from
+    # pod IPs. Do NOT add the pod CIDR or 10.0.0.0/8 here: an ipBlock covering
+    # pod addresses would allow every namespace and defeat the namespace rules.
+    - 172.16.0.0/12
+  gatewayPublicCIDRs: []
+  egress:
+    allowAllEgress: false
+    dnsNamespace: kube-system
+    # Dependencies run in the release namespace and are reachable on all ports.
+    appNamespace: ""
+    dataCIDRs: []
+    dataPorts:
+      - 5432
+      - 6379
+      - 26379
+      - 16379
+      - 27017
+      - 9092
+      - 8080
+      - 4317
+      - 4318
+      - 7700
+    httpsCIDRs:
+      - 0.0.0.0/0
+    httpsPort: 443
+
+config:
+  # The lab Postgres uses the default 100-connection ceiling. Keep each app
+  # pool small; otherwise six msgworkers plus agent/bot idle pools exhaust
+  # Postgres and Agent runs fail with connection timeouts.
+  gateway:
+    data:
+      kafka:
+        partitions: 12
+      database:
+        max_open_conns: 50
+        max_idle_conns: 5
+    search:
+      enabled: false
+    auth:
+      # Load-test setup registers/logs in many users from one source IP and
+      # deliberately lowers bcrypt cost.
+      bcrypt_cost: 4
+      rate_limit:
+        login_ip_per_minute: 100000
+        login_user_per_minute: 100000
+        register_ip_per_minute: 100000
+        refresh_ip_per_minute: 100000
+        http_send_user_per_minute: 100000
+    gateway:
+      allowed_origins:
+        - "*"
+      cors_origins:
+        - "*"
+      max_connections: 20000
+      max_devices_per_user: 16
+      auth_timeout: 30s
+      ack_rate_limit:
+        msg_per_sec: 1000
+        burst: 10000
+  msgworker:
+    data:
+      kafka:
+        partitions: 12
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5
+    search:
+      enabled: false
+  agentWorker:
+    data:
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5
+    agent_worker:
+      run_timeout: 10s
+      lease: 15s
+      heartbeat: 3s
+      sweep_interval: 2s
+      queued_poll: 0.1s
+      max_attempts: 10
+    search:
+      enabled: false
+  botWorker:
+    data:
+      database:
+        max_open_conns: 20
+        max_idle_conns: 5

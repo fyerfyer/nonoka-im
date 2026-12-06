@@ -96,7 +96,7 @@ The cluster stack (`docker-compose.cluster.yml`) was run as:
 - PostgreSQL + OpenFGA for auth/conversation state;
 - one shared 12 vCPU / 16 GiB host also running a desktop/IDE.
 
-Raw reports: `test/loadtest/reports/cluster-final/`.
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。当时的原始目录名为 `test/loadtest/reports/cluster-final/`。
 
 | Scenario | Offered | ACK P99 | Push P99 | Delivery | Result |
 | --- | --: | --: | --: | --- | --- |

@@ -66,7 +66,7 @@ NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
 
 默认监听 [http://localhost:3000](http://localhost:3000)（Next.js `next dev` 默认端口）。`make demo` 的 Web 容器监听容器内 3000，并映射到宿主机 [http://localhost:3001](http://localhost:3001)。本地若想固定 3001，使用 `pnpm dev -- -p 3001`。
 
-### 后端地址
+### 后端地址与多网关
 
 前端默认连接本机后端：
 
@@ -74,6 +74,18 @@ NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 pnpm dev
 - WebSocket: `ws://127.0.0.1:8000/ws`
 
 可通过 `NEXT_PUBLIC_API_BASE_URL` 覆盖；该变量会在 Next.js 构建/启动时注入浏览器端代码。
+
+实时连接默认调用 `GET /v1/dispatch/gateway` 自动发现 Gateway：`gatewayUrl` 作为首选地址，`gatewayUrls` 作为候选列表。连接失败会依次尝试剩余地址，断线重连会从下一个地址开始轮转；无需在前端硬编码静态 gateway 列表。
+
+如果 Gateway 与 API 不同源，构建/启动时必须把它们的 HTTP/WS origin 加入 CSP：
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000 \
+NEXT_PUBLIC_GATEWAY_ORIGINS=http://127.0.0.1:8001,ws://127.0.0.1:8001 \
+pnpm dev
+```
+
+`NEXT_PUBLIC_GATEWAY_ORIGINS` 是逗号分隔的 origin；`next.config.ts` 会校验协议、去掉路径并分别加入 `connect-src`，Dockerfile 也以同名 build arg 接收。
 
 ### 生成 Protobuf 代码
 

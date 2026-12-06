@@ -49,6 +49,10 @@ spec:
         app.kubernetes.io/name: postgres
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      # Keep the DEV/LAB dependency data on the control-plane so draining an app
+      # worker does not destroy the emptyDir-backed datastore.
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: postgres
           image: postgres:15-alpine
@@ -62,6 +66,21 @@ spec:
               value: nonoka
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          # A force-deleted pod can leave PostgreSQL backends idle in
+          # transaction while they hold advisory locks; the server never sees
+          # a FIN for the dead pod network namespace. Reap those sessions so a
+          # SIGKILL drill can actually let the survivor's sweeper take over.
+          args:
+            - "-c"
+            - "idle_in_transaction_session_timeout=30s"
+            - "-c"
+            - "idle_session_timeout=10min"
+            - "-c"
+            - "tcp_keepalives_idle=30"
+            - "-c"
+            - "tcp_keepalives_interval=10"
+            - "-c"
+            - "tcp_keepalives_count=3"
           ports:
             - name: postgres
               containerPort: 5432
@@ -126,6 +145,8 @@ spec:
         app.kubernetes.io/name: redis
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: redis
           image: redis:7-alpine
@@ -214,6 +235,17 @@ spec:
         app.kubernetes.io/name: mongo
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
+      # The replica-set member host is `mongo:27017` so clients can use the
+      # Service. mongod must also resolve that name to itself; otherwise a
+      # container restart makes the local config invalid ("No host described
+      # in new configuration ... maps to this node"). Host aliases are
+      # per-pod, so clients still resolve the Service name normally.
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames:
+            - mongo
       containers:
         - name: mongo
           image: mongo:7
@@ -232,16 +264,15 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 12
+          # A TCP liveness probe avoids running mongosh (a Node.js process)
+          # inside the 500m CPU cgroup while agent/IM load is saturating the
+          # single lab host. The old exec probe timed out and restarted mongod.
           livenessProbe:
-            exec:
-              command:
-                - mongosh
-                - --quiet
-                - --eval
-                - db.adminCommand("ping").ok
+            tcpSocket:
+              port: mongo
             initialDelaySeconds: 15
             periodSeconds: 10
-            timeoutSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 6
           resources:
             requests:
@@ -278,6 +309,8 @@ spec:
         app.kubernetes.io/component: replica-set-init
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       restartPolicy: OnFailure
       containers:
         - name: init
@@ -355,6 +388,8 @@ spec:
         app.kubernetes.io/name: kafka
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: kafka
           image: apache/kafka:3.8.1
@@ -407,15 +442,15 @@ spec:
               containerPort: 9092
             - name: controller
               containerPort: 9093
+          # A TCP probe avoids starting a second JVM every 10s on the same
+          # 1-CPU budget as the broker. The old exec probe competed with the
+          # broker for CPU and made consumer group commands time out.
           readinessProbe:
-            exec:
-              command:
-                - /opt/kafka/bin/kafka-broker-api-versions.sh
-                - --bootstrap-server
-                - localhost:9092
-            initialDelaySeconds: 10
-            periodSeconds: 10
-            timeoutSeconds: 10
+            tcpSocket:
+              port: kafka
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
             failureThreshold: 12
           livenessProbe:
             tcpSocket:
@@ -426,10 +461,10 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 250m
+              cpu: 500m
               memory: 512Mi
             limits:
-              cpu: "1"
+              cpu: "2"
               memory: 1Gi
           volumeMounts:
             - name: data
@@ -471,6 +506,8 @@ spec:
         app.kubernetes.io/name: openfga
         app.kubernetes.io/part-of: nonoka-im-lab
     spec:
+      nodeSelector:
+        nonoka.io/pool: infra
       containers:
         - name: openfga
           image: openfga/openfga:v1.8.0

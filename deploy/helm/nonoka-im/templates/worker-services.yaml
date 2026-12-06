@@ -1,3 +1,4 @@
+{{- if .Values.msgworker.enabled -}}
 {{- $msgworkerSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "msgworker") | fromYaml -}}
 {{- $msgworkerLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "msgworker") | fromYaml) -}}
 apiVersion: v1
@@ -19,6 +20,8 @@ spec:
       protocol: TCP
   selector:
     {{- toYaml $msgworkerSelector | nindent 4 }}
+{{- end }}
+{{- if .Values.agentWorker.enabled }}
 ---
 {{ $agentSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "agent-worker") | fromYaml -}}
 {{- $agentLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "agent-worker") | fromYaml) -}}
@@ -45,6 +48,8 @@ spec:
       protocol: TCP
   selector:
     {{- toYaml $agentSelector | nindent 4 }}
+{{- end }}
+{{- if .Values.botWorker.enabled }}
 ---
 {{ $botSelector := include "nonoka.selectorLabels" (dict "root" $ "component" "bot-worker") | fromYaml -}}
 {{- $botLabels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "bot-worker") | fromYaml) -}}
@@ -71,3 +76,4 @@ spec:
       protocol: TCP
   selector:
     {{- toYaml $botSelector | nindent 4 }}
+{{- end }}

@@ -26,7 +26,7 @@ func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain
 		// transaction on every human-to-human message.
 		recipients, duplicate, err := s.saveP2P(ctx, msg)
 		if err != nil {
-			return nil, false, fmt.Errorf("persist p2p inbox messages: %w", err)
+			return nil, false, markTransient(fmt.Errorf("persist p2p inbox messages: %w", err))
 		}
 		if !duplicate {
 			s.enqueueSearchBestEffort(ctx, msg)
@@ -35,7 +35,7 @@ func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain
 	}
 	sess, err := s.db.Client().StartSession()
 	if err != nil {
-		return nil, false, fmt.Errorf("start mongo transaction session: %w", err)
+		return nil, false, markTransient(fmt.Errorf("start mongo transaction session: %w", err))
 	}
 	defer sess.EndSession(ctx)
 	var recipients []int64
@@ -54,7 +54,7 @@ func (s *Store) SaveP2P(ctx context.Context, msg *domain.Message, outbox *domain
 		return recipients, true, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("persist p2p message and agent event: %w", err)
+		return nil, false, markTransient(fmt.Errorf("persist p2p message and agent event: %w", err))
 	}
 	s.enqueueSearchBestEffort(ctx, msg)
 	return recipients, duplicate, nil
@@ -77,14 +77,14 @@ func (s *Store) SaveGroup(ctx context.Context, msg *domain.Message, outbox *doma
 	if outbox == nil {
 		duplicate, err := s.saveGroup(ctx, msg)
 		if err != nil || duplicate {
-			return duplicate, err
+			return duplicate, markTransient(err)
 		}
 		s.enqueueSearchBestEffort(ctx, msg)
 		return false, nil
 	}
 	sess, err := s.db.Client().StartSession()
 	if err != nil {
-		return false, fmt.Errorf("start mongo transaction session: %w", err)
+		return false, markTransient(fmt.Errorf("start mongo transaction session: %w", err))
 	}
 	defer sess.EndSession(ctx)
 	var duplicate bool
@@ -102,7 +102,7 @@ func (s *Store) SaveGroup(ctx context.Context, msg *domain.Message, outbox *doma
 		return true, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("persist group message and agent event: %w", err)
+		return false, markTransient(fmt.Errorf("persist group message and agent event: %w", err))
 	}
 	s.enqueueSearchBestEffort(ctx, msg)
 	return duplicate, nil

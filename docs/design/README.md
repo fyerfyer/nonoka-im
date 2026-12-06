@@ -4,6 +4,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [guarantees-and-limits.md](guarantees-and-limits.md) | 数据归属/一致性、投递语义、故障模型、容量边界和非目标 |
+| [known-limitations.md](known-limitations.md) | Kafka consumer/commit tracker、gateway readiness、bot/PeerBus/coalescer 等已知限制和人工恢复边界 |
 | [message-delivery.md](message-delivery.md) | topic/seq/msg_id、幂等、回执、撤回、pull/gap、消息可靠性 |
 | [hot-group-fanout.md](hot-group-fanout.md) | 群消息批量持久化、`CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`、有序 lane、会话摘要 |
 | [agent-runtime.md](agent-runtime.md) | model catalog、run 生命周期、claim、审批、工具/MCP/Skill、stream/replay、配额 |

@@ -38,8 +38,16 @@ Nonoka IM 是一个用 Go 实现的即时通讯（IM）系统，采用**模块�
 
 - 官方 Web 客户端：Next.js 16 + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui，支持单聊、群聊、搜索、附件、Agent 流式回复、审批和管理台。
 - Go SDK：HTTP + WebSocket、资源模块、typed errors、幂等发送、批量发送、断线重连、gap 恢复和 RunStream。
-- Prometheus metrics、OTLP trace（demo 默认 Jaeger）、Kafka DLQ、Agent outbox/search backlog 告警规则。
+- Prometheus metrics、OTLP trace（demo 默认 Jaeger）、Kafka DLQ、msgworker lag/commit/handler stall、DB pool 和 Agent outbox/search backlog 告警规则，规则文件在 [deploy/observability/alerts.yml](deploy/observability/alerts.yml)。
 - Kubernetes/Helm app-HA 部署路径：gateway/msgworker 多副本、迁移 Job、探针排空、PDB/HPA/Ingress 和 kind fault-drill lab。
+
+## Scope / not production SLA
+
+Nonoka IM 是一个可学习的轻量 IM + Agent 平台，不是开箱即用的生产 SLA 产品。消息路径提供 at-least-once 持久化、单 topic 有序、`client_msg_id` 幂等去重、在线推送 best-effort 和 durable pull/gap 恢复；它不提供端到端 exactly-once、跨存储事务或多 AZ 容灾。
+
+Helm 的 IM-only / IM+Bot / Full profile 只决定启动哪些 worker，不裁剪 gateway API，也不安装 PostgreSQL、MongoDB、Redis、Kafka、OpenFGA。所有 profile 都需要这些依赖和 Agent/Bot sealing key；kind/Compose 的 HA 和压测结果是 lab 证据，不是生产容量承诺。
+
+数据归属、投递语义、失败模型、容量边界和明确非目标见 [docs/design/guarantees-and-limits.md](docs/design/guarantees-and-limits.md)；当前实现仍然存在的限制、检测信号和人工恢复边界见 [docs/design/known-limitations.md](docs/design/known-limitations.md)；profile、依赖/Secret 和 IM-only API 范围见 [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md)。
 
 ## 架构概览
 
@@ -118,15 +126,33 @@ NONOKA_HTTP_PORT=8001 NONOKA_GRPC_PORT=9003 NONOKA_WEB_PORT=3010 NONOKA_POSTGRES
 
 更详细的本地开发、配置和故障排查见 [docs/getting-started.md](docs/getting-started.md) 与 [docs/development.md](docs/development.md)。
 
-Kubernetes app-HA lab 使用单节点 kind + Helm chart：
+Kubernetes 部署使用 dependency-free Helm chart，组件 profile 可选：
 
 ```bash
-make k8s-kind-up       # kind + 单节点依赖 + 2 个 gateway
-make k8s-fault-gateway # SDK 负载中删除一个 gateway Pod 并跑 gate
+# 多节点 HA lab：1 control-plane + 3 workers，Calico + metrics-server + Traefik
+make k8s-up
+make k8s-ha-drill      # PDB/drain/rollout/HPA/Ingress/NetworkPolicy/Agent drills
+make k8s-bench         # K8s 部署回归压测（需要 lab 已启动）
+make k8s-bench-sweep   # msgworker CPU/并发 sweep（默认 dry-run）
+make k8s-down
+
+# 单节点快速 lab
+make k8s-kind-up
+make k8s-fault-gateway
 make k8s-kind-down
 ```
 
-完整说明见 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
+运维和 harness 自测命令：
+
+```bash
+make alert-rules-test   # 解析并断言 deploy/observability/alerts.yml，不需要 Prometheus
+make msgworker-recover  # 检测 msgworker 消费/commit 停滞；默认 dry-run，ARGS="--execute" 才重启
+make k8s-bench-test     # scripts/k8s-bench.sh 的 cluster-free 自测
+```
+
+`deploy/observability/alerts.yml` 覆盖 msgworker lag/commit/handler stall、DLQ、DB pool 和 outbox backlog。`make msgworker-recover`（底层 `scripts/msgworker-recover.sh`）只在告警确认后使用：默认 dry-run，带有采样、30 分钟冷却和 6 小时/3 次重启预算，不修改 Kafka offset。检测信号、仍存在的限制和非目标见 [docs/design/known-limitations.md](docs/design/known-limitations.md)。
+
+Chart profile：`values-im.yaml`（IM-only，默认）、`values-im-bot.yaml`（IM+Bot）、`values-full.yaml`（完整 Agent 平台）、`values-ha.yaml`（完整 HA，Traefik 默认）、`values-im-ha.yaml` / `values-im-bot-ha.yaml`（standalone IM/IM+Bot HA）、`values-ha-nginx.yaml`（legacy ingress overlay）、`values-ha-lab.yaml`（多节点 lab）、`values-kind.yaml`（单节点 lab）。完整说明见 [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md) 和 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
 
 ## 项目结构
 
@@ -165,7 +191,7 @@ make k8s-kind-down
 ├── web/app                    # 官方 Web 客户端（Next.js App Router）
 ├── deploy/compose             # Compose 拓扑（demo/scale/cluster/test）与部署参考
 ├── deploy/helm/nonoka-im      # Kubernetes Helm chart（应用进程；不含数据库/Kafka）
-├── deploy/k8s                 # kind cluster 与 DEV/LAB ONLY 单节点依赖
+├── deploy/k8s                 # kind cluster（单节点/多节点）、Calico/metrics-server/Traefik addons、DEV/LAB ONLY 依赖
 ├── configs                    # 运行配置
 ├── docs                       # 当前设计/运维文档；历史文档在 docs/archive/
 ├── test/integration           # 真实基础设施集成测试
@@ -181,13 +207,16 @@ make k8s-kind-down
 | 主题 | 文档 |
 | --- | --- |
 | 快速开始 / 本地开发 | [docs/getting-started.md](docs/getting-started.md)、[docs/development.md](docs/development.md) |
+| 范围 / 保证 / 非目标 | [docs/design/guarantees-and-limits.md](docs/design/guarantees-and-limits.md) |
+| 已知限制 / 恢复边界 | [docs/design/known-limitations.md](docs/design/known-limitations.md) |
 | 架构与边界 | [docs/architecture.md](docs/architecture.md) |
+| 部署 profile / 依赖 / Secret | [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md) |
 | 消息投递 / 群 fan-out | [docs/design/message-delivery.md](docs/design/message-delivery.md)、[docs/design/hot-group-fanout.md](docs/design/hot-group-fanout.md) |
 | Agent 运行时 / 调度 | [docs/design/agent-runtime.md](docs/design/agent-runtime.md)、[docs/design/agent-scheduling.md](docs/design/agent-scheduling.md) |
 | HTTP / WebSocket / Bot 协议 | [docs/reference/http-api.md](docs/reference/http-api.md)、[docs/reference/websocket.md](docs/reference/websocket.md)、[docs/reference/bot-protocol.md](docs/reference/bot-protocol.md) |
 | 配置 | [docs/reference/configuration.md](docs/reference/configuration.md) |
 | 部署 / 观测 / 容量 / 保留期 | [docs/operations/](docs/operations/) |
-| Kubernetes / HA lab | [docs/operations/kubernetes.md](docs/operations/kubernetes.md) |
+| Kubernetes / HA lab / K8s bench | [docs/operations/kubernetes.md](docs/operations/kubernetes.md)、[docs/benchmarks/k8s-benchmark.md](docs/benchmarks/k8s-benchmark.md) |
 | 压测与报告 | [docs/benchmarks/README.md](docs/benchmarks/README.md) |
 | 历史方案 | [docs/archive/README.md](docs/archive/README.md) |
 

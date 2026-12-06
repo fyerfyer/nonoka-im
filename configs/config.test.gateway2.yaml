@@ -15,7 +15,7 @@ data:
     conn_max_lifetime: 1800s
   redis:
     mode: single
-    addr: 127.0.0.1:6380
+    addr: 127.0.0.1:6381
     read_timeout: 0.2s
     write_timeout: 0.2s
   mongodb:
@@ -24,7 +24,7 @@ data:
     write_concern: w1
   kafka:
     brokers:
-    - 127.0.0.1:9092
+    - 127.0.0.1:9093
     topic: im-messages
     consumer_group: msgworker-group
     batch_size: 1000

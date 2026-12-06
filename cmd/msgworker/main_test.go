@@ -3,7 +3,19 @@ package main
 import (
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/fyerfyer/nonoka-im/internal/conf"
+
+	"google.golang.org/protobuf/types/known/durationpb"
 )
+
+func TestKafkaConsumerConfigReadTimeout(t *testing.T) {
+	cfg := kafkaConsumerConfig(&conf.Data_Kafka{ReadTimeout: durationpb.New(7 * time.Second)})
+	if cfg.ReadTimeout != 7*time.Second {
+		t.Fatalf("ReadTimeout = %s, want 7s", cfg.ReadTimeout)
+	}
+}
 
 func TestParseBrokerList(t *testing.T) {
 	cases := []struct {

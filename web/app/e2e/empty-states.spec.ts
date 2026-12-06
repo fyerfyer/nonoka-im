@@ -1,12 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { SHARED_STATE } from "./shared-state";
+import { register, uniqueUsername } from "./helpers";
 
 test.describe("workspace empty states", () => {
-  test.use({ storageState: SHARED_STATE });
   test("nav rail reaches chat, agents, approvals and developer", async ({
     page,
   }) => {
-    await page.goto("/chat");
+    // Use a fresh user so this test does not depend on the shared user's
+    // conversation history (the messages spec intentionally creates topics).
+    await register(page, uniqueUsername("empty"));
     const rail = page.getByTestId("workspace-rail");
 
     await expect(
@@ -33,6 +34,7 @@ test.describe("workspace empty states", () => {
   test("non-admin sees the access boundary in the operator console", async ({
     page,
   }) => {
+    await register(page, uniqueUsername("empty-admin"));
     await page.goto("/admin");
     await expect(
       page.getByText("Platform admin access required")

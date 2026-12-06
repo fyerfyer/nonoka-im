@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -62,15 +63,28 @@ type Metrics struct {
 	PushLaneFailures   prometheus.Counter
 
 	// Kafka lag and conversation coalescing.
-	KafkaLag             prometheus.Gauge
-	KafkaTransientRetry  prometheus.Counter
-	KafkaDLQTotal        *prometheus.CounterVec
-	KafkaDLQReplays      prometheus.Counter
-	KafkaDLQParked       prometheus.Counter
-	ConversationPending  prometheus.Gauge
-	ConversationDropped  prometheus.Counter
-	ConversationFlushed  prometheus.Counter
-	ConversationFlushLat prometheus.Histogram
+	KafkaLag              prometheus.Gauge
+	KafkaPartitionLag     *prometheus.GaugeVec
+	KafkaConsumerReady    prometheus.Gauge
+	KafkaLagLastSuccess   prometheus.Gauge
+	KafkaLagLookupErrors  prometheus.Counter
+	KafkaFetchErrors      prometheus.Counter
+	KafkaCommitFailures   prometheus.Counter
+	KafkaDLQWriteFailures prometheus.Counter
+	LastFetchAge          prometheus.Gauge
+	LastProcessedAge      prometheus.Gauge
+	LastCommitAge         prometheus.Gauge
+	InflightMessages      prometheus.Gauge
+	OldestInflightAge     prometheus.Gauge
+	CommitPending         prometheus.Gauge
+	KafkaTransientRetry   prometheus.Counter
+	KafkaDLQTotal         *prometheus.CounterVec
+	KafkaDLQReplays       prometheus.Counter
+	KafkaDLQParked        prometheus.Counter
+	ConversationPending   prometheus.Gauge
+	ConversationDropped   prometheus.Counter
+	ConversationFlushed   prometheus.Counter
+	ConversationFlushLat  prometheus.Histogram
 
 	// Agent outbox metrics.
 	AgentOutboxPending       prometheus.Gauge
@@ -248,7 +262,85 @@ func NewMetrics() *Metrics {
 			Namespace: "nonoka",
 			Subsystem: "msgworker",
 			Name:      "kafka_lag",
-			Help:      "Current Kafka consumer lag estimate.",
+			Help:      "Committed consumer-group lag (log-end offset minus committed offset). Every replica reports the whole group; aggregate with max().",
+		}),
+		KafkaPartitionLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_partition_lag",
+			Help:      "Committed consumer-group lag per partition, read from the broker.",
+		}, []string{"partition"}),
+		KafkaConsumerReady: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "consumer_ready",
+			Help:      "1 when the msgworker Kafka consumer has joined or fetched, 0 before that.",
+		}),
+		KafkaLagLastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_lag_last_success_age_seconds",
+			Help:      "Age of the last successful broker-side consumer-group lag lookup.",
+		}),
+		KafkaLagLookupErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_lag_lookup_errors_total",
+			Help:      "Failed broker-side consumer-group lag lookups.",
+		}),
+		KafkaFetchErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_fetch_errors_total",
+			Help:      "FetchMessage errors that were retried (excluding shutdown).",
+		}),
+		KafkaCommitFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_commit_failures_total",
+			Help:      "CommitMessages attempts that failed and will be retried.",
+		}),
+		KafkaDLQWriteFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "kafka_dlq_write_failures_total",
+			Help:      "DLQ write attempts that failed and will be retried.",
+		}),
+		LastFetchAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "last_fetch_age_seconds",
+			Help:      "Age of the last successful Kafka fetch.",
+		}),
+		LastProcessedAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "last_processed_age_seconds",
+			Help:      "Age of the last terminal message completion (success or safe DLQ).",
+		}),
+		LastCommitAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "last_commit_age_seconds",
+			Help:      "Age of the last successful Kafka offset commit.",
+		}),
+		InflightMessages: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "inflight_messages",
+			Help:      "Messages dispatched to the keyed worker pool but not yet terminal.",
+		}),
+		OldestInflightAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "oldest_inflight_age_seconds",
+			Help:      "Age of the oldest dispatched message that has not reached a terminal state.",
+		}),
+		CommitPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "nonoka",
+			Subsystem: "msgworker",
+			Name:      "commit_pending",
+			Help:      "Completed messages whose offsets are not yet committed.",
 		}),
 		KafkaTransientRetry: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "nonoka",
@@ -436,6 +528,19 @@ func NewMetrics() *Metrics {
 		m.PushLaneLatency,
 		m.PushLaneFailures,
 		m.KafkaLag,
+		m.KafkaPartitionLag,
+		m.KafkaConsumerReady,
+		m.KafkaLagLastSuccess,
+		m.KafkaLagLookupErrors,
+		m.KafkaFetchErrors,
+		m.KafkaCommitFailures,
+		m.KafkaDLQWriteFailures,
+		m.LastFetchAge,
+		m.LastProcessedAge,
+		m.LastCommitAge,
+		m.InflightMessages,
+		m.OldestInflightAge,
+		m.CommitPending,
 		m.KafkaTransientRetry,
 		m.KafkaDLQTotal,
 		m.KafkaDLQReplays,
@@ -683,6 +788,96 @@ func (m *Metrics) IncPushDropped() {
 func (m *Metrics) SetKafkaLag(lag int64) {
 	if m != nil && m.KafkaLag != nil {
 		m.KafkaLag.Set(float64(lag))
+	}
+}
+
+// ConsumerProgress is the cheap per-process progress snapshot published by the
+// msgworker Kafka consumer. Ages are seconds since the corresponding event.
+type ConsumerProgress struct {
+	Ready                    bool
+	LastFetchAgeSeconds      float64
+	LastProcessedAgeSeconds  float64
+	LastCommitAgeSeconds     float64
+	LagLastSuccessAgeSeconds float64
+	InflightMessages         int64
+	OldestInflightAgeSeconds float64
+	CommitPending            int64
+}
+
+// SetKafkaConsumerProgress publishes fetch/commit/dispatcher progress gauges.
+func (m *Metrics) SetKafkaConsumerProgress(p ConsumerProgress) {
+	if m == nil {
+		return
+	}
+	if m.KafkaConsumerReady != nil {
+		if p.Ready {
+			m.KafkaConsumerReady.Set(1)
+		} else {
+			m.KafkaConsumerReady.Set(0)
+		}
+	}
+	if m.LastFetchAge != nil {
+		m.LastFetchAge.Set(p.LastFetchAgeSeconds)
+	}
+	if m.LastProcessedAge != nil {
+		m.LastProcessedAge.Set(p.LastProcessedAgeSeconds)
+	}
+	if m.LastCommitAge != nil {
+		m.LastCommitAge.Set(p.LastCommitAgeSeconds)
+	}
+	if m.KafkaLagLastSuccess != nil {
+		m.KafkaLagLastSuccess.Set(p.LagLastSuccessAgeSeconds)
+	}
+	if m.InflightMessages != nil {
+		m.InflightMessages.Set(float64(p.InflightMessages))
+	}
+	if m.OldestInflightAge != nil {
+		m.OldestInflightAge.Set(p.OldestInflightAgeSeconds)
+	}
+	if m.CommitPending != nil {
+		m.CommitPending.Set(float64(p.CommitPending))
+	}
+}
+
+// SetKafkaPartitionLag publishes the committed lag for one partition.
+func (m *Metrics) SetKafkaPartitionLag(partition int, lag int64) {
+	if m != nil && m.KafkaPartitionLag != nil {
+		m.KafkaPartitionLag.WithLabelValues(strconv.Itoa(partition)).Set(float64(lag))
+	}
+}
+
+// ResetKafkaPartitionLag drops stale partition labels before a fresh snapshot.
+func (m *Metrics) ResetKafkaPartitionLag() {
+	if m != nil && m.KafkaPartitionLag != nil {
+		m.KafkaPartitionLag.Reset()
+	}
+}
+
+// IncKafkaLagLookupError counts a failed broker-side lag lookup.
+func (m *Metrics) IncKafkaLagLookupError() {
+	if m != nil && m.KafkaLagLookupErrors != nil {
+		m.KafkaLagLookupErrors.Inc()
+	}
+}
+
+// IncKafkaFetchError counts a FetchMessage error that was retried.
+func (m *Metrics) IncKafkaFetchError() {
+	if m != nil && m.KafkaFetchErrors != nil {
+		m.KafkaFetchErrors.Inc()
+	}
+}
+
+// IncKafkaCommitFailure counts a failed offset commit attempt.
+func (m *Metrics) IncKafkaCommitFailure() {
+	if m != nil && m.KafkaCommitFailures != nil {
+		m.KafkaCommitFailures.Inc()
+	}
+}
+
+// IncKafkaDLQWriteFailure counts a failed DLQ write attempt.
+func (m *Metrics) IncKafkaDLQWriteFailure() {
+	if m != nil && m.KafkaDLQWriteFailures != nil {
+		m.KafkaDLQWriteFailures.Inc()
 	}
 }
 

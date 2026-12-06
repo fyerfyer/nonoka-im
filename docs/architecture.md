@@ -1,6 +1,6 @@
 # 架构
 
-> Status: current。本文描述当前 `main` 的进程拓扑、包边界和主流程；代码和 `test/architecture/architecture_test.go` 是最终事实来源。
+> Status: current。本文描述当前 `main` 的进程拓扑、包边界和主流程；代码和 `test/architecture/architecture_test.go` 是最终事实来源。数据归属、投递保证、故障模型和容量边界见 [design/guarantees-and-limits.md](design/guarantees-and-limits.md)。
 
 Module path: `github.com/fyerfyer/nonoka-im`。
 
@@ -196,6 +196,8 @@ IM mention/DM
 | OpenFGA | 群成员、Agent 分享、平台管理员等授权关系 |
 
 Redis 不是消息的 durable store；MongoDB 才是消息正文、inbox 和 topic sequence floor 的权威来源。Redis 丢失后客户端需要重新认证，但不会丢已持久化消息。
+
+数据归属、跨存储一致性、at-least-once 投递、故障模型和容量边界的完整说明见 [design/guarantees-and-limits.md](design/guarantees-and-limits.md)；Helm profile 与 IM-only API 范围见 [operations/deployment-matrix.md](operations/deployment-matrix.md)。
 
 ## 10. 配置、生命周期与可观测性
 

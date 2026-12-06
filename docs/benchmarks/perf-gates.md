@@ -110,7 +110,7 @@ Profiling 是 best-effort：缺少 pprof endpoint 或 cgroup 文件只产生 war
 
 ## 6. 输出
 
-`test/loadtest/reports/perf-gates-YYYYMMDD-HHMMSS/`：
+`test/loadtest/reports/perf-gates-YYYYMMDD-HHMMSS/`（本地证据，不随仓库提交）：
 
 ```text
 summary.json                    overall pass/fail + per-scenario summaries
@@ -222,7 +222,7 @@ Flags：`-uri`、`-db`、`-collection`、`-writers`、`-duration`、`-warmup`、
 - host、CPU、内存、磁盘、kernel；
 - Docker CPU limits 和 `configs/*.yaml`；
 - commit SHA 和 measured duration；
-- raw report 目录，例如 `test/loadtest/reports/perf-gates-20261201-002136/`。
+- raw report 目录（本地证据，不提交），例如 `test/loadtest/reports/perf-gates-20261201-002136/`。
 
 新报告放 [reports/](reports/)，并在 [README.md](README.md) 索引。
 

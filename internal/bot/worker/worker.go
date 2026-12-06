@@ -12,7 +12,6 @@ import (
 	botdata "github.com/fyerfyer/nonoka-im/internal/data/bot"
 	"github.com/fyerfyer/nonoka-im/internal/kafka"
 	"github.com/fyerfyer/nonoka-im/internal/messaging"
-	"github.com/fyerfyer/nonoka-im/internal/metrics"
 
 	"github.com/go-kratos/kratos/v2/log"
 )
@@ -22,7 +21,6 @@ type Worker struct {
 	Consumer  *kafka.Consumer
 	Delivery  *botapp.DeliveryService
 	Store     *botdata.Store
-	Metrics   *metrics.Metrics
 	Log       *log.Helper
 	Workers   int
 	Poll      time.Duration

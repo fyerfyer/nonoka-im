@@ -11,7 +11,7 @@
 - 每用户一个 Agent（`HOT_AGENTS=0`），避免单 Agent daily-run quota 限制 replica 比较。
 - 8-replica 行强制重建所有 agent-worker，scale Postgres `POSTGRES_MAX_CONNECTIONS=800`；否则 direct pool 预算会超过默认 500。
 
-Raw report：[`test/loadtest/reports/agent-matrix-20261203-060930/summary.md`](../../../test/loadtest/reports/agent-matrix-20261203-060930/summary.md)。
+原始 run 为本地证据，不随仓库提交；curated 结果见本文。当时的原始目录名为 `test/loadtest/reports/agent-matrix-20261203-060930/`，不代表仓库里仍有该文件。
 
 ## 2. 结果
 

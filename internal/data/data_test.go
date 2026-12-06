@@ -26,7 +26,7 @@ func TestNewRedisClientTopologyValidation(t *testing.T) {
 
 func TestNewRedisClientBuildsSingleNodeClient(t *testing.T) {
 	client, err := newRedisClient(&conf.Data_Redis{
-		Mode: "single", Addr: "127.0.0.1:6380",
+		Mode: "single", Addr: "127.0.0.1:6381",
 		ReadTimeout: durationpb.New(200 * time.Millisecond),
 	})
 	if err != nil {

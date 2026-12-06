@@ -1,11 +1,29 @@
+{{- if include "nonoka.anyComponentEnabled" . }}
+{{- $gatewayOverride := default (dict) .Values.config.gateway }}
 {{- $gateway := .Files.Get "files/gateway.yaml" | fromYaml }}
-{{- $gateway = mustMergeOverwrite $gateway (deepCopy (default (dict) .Values.config.gateway)) }}
+{{- $gateway = mustMergeOverwrite $gateway (deepCopy $gatewayOverride) }}
+{{- if not (dig "server" "http" "addr" "" $gatewayOverride) }}
+{{- $server := default (dict) $gateway.server }}
+{{- $http := default (dict) $server.http }}
+{{- $_ := set $http "addr" (printf "0.0.0.0:%d" (int .Values.gateway.ports.http)) }}
+{{- $_ := set $server "http" $http }}
+{{- $_ := set $gateway "server" $server }}
+{{- end }}
+{{- if not (dig "server" "grpc" "addr" "" $gatewayOverride) }}
+{{- $server := default (dict) $gateway.server }}
+{{- $grpc := default (dict) $server.grpc }}
+{{- $_ := set $grpc "addr" (printf "0.0.0.0:%d" (int .Values.gateway.ports.grpc)) }}
+{{- $_ := set $server "grpc" $grpc }}
+{{- $_ := set $gateway "server" $server }}
+{{- end }}
 {{- $msgworker := .Files.Get "files/msgworker.yaml" | fromYaml }}
 {{- $msgworker = mustMergeOverwrite $msgworker (deepCopy (default (dict) .Values.config.msgworker)) }}
 {{- $agentWorker := .Files.Get "files/agent-worker.yaml" | fromYaml }}
 {{- $agentWorker = mustMergeOverwrite $agentWorker (deepCopy (default (dict) .Values.config.agentWorker)) }}
+{{- $_ := set $agentWorker.data.kafka "topic" (include "nonoka.agentEventsTopic" .) }}
 {{- $botWorker := .Files.Get "files/bot-worker.yaml" | fromYaml }}
 {{- $botWorker = mustMergeOverwrite $botWorker (deepCopy (default (dict) .Values.config.botWorker)) }}
+{{- $_ := set $botWorker.data.kafka "topic" (include "nonoka.botEventsTopic" .) }}
 {{- $labels := mergeOverwrite (dict) .Values.commonLabels (include "nonoka.labels" (dict "root" $ "component" "") | fromYaml) }}
 apiVersion: v1
 kind: ConfigMap
@@ -26,3 +44,4 @@ data:
     {{- toYaml $agentWorker | nindent 4 }}
   bot-worker.yaml: |
     {{- toYaml $botWorker | nindent 4 }}
+{{- end }}

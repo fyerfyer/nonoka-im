@@ -16,6 +16,31 @@ import (
 
 var firstSDKError atomic.Bool
 
+// sdkPipelineActive reports whether the current run actually enables the SDK
+// pipelined send path. Raw mode ignores the SDK flags, so it must report false
+// even when -sdk-pipeline was passed.
+func sdkPipelineActive() bool {
+	return *mode == "sdk" && *sdkPipeline
+}
+
+// effectiveSDKInflight returns the per-user in-flight limit for SDK sends.
+// An explicit -sdk-inflight value is honored as-is; 0 derives a small capacity
+// from the message rate and caps the automatic value at 16 so a high rate does
+// not silently create an unbounded goroutine fan-out.
+func effectiveSDKInflight(configured int, rate float64) int {
+	if configured > 0 {
+		return configured
+	}
+	capacity := int(math.Ceil(rate * 2))
+	if capacity < 1 {
+		capacity = 1
+	}
+	if capacity > 16 {
+		capacity = 16
+	}
+	return capacity
+}
+
 type sdkUser struct {
 	id          int64
 	globalIndex int
@@ -121,16 +146,7 @@ func runSDKLoad(wsURLs []string) {
 				return
 			}
 			events, cancel := client.Realtime.Subscribe()
-			capacity := *sdkInflight
-			if capacity <= 0 {
-				capacity = int(math.Ceil(*msgRate * 2))
-			}
-			if capacity < 1 {
-				capacity = 1
-			}
-			if capacity > 16 {
-				capacity = 16
-			}
+			capacity := effectiveSDKInflight(*sdkInflight, *msgRate)
 			ring[idx] = &sdkUser{
 				id: rec.userID, globalIndex: rec.index, token: rec.token,
 				client: client, events: events, cancel: cancel,
@@ -341,7 +357,6 @@ func (u *sdkUser) sendLoop(ctx context.Context, sched *sendScheduler, idx int, r
 			case <-ctx.Done():
 				return
 			}
-			atomic.AddInt64(totalSent, 1)
 			sendWG.Add(1)
 			go func() {
 				defer sendWG.Done()
@@ -363,6 +378,9 @@ func (u *sdkUser) sendLoop(ctx context.Context, sched *sendScheduler, idx int, r
 					starts.Delete(clientID)
 					return
 				}
+				// total_sent means a completed send, matching closed-loop SDK
+				// mode. Enqueueing must not inflate delivered/offered counts.
+				atomic.AddInt64(totalSent, 1)
 				atomic.AddInt64(totalAcked, 1)
 				collector.addAck(time.Since(start).Seconds())
 			}()

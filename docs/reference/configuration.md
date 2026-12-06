@@ -255,6 +255,19 @@ observability:
 
 ## 4. 环境变量
 
+### 组件 / profile secret 矩阵
+
+| 组件 / profile | 必须配置的 secret |
+| --- | --- |
+| Gateway（IM-only） | `INTERNAL_PUSH_TOKEN`、`AGENT_SECRET_KEY`（即使不启动 Agent worker 也要配置：签名媒体 URL、Agent credential API 和 bot 凭据校验共用这把 key） |
+| Gateway（full profile） | 同上，另加 `AGENT_WORKER_JWT_SECRET`、`BOT_SECRET_KEY`、provider key（按 `model_catalog.key_ref`） |
+| MsgWorker | `INTERNAL_PUSH_TOKEN`（与 Gateway 相同） |
+| AgentWorker | `INTERNAL_PUSH_TOKEN`、`AGENT_SECRET_KEY`、`AGENT_WORKER_JWT_SECRET` |
+| BotWorker | `BOT_SECRET_KEY`；未设置时回退到 `AGENT_SECRET_KEY`，两者至少有一个 32+ 字节的值 |
+| Migrate / 一次性任务 | 数据库/存储凭据；不需要 Agent/Bot secret |
+
+所有 secret 至少 32 字节，生产环境用 `openssl rand -hex 32` 生成；`NONOKA_ENV=production` 会拒绝空值、仓库 demo 值和 `change-me` 占位符。网关、msgworker、agent-worker 必须共享同一个 `INTERNAL_PUSH_TOKEN`。
+
 ### 共享 secret / 身份
 
 | 变量 | 作用 |

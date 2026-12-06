@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Lightweight closure v3 (2026-12)
+
+- MsgWorker now exposes broker-side committed group lag, per-partition lag, fetch/processed/commit ages, in-flight/oldest-in-flight messages, `commit_pending`, and fetch/commit/DLQ-write failure counters. New Prometheus alerts cover consumer, commit and handler stalls plus stale lag data; `scripts/msgworker-recover.sh` provides bounded manual recovery (dry-run by default, sample agreement, 30m cooldown, 3 restarts per 6h) without changing Kafka offsets. There is still no in-process auto-restart.
+- Job probe `/metrics` endpoints honor `OBSERVABILITY_METRICS_TOKEN`; msgworker and bot-worker expose `nonoka_db_pool_*` metrics, with saturation/wait-growth alerts.
+- Wired previously registered IM push and idempotency counters, and added a bounded dynamic gateway-connection GC that closes stale/non-ready/shut-down connections and clears expired dial-failure cooldowns.
+- K8s bench captures cAdvisor CPU/memory evidence as `resources.json` / `resource_pressure`, adds a `resource_evidence` gate, and supports optional token-protected pprof with `PROFILE=1`. `scripts/k8s-bench-sweep.sh` runs msgworker CPU/concurrency sweeps with dry-run default and automatic Helm rollback; chart assertions now total 185.
+- Test dependencies now use dedicated host ports (PostgreSQL 5433, Redis 6381, MongoDB 27018, Kafka 9093, Meilisearch 7701, OpenFGA 8081) so integration tests can run beside the demo stack; demo ports remain 5432/6380/27017/9092/7700/8080.
+- Added `make msgworker-recover`, `make alert-rules-test`, `make k8s-bench-test`, `make k8s-bench-sweep`, and a 45m `INTEGRATION_TIMEOUT`.
+- Removed all tracked raw load-test reports. `test/loadtest/reports/` is now local-only and ignored except for its README; curated results remain in `docs/benchmarks/reports/`. The 2026-12-06 sustainable K8s run and a 3-variant msgworker CPU sweep both passed; see [2026-12-k8s-benchmark-v3.md](docs/benchmarks/reports/2026-12-k8s-benchmark-v3.md) and [2026-12-msgworker-tuning.md](docs/benchmarks/reports/2026-12-msgworker-tuning.md). CPU defaults unchanged because the sweep showed no clear improvement.
+- Documented the remaining implementation limits and manual recovery boundaries in `docs/design/known-limitations.md`.
+
+### Kubernetes HA closure (2026-12)
+
+- Helm chart now has component flags and explicit profiles: IM-only (default), IM + external Bot, full Agent platform, production HA, multi-node kind HA lab and single-node quick lab. Disabled components render no dangling Deployment/Service/PDB/HPA/NetworkPolicy/ServiceMonitor.
+- Chart correctness: gateway listen ports follow values; PDB depends on `max(replicas, hpa.minReplicas)`; HPA-enabled Deployments use the HPA floor; NetworkPolicy separates ingress/egress namespaces and supports probe/public CIDRs, extended data ports and migration egress; `agent-events` topic has one source; migration `DB_MIGRATE` cannot be overridden by `extraEnv`; headless gateway-grpc publishes not-ready addresses.
+- Gateway dispatch resolves one node ID from `-node-id`/`GATEWAY_NODE_ID` and uses `dispatch.gateways` as the Redis-unavailable fallback; `/v1/dispatch/gateway` returns deduped URLs.
+- Web client uses `gatewayUrls` for reconnect failover and supports `NEXT_PUBLIC_GATEWAY_ORIGINS` in CSP; the Go SDK discovery/rotation behavior is documented.
+- Multi-node kind lab: 1 control-plane + 3 workers, Calico NetworkPolicy, metrics-server HPA, Traefik ingress, dependencies pinned to the control-plane, and `values-ha-lab.yaml` with PDB/HPA/fast Agent drill settings.
+- New HA drills: Eviction-API PDB, node drain, rollout, HPA scale up/down, ingress failover, NetworkPolicy connectivity, topology spread, and Agent graceful/SIGKILL/sweeper drills with DB/Mongo/Kafka gates.
+- New `scripts/k8s-bench.sh` K8s deployment regression harness (P2P/group/reconnect/agent) and opt-in `test/k8se2e`; kind remains a single-host lab, not a production capacity claim.
+- HA closure hardening: NetworkPolicy peers normalize bare `podSelector` maps to `matchLabels`; Kafka topic creation retries metadata propagation across replicas; Kafka readers apply a default `read_timeout` so a broker/CNI blackhole cannot hang a partition reader forever; fake Agent runtime resolves the catalog model without requiring a provider key; gateway fault drills also gate Kafka Stable/lag 0 and DLQ delta 0; rollout gates `availableReplicas >= desired` instead of treating a maxSurge Pending pod as a capacity loss; the lab Kafka readiness probe is TCP and its CPU limit is 2, and msgworker HPA uses a 200m request so idle polling cannot pin it at max.
+- The multi-node HA drill results are recorded in `docs/benchmarks/reports/2026-12-k8s-ha-drills.md`; the K8s bench results are in `docs/benchmarks/reports/2026-12-k8s-benchmark.md`.
+
 ### Release hardening (2026-12)
 
 - Snowflake message IDs are now strings end-to-end in Web/Agent JSON; Web no longer converts them through `Number()`, Go SDK accepts both strings and numbers, and P2P/system ACKs resolve canonical messages by `topic_seq` instead of trusting a client-supplied 64-bit `msg_id`.
@@ -21,6 +44,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Documentation
 
+- Added `docs/design/guarantees-and-limits.md` with the data ownership/consistency matrix, at-least-once delivery semantics, failure model, capacity boundaries and explicit non-goals; the README, AGENTS guide, architecture and operations docs now link to it.
+- Added `docs/operations/deployment-matrix.md` covering IM-only / IM+Bot / Full × single/HA profiles, dependencies and required Secret keys, the `agent-events` topic requirement, IM-only API surface and SDK scope.
+- Documented standalone HA profiles `values-im-ha.yaml` / `values-im-bot-ha.yaml` in the deployment matrix; profiles only select workloads and do not remove gateway dependencies or APIs. `values-ha.yaml` defaults to Traefik; `values-ha-nginx.yaml` is a legacy ingress overlay.
+- Corrected Kubernetes docs: NetworkPolicy selectors are normalized by the chart helper (no longer "renders bare maps as-is"), Traefik is the recommended/default lab ingress, kind NodePort 30080 maps to host 18000, and the fake Agent runtime delay is 2s in the lab (150ms code default).
 - Restructured `docs/` into getting-started, development, architecture, design, operations, reference, benchmarks and archive sections. The README and AGENTS guide are now concise entry points; historical plans and superseded reports moved to `docs/archive/` with status banners.
 - Documented message delivery, Agent runtime, configuration, WebSocket protocol, metrics and troubleshooting from the current code. Fixed stale Redis sequence wording, Agent DTO fields and the `agent-events` key comment.
 - Markdown is no longer hard-wrapped; `make docs-format` / `make docs-check` and a docs CI workflow enforce Prettier formatting and relative links.

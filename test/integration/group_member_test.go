@@ -22,7 +22,7 @@ func setupGroupMemberTest(t *testing.T) (*data.Data, func()) {
 			Source: "host=127.0.0.1 user=postgres password=root dbname=nonoka_im_test port=5433 sslmode=disable TimeZone=Asia/Shanghai",
 		},
 		Redis: &conf.Data_Redis{
-			Addr: "127.0.0.1:6380",
+			Addr: "127.0.0.1:6381",
 		},
 	}
 	d, cleanup, err := data.NewData(confData)

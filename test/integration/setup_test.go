@@ -70,11 +70,11 @@ const (
 	testBaseURL  = "http://127.0.0.1:18000"
 	testWSURL    = "ws://127.0.0.1:18000/ws"
 
-	testKafkaBroker = "127.0.0.1:9092"
+	testKafkaBroker = "127.0.0.1:9093"
 	testKafkaTopic  = "im-messages-test"
 
 	testOpenFGADefaultToken = "nonoka-openfga-test-key"
-	testMeilisearchURL      = "http://127.0.0.1:7700"
+	testMeilisearchURL      = "http://127.0.0.1:7701"
 	testMeilisearchKey      = "nonoka-search-test-key"
 	testMeilisearchIndex    = "messages-test"
 )
@@ -144,7 +144,7 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	ctx := context.Background()
 	confData := &conf.Data{
 		Database: &conf.Data_Database{Source: "host=127.0.0.1 user=postgres password=root dbname=nonoka_im_test port=5433 sslmode=disable TimeZone=Asia/Shanghai"},
-		Redis:    &conf.Data_Redis{Addr: "127.0.0.1:6380"},
+		Redis:    &conf.Data_Redis{Addr: "127.0.0.1:6381"},
 	}
 	d, cleanup, err := data.NewData(confData)
 	if err != nil {
@@ -188,7 +188,18 @@ func setupTestServer(t *testing.T, useKafka bool) *testServer {
 	authRepo := imdata.NewAuthRepo(d.DB(), d.Redis, testLogger)
 	authUC := biz.NewAuthUsecase(authRepo, authConf)
 	authSvc := service.NewAuthService(authUC)
-	dispatchSvc := gateway.NewDispatchService(d.Redis, &conf.Dispatch{Strategy: "consistent_hash"}, testLogger)
+	// Keep a static fallback list in the integration server so the HTTP
+	// dispatch endpoint is deterministic when Redis has no live heartbeats.
+	// The duplicate entry exercises URL deduplication by the dispatch service.
+	dispatchConf := &conf.Dispatch{
+		Strategy: "consistent_hash",
+		Gateways: []*conf.GatewayNode{
+			{NodeId: "gateway-test", GatewayUrl: testWSURL},
+			{NodeId: "gateway-test-2", GatewayUrl: "ws://127.0.0.1:18002/ws"},
+			{NodeId: "gateway-test-dup", GatewayUrl: testWSURL},
+		},
+	}
+	dispatchSvc := gateway.NewDispatchService(d.Redis, dispatchConf, "gateway-test", testLogger)
 	fgaAuthorizer, fgaCleanup := setupOpenFGA(t)
 
 	gwManager := gateway.NewManager(testLogger)
@@ -1013,7 +1024,7 @@ func setupTestRedis(t *testing.T) redis.UniversalClient {
 		t.Skip("skipping integration test in short mode: requires redis")
 	}
 	client := redis.NewClient(&redis.Options{
-		Addr: "127.0.0.1:6380",
+		Addr: "127.0.0.1:6381",
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

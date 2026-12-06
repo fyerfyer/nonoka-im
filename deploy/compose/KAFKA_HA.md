@@ -53,7 +53,7 @@ go run ./cmd/nonoka-im -conf configs/config.test.yaml
 go run ./cmd/msgworker -conf configs/config.test.yaml
 ```
 
-`KAFKA_BROKERS` is an existing runtime override in both processes. The rest of the test config still points at the integration-test ports (`5433`, `6380`, `27018`); adjust the config or environment to match your infrastructure. The HA lab is independent of the test stack's own Kafka on `9092`.
+`KAFKA_BROKERS` is an existing runtime override in both processes. The rest of the test config still points at the integration-test ports (`5433`, `6381`, `27018`); adjust the config or environment to match your infrastructure. The HA lab is independent of the test stack's own Kafka on `9093`.
 
 ### Option B: scale compose containers
 
@@ -119,7 +119,7 @@ METRICS_URLS='gw1=http://127.0.0.1:8001/metrics,gw2=http://127.0.0.1:8002/metric
 REUSE_LOADTEST=1 ./scripts/fault-kafka.sh
 ```
 
-Outputs go to `test/loadtest/reports/fault-kafka-<timestamp>/`:
+Outputs go to `test/loadtest/reports/fault-kafka-<timestamp>/` (local evidence, not committed):
 
 - `summary.json` and `summary.md` — gates, group state, metric deltas, failures;
 - `metrics/before/*.prom`, `metrics/after/*.prom` — raw Prometheus snapshots;
