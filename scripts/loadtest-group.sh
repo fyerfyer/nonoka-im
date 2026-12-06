@@ -35,7 +35,7 @@
 # Kafka lag gate (before the measured run):
 #   KAFKA_GROUP          consumer group                       (msgworker-group)
 #   KAFKA_CONTAINER      Kafka container name                 (auto-discovered)
-#   KAFKA_BOOTSTRAP      bootstrap inside the container       (auto: localhost:19092, :9092)
+#   KAFKA_BOOTSTRAP      bootstrap inside the container       (auto: localhost:19092, :9093)
 #   LAG_WAIT_TIMEOUT     seconds to wait for lag 0            (120)
 #   LAG_POLL_INTERVAL    poll interval in seconds             (2)
 #   REQUIRE_LAG_ZERO=1   fail instead of warning on timeout
@@ -282,8 +282,8 @@ kafka_bootstrap_candidates() {
     printf '%s\n' "$KAFKA_BOOTSTRAP"
   else
     # 19092 is the in-container listener used by the demo/scale compose files;
-    # 9092 is the Apache Kafka test dependency.
-    printf '%s\n' 'localhost:19092' 'localhost:9092'
+    # 9093 is the Apache Kafka test dependency.
+    printf '%s\n' 'localhost:19092' 'localhost:9093'
   fi
 }
 

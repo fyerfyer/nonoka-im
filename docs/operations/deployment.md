@@ -14,7 +14,7 @@ Kubernetes 部署使用 `deploy/helm/nonoka-im`：chart 只管理 gateway/msgwor
 | `make demo-scale` | nginx → 2 gateways、N msgworkers、可选 agent replicas、3 节点 Mongo RS | nginx `:18000`、gateways `:8001`/`:8002`、web `:3001` | `configs/config.scale.yaml`、`agent-worker.yaml`、`bot-worker.yaml` |
 | `make demo-perf` | 2 gateways + N msgworkers 的 lean 栈；不启动 web/agent/bot/search/Jaeger | nginx `:18000`、gateways `:8001`/`:8002` | `configs/config.perf.yaml` |
 | `make demo-cluster` | Redis Cluster benchmark 拓扑 | nginx `:18000`、gateways `:8001`/`:8002` | `configs/config.cluster.yaml` |
-| `make test-deps-up` | 集成测试依赖：PostgreSQL、Redis、MongoDB、Kafka、Meilisearch、OpenFGA | 5433 / 6380 / 27018 / 9092 / 7700 / 8081 | `deploy/compose/test.yml` |
+| `make test-deps-up` | 集成测试依赖：PostgreSQL、Redis、MongoDB、Kafka、Meilisearch、OpenFGA | 5433 / 6381 / 27018 / 9093 / 7701 / 8081 | `deploy/compose/test.yml` |
 
 ```bash
 make demo

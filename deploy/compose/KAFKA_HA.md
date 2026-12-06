@@ -53,7 +53,7 @@ go run ./cmd/nonoka-im -conf configs/config.test.yaml
 go run ./cmd/msgworker -conf configs/config.test.yaml
 ```
 
-`KAFKA_BROKERS` is an existing runtime override in both processes. The rest of the test config still points at the integration-test ports (`5433`, `6380`, `27018`); adjust the config or environment to match your infrastructure. The HA lab is independent of the test stack's own Kafka on `9092`.
+`KAFKA_BROKERS` is an existing runtime override in both processes. The rest of the test config still points at the integration-test ports (`5433`, `6381`, `27018`); adjust the config or environment to match your infrastructure. The HA lab is independent of the test stack's own Kafka on `9093`.
 
 ### Option B: scale compose containers
 

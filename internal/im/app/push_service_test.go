@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type recordingPusher struct {
@@ -114,6 +116,84 @@ func (p *seqRecordingPusher) BatchPushReceiptsToUsers(context.Context, []domain.
 	return 0, nil, nil
 }
 func (p *seqRecordingPusher) Close() error { return nil }
+
+type failedRecipientPusher struct {
+	failed []int64
+	err    error
+}
+
+func (p *failedRecipientPusher) BatchPushToUsers(_ context.Context, userIDs []int64, _ *domain.PushMessage) (int32, []int64, error) {
+	if p.err != nil {
+		return 0, nil, p.err
+	}
+	return int32(len(userIDs) - len(p.failed)), p.failed, nil
+}
+func (p *failedRecipientPusher) PushReceiptToUser(context.Context, int64, *domain.SendReceipt) (int32, error) {
+	return 1, nil
+}
+func (p *failedRecipientPusher) BatchPushReceiptsToUsers(context.Context, []domain.ReceiptBatchItem) (int32, []domain.ReceiptFailure, error) {
+	return 0, nil, nil
+}
+func (p *failedRecipientPusher) Close() error { return nil }
+
+type recordingRetryQueue struct {
+	users []int64
+	calls int
+}
+
+func (q *recordingRetryQueue) ScheduleRetry(_ context.Context, userID int64, _ *domain.PushMessage) error {
+	q.users = append(q.users, userID)
+	q.calls++
+	return nil
+}
+
+func (q *recordingRetryQueue) ScheduleRetries(_ context.Context, userIDs []int64, _ *domain.PushMessage) error {
+	q.users = append(q.users, userIDs...)
+	q.calls++
+	return nil
+}
+
+func TestPushServiceCountsP2PFailureAndScheduledRetry(t *testing.T) {
+	m := metrics.NewMetrics()
+	retries := &recordingRetryQueue{}
+	svc := &PushService{
+		Pusher:     &failedRecipientPusher{failed: []int64{2}},
+		RetryQueue: retries,
+		Metrics:    m,
+	}
+	svc.deliverP2POrSystem(context.Background(), &domain.Message{
+		ID: 1, Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText,
+		Content: []byte("hi"), TopicSeq: 1, ClientMsgID: "c1",
+	}, []int64{2})
+
+	if got := testutil.ToFloat64(m.PushFailedTotal); got != 1 {
+		t.Fatalf("push failed counter = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(m.PushRetryTotal); got != 1 {
+		t.Fatalf("push retry counter = %v, want 1", got)
+	}
+	if retries.calls != 1 || len(retries.users) != 1 || retries.users[0] != 2 {
+		t.Fatalf("scheduled retries = %+v, want one retry for user 2", retries)
+	}
+}
+
+func TestPushServiceCountsDuplicateReceiptRepair(t *testing.T) {
+	m := metrics.NewMetrics()
+	svc := &PushService{Pusher: &recordingPusher{}, Metrics: m}
+	msg := domain.Message{
+		ID: 7, Topic: "p2p_1_2", SenderID: 1, TopicSeq: 3, ClientMsgID: "dup-1",
+	}
+	svc.DeliverSendReceipt(context.Background(), HandleResult{Message: msg, ReceiptOnly: true, Duplicate: true})
+	if got := testutil.ToFloat64(m.DuplicateReceiptRepair); got != 1 {
+		t.Fatalf("duplicate receipt repair counter = %v, want 1", got)
+	}
+
+	// A non-duplicate receipt push must not be counted as a repair.
+	svc.DeliverSendReceipt(context.Background(), HandleResult{Message: msg})
+	if got := testutil.ToFloat64(m.DuplicateReceiptRepair); got != 1 {
+		t.Fatalf("duplicate receipt repair counter = %v after normal receipt, want 1", got)
+	}
+}
 
 func TestPushServiceGroupFanoutPreservesPerUserOrder(t *testing.T) {
 	pusher := &seqRecordingPusher{}

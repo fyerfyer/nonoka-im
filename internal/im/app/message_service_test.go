@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/fyerfyer/nonoka-im/internal/im/domain"
+	"github.com/fyerfyer/nonoka-im/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type testAuthorizer struct{ deny bool }
@@ -429,16 +432,44 @@ func TestHandleIncomingDuplicateUsesCanonicalMessageAndReceiptOnly(t *testing.T)
 type conflictWriter struct{ MessageWriter }
 
 func (w *conflictWriter) SaveP2P(context.Context, *domain.Message, *domain.OutboxEvent) ([]int64, bool, error) {
-	return nil, false, domain.ErrIdempotencyConflict
+	return nil, false, fmt.Errorf("save p2p: %w", domain.ErrIdempotencyConflict)
 }
 
 func TestHandleIncomingWrapsIdempotencyConflict(t *testing.T) {
-	svc := &MessageService{Writer: &conflictWriter{}, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}}
+	m := metrics.NewMetrics()
+	svc := &MessageService{Writer: &conflictWriter{}, IDs: fixedIDStub{}, Seqs: fixedSeqStub{}, Metrics: m}
 	_, err := svc.HandleIncoming(context.Background(), domain.Message{
 		Topic: "p2p_1_2", SenderID: 1, Type: domain.MessageTypeText, Content: []byte("x"), ClientMsgID: "c",
 	})
 	if !errors.Is(err, ErrIdempotencyConflict) {
 		t.Fatalf("error = %v, want ErrIdempotencyConflict", err)
+	}
+	if got := testutil.ToFloat64(m.IdempotencyConflict); got != 1 {
+		t.Fatalf("idempotency conflict counter = %v, want 1", got)
+	}
+}
+
+type batchConflictWriter struct{ MessageWriter }
+
+func (w *batchConflictWriter) SaveGroupBatch(context.Context, []*domain.Message) ([]int, bool, error) {
+	return nil, false, fmt.Errorf("save group batch: %w", domain.ErrIdempotencyConflict)
+}
+
+func TestHandleIncomingGroupBatchDoesNotCountFallbackConflict(t *testing.T) {
+	m := metrics.NewMetrics()
+	svc := &MessageService{
+		Writer: &batchConflictWriter{}, IDs: &countingIDStub{}, Seqs: &countingSeqStub{}, Metrics: m,
+	}
+	_, err := svc.HandleIncomingGroupBatch(context.Background(), []domain.Message{
+		{Topic: "grp_7", SenderID: 1, Type: domain.MessageTypeText, ClientMsgID: "a"},
+	})
+	if !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("batch error = %v, want ErrIdempotencyConflict", err)
+	}
+	// The consumer retries through the per-message path, which owns the
+	// counter, so the batch attempt must not count the same conflict.
+	if got := testutil.ToFloat64(m.IdempotencyConflict); got != 0 {
+		t.Fatalf("idempotency conflict counter = %v after batch failure, want 0", got)
 	}
 }
 
