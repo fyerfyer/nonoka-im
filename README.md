@@ -41,6 +41,14 @@ Nonoka IM 是一个用 Go 实现的即时通讯（IM）系统，采用**模块�
 - Prometheus metrics、OTLP trace（demo 默认 Jaeger）、Kafka DLQ、Agent outbox/search backlog 告警规则。
 - Kubernetes/Helm app-HA 部署路径：gateway/msgworker 多副本、迁移 Job、探针排空、PDB/HPA/Ingress 和 kind fault-drill lab。
 
+## Scope / not production SLA
+
+Nonoka IM 是一个可学习的轻量 IM + Agent 平台，不是开箱即用的生产 SLA 产品。消息路径提供 at-least-once 持久化、单 topic 有序、`client_msg_id` 幂等去重、在线推送 best-effort 和 durable pull/gap 恢复；它不提供端到端 exactly-once、跨存储事务或多 AZ 容灾。
+
+Helm 的 IM-only / IM+Bot / Full profile 只决定启动哪些 worker，不裁剪 gateway API，也不安装 PostgreSQL、MongoDB、Redis、Kafka、OpenFGA。所有 profile 都需要这些依赖和 Agent/Bot sealing key；kind/Compose 的 HA 和压测结果是 lab 证据，不是生产容量承诺。
+
+数据归属、投递语义、失败模型、容量边界和明确非目标见 [docs/design/guarantees-and-limits.md](docs/design/guarantees-and-limits.md)；profile、依赖/Secret 和 IM-only API 范围见 [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md)。
+
 ## 架构概览
 
 ```text
@@ -133,7 +141,7 @@ make k8s-fault-gateway
 make k8s-kind-down
 ```
 
-Chart profile：`values-im.yaml`（IM-only，默认）、`values-im-bot.yaml`（IM+Bot）、`values-full.yaml`（完整 Agent 平台）、`values-ha.yaml`（生产 HA 参考）、`values-ha-lab.yaml`（多节点 lab）。完整说明见 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
+Chart profile：`values-im.yaml`（IM-only，默认）、`values-im-bot.yaml`（IM+Bot）、`values-full.yaml`（完整 Agent 平台）、`values-ha.yaml`（完整 HA，Traefik 默认）、`values-im-ha.yaml` / `values-im-bot-ha.yaml`（standalone IM/IM+Bot HA）、`values-ha-nginx.yaml`（legacy ingress overlay）、`values-ha-lab.yaml`（多节点 lab）、`values-kind.yaml`（单节点 lab）。完整说明见 [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md) 和 [docs/operations/kubernetes.md](docs/operations/kubernetes.md)。
 
 ## 项目结构
 
@@ -188,7 +196,9 @@ Chart profile：`values-im.yaml`（IM-only，默认）、`values-im-bot.yaml`（
 | 主题 | 文档 |
 | --- | --- |
 | 快速开始 / 本地开发 | [docs/getting-started.md](docs/getting-started.md)、[docs/development.md](docs/development.md) |
+| 范围 / 保证 / 非目标 | [docs/design/guarantees-and-limits.md](docs/design/guarantees-and-limits.md) |
 | 架构与边界 | [docs/architecture.md](docs/architecture.md) |
+| 部署 profile / 依赖 / Secret | [docs/operations/deployment-matrix.md](docs/operations/deployment-matrix.md) |
 | 消息投递 / 群 fan-out | [docs/design/message-delivery.md](docs/design/message-delivery.md)、[docs/design/hot-group-fanout.md](docs/design/hot-group-fanout.md) |
 | Agent 运行时 / 调度 | [docs/design/agent-runtime.md](docs/design/agent-runtime.md)、[docs/design/agent-scheduling.md](docs/design/agent-scheduling.md) |
 | HTTP / WebSocket / Bot 协议 | [docs/reference/http-api.md](docs/reference/http-api.md)、[docs/reference/websocket.md](docs/reference/websocket.md)、[docs/reference/bot-protocol.md](docs/reference/bot-protocol.md) |

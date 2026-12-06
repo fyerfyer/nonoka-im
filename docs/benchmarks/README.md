@@ -49,6 +49,8 @@ Kubernetes 回归用 `make k8s-up` + `make k8s-bench`。它复用同一镜像和
 
 `test/loadtest/reports/` 里较早的非结构化 JSON 是本地实验产物，不是 curated result。根目录遗留的 `*_metrics.txt` / `loadtest_*.json` 也是历史快照；需要带环境和 summary 的报告时，使用上表目录。已被污染或过期的 pprof/agent matrix 在发布清理中删除，不再作为证据引用。
 
+已跟踪但未被当前报告引用的原始证据暂不删除，后续清理候选包括 `test/loadtest/reports/loadtest_*.json`、`test/loadtest/reports/gateway_metrics.txt`、`test/loadtest/reports/msgworker_metrics.txt`、`test/loadtest/reports/manual-*`、`test/loadtest/reports/baseline-*`、`test/loadtest/reports/cluster-final/`，以及 `test/loadtest/reports/perf-gates-20261130-155442/`、`test/loadtest/reports/perf-gates-20261201-002136/` 等较旧快照。删除前先确认没有 report 或 PR 链接引用它们，并保留至少一份可复现的 curated summary。
+
 ## 4. 新增报告
 
 创建 `docs/benchmarks/reports/<topic>-<YYYYMM>.md`，并在 `test/loadtest/reports/<topic>-<YYYYMMDD-HHMMSS>/` 放原始数据：

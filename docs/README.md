@@ -10,9 +10,9 @@
 | --- | --- | --- |
 | 第一次运行项目 | [getting-started.md](getting-started.md) | [architecture.md](architecture.md) |
 | 参与开发 | [development.md](development.md) | [architecture.md](architecture.md)、[AGENTS.md](../AGENTS.md) |
-| 负责部署/运维 | [operations/README.md](operations/README.md) | [operations/deployment.md](operations/deployment.md)、[operations/observability.md](operations/observability.md)、[operations/kubernetes.md](operations/kubernetes.md) |
+| 负责部署/运维 | [operations/README.md](operations/README.md) | [operations/deployment-matrix.md](operations/deployment-matrix.md)、[operations/deployment.md](operations/deployment.md)、[operations/kubernetes.md](operations/kubernetes.md) |
 | 对接 API / SDK | [reference/README.md](reference/README.md) | [reference/http-api.md](reference/http-api.md)、[reference/websocket.md](reference/websocket.md) |
-| 理解内部设计 | [design/README.md](design/README.md) | [design/message-delivery.md](design/message-delivery.md)、[design/agent-runtime.md](design/agent-runtime.md) |
+| 理解内部设计 | [design/README.md](design/README.md) | [design/guarantees-and-limits.md](design/guarantees-and-limits.md)、[design/message-delivery.md](design/message-delivery.md)、[design/agent-runtime.md](design/agent-runtime.md) |
 | 做性能测试 | [benchmarks/README.md](benchmarks/README.md) | [benchmarks/perf-gates.md](benchmarks/perf-gates.md) |
 | 查历史方案 | [archive/README.md](archive/README.md) | 对应归档文档 |
 
@@ -35,6 +35,7 @@
 ### 架构与设计
 
 - [architecture.md](architecture.md) — 进程拓扑、bounded context、依赖方向、消息/Agent/Bot 主流程、存储职责。
+- [design/guarantees-and-limits.md](design/guarantees-and-limits.md) — 数据归属/一致性矩阵、at-least-once 投递、故障模型、容量边界和非目标。
 - [design/message-delivery.md](design/message-delivery.md) — topic/seq/msg_id、幂等、回执、撤回、pull/gap、群 fan-out。
 - [design/hot-group-fanout.md](design/hot-group-fanout.md) — 群消息批量持久化、`CMD_NOTIFY_BATCH` / `CMD_ACK_BATCH`、有序 lane。
 - [design/agent-runtime.md](design/agent-runtime.md) — model catalog、run 生命周期、claim、审批、工具/MCP/Skill、stream/replay。
@@ -44,6 +45,7 @@
 ### 部署与运维
 
 - [operations/README.md](operations/README.md) — 运维文档索引。
+- [operations/deployment-matrix.md](operations/deployment-matrix.md) — IM-only / IM+Bot / Full × single/HA profile、依赖/Secret、`agent-events` 要求和 IM-only API 范围。
 - [operations/deployment.md](operations/deployment.md) — demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查。
 - [operations/kubernetes.md](operations/kubernetes.md) — Helm chart profiles、多节点 kind HA lab、PDB/drain/rollout/HPA/Ingress/NetworkPolicy、gateway/msgworker/agent drill 和 runbook。
 - [operations/observability.md](operations/observability.md) — health/ready、metrics、OTLP/Jaeger、告警、pprof、日志。

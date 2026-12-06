@@ -8,18 +8,22 @@
 
 ## 1. Chart 结构
 
-chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 `values.yaml`、`values-ha.yaml`、`values-kind.yaml`。chart 不包含任何数据库或消息队列的 StatefulSet/Deployment；依赖端点通过 values 或 `existingSecret` 注入。
+chart 位于 `deploy/helm/nonoka-im/`，默认、组件、HA 和 lab 场景使用 `values*.yaml`；`values-im-ha.yaml` / `values-im-bot-ha.yaml` 是 standalone HA profile，`values-ha-nginx.yaml` 是给存量 ingress-nginx 环境的 legacy ingress overlay。chart 不包含任何数据库或消息队列的 StatefulSet/Deployment；依赖端点通过 values 或 `existingSecret` 注入。
 
 | 文件 | 作用 |
 | --- | --- |
 | `Chart.yaml` | chart 元数据和 `appVersion`（未设置 `image.tag` 时作为镜像 tag）。 |
 | `values.yaml` | 安全默认值：IM-only（gateway + msgworker）；Agent/Bot worker 默认关闭；HPA、PDB、NetworkPolicy、Ingress 默认关闭。 |
 | `values-im.yaml` / `values-im-bot.yaml` / `values-full.yaml` | 显式组件 profile：IM-only、IM + 外部 Bot、完整 Agent 平台。 |
-| `values-ha.yaml` | 生产 HA 参考：四个 workload 多副本、PDB/HPA/拓扑分布/NetworkPolicy。 |
-| `values-ha-lab.yaml` | 多节点 kind lab：Traefik、PDB/HPA、NetworkPolicy、fake Agent runtime 和快速 drill 参数。 |
-| `values-kind.yaml` | 单节点 kind 快速 lab：NodePort 30080、低资源、自动建 topic 和 lab 镜像 tag 等。 |
+| `values-im-ha.yaml` / `values-im-bot-ha.yaml` | standalone HA profile：分别启用 gateway+msgworker 或 gateway+msgworker+bot-worker，保留多副本/PDB/HPA/拓扑/NetworkPolicy/Ingress。 |
+| `values-ha.yaml` | 完整 HA 参考：四个 workload 多副本、PDB/HPA/拓扑分布/NetworkPolicy，默认 Traefik。 |
+| `values-ha-nginx.yaml` | legacy ingress overlay：在存量环境需要 ingress-nginx 时叠加到任一 HA profile（`values-ha.yaml` / `values-im-ha.yaml` / `values-im-bot-ha.yaml`）。 |
+| `values-ha-lab.yaml` | 多节点 kind lab：默认 Traefik、PDB/HPA、NetworkPolicy、fake Agent runtime 和快速 drill 参数。 |
+| `values-kind.yaml` | 单节点 kind 快速 lab：四个 workload、NodePort 30080（映射宿主 18000）、低资源、自动建 topic 和 lab 镜像 tag 等。 |
 | `files/{gateway,msgworker,agent-worker,bot-worker}.yaml` | 基础 YAML 配置，渲染进 ConfigMap；`config.<component>` 做深度覆盖。 |
 | `templates/` | Deployment、Service、ConfigMap、迁移 Job、PDB、HPA、ServiceMonitor 等资源。 |
+
+组件组合、依赖/Secret、`agent-events` 要求和 IM-only API 范围见 [deployment-matrix.md](deployment-matrix.md)。
 
 主要 values：
 
@@ -34,7 +38,7 @@ chart 位于 `deploy/helm/nonoka-im/`，默认、HA 和 kind 场景分别使用 
 | `global.nodeSelector` / `global.tolerations` / `global.affinity` / `global.topologySpreadConstraints` | 全局调度默认值；组件级配置覆盖。 |
 | `gateway.replicas` / `msgworker.replicas` / `agentWorker.replicas` / `botWorker.replicas` | 各 workload 副本数；HPA 开启时 Deployment 以 `hpa.minReplicas` 为下限。 |
 | `gateway.publicUrl` | 客户端拿到的公共 WebSocket URL，例如 `wss://im.example.com/ws`。 |
-| `gateway.service.type` / `gateway.service.port` / `gateway.service.nodePort` | 公共 HTTP/WS Service；kind 使用 `NodePort` + 30080。 |
+| `gateway.service.type` / `gateway.service.port` / `gateway.service.nodePort` | 公共 HTTP/WS Service；kind 使用 `NodePort` 30080，再通过 `extraPortMappings` 暴露为宿主 18000。 |
 | `gateway.grpcService.enabled` | 创建 headless `gateway-grpc` Service，供 msgworker/agent-worker 按 pod 发现。 |
 | `gateway.ingress.*` | Ingress 开关、class、annotations、hosts、TLS。 |
 | `gateway.terminationGracePeriodSeconds` / `gateway.preStopSleepSeconds` | gateway 排空窗口。 |
@@ -85,7 +89,21 @@ helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
   --set existingSecret=nonoka-im-secrets --wait
 ```
 
-生产 HA 安装示例：
+HA profile 直接使用各自的 values 文件：
+
+```bash
+# IM-only HA
+helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-im-ha.yaml \
+  --set existingSecret=nonoka-im-secrets --wait
+
+# IM + Bot HA
+helm upgrade --install nonoka deploy/helm/nonoka-im -n nonoka \
+  -f deploy/helm/nonoka-im/values-im-bot-ha.yaml \
+  --set existingSecret=nonoka-im-secrets --wait
+```
+
+完整 HA 安装示例：
 
 ```bash
 kubectl create namespace nonoka
@@ -96,11 +114,13 @@ helm upgrade --install nonoka deploy/helm/nonoka-im \
   --set existingSecret=nonoka-im-secrets \
   --set openfga.storeId=YOUR_STORE_ID \
   --set openfga.modelId=YOUR_MODEL_ID \
-  --set gateway.publicUrl=wss://im.example.com/ws \
+  --set gateway.publicUrl=wss://nonoka.example.com/ws \
   --wait --timeout 15m
 ```
 
-IM-only 仍需要 OpenFGA 和一个 32+ 字节的 `AGENT_SECRET_KEY`；`BOT_SECRET_KEY` 未设置时回退到它。`values-im.yaml` 只控制是否启动 Agent/Bot worker，不会隐藏 gateway 的 Agent/Bot HTTP API。
+IM-only 仍需要 OpenFGA 和一个 32+ 字节的 `AGENT_SECRET_KEY`；`BOT_SECRET_KEY` 未设置时回退到它。`values-im.yaml` 只控制是否启动 Agent/Bot worker，不会隐藏 gateway 的 Agent/Bot HTTP API。完整依赖、Secret 和 API 范围见 [deployment-matrix.md](deployment-matrix.md)。
+
+`values-ha.yaml`、`values-im-ha.yaml` 和 `values-im-bot-ha.yaml` 默认使用 Traefik，不需要 nginx annotations；如果存量环境必须继续使用 ingress-nginx，再在对应 HA profile 上叠加 `values-ha-nginx.yaml`。ingress-nginx 已 EOL，新部署推荐 Traefik 或 Gateway API，HA lab 的 `values-ha-lab.yaml` 也默认 Traefik。
 
 `nonoka.env` 至少包含上一节的 required keys；不要把它提交到仓库。`helm upgrade --install` 是幂等的，但每次 upgrade 都会按 values 重置 Deployment 副本数；如果副本由 HPA 管理，不要让 values 的 replicas 与 HPA 的 `minReplicas` 冲突。
 
@@ -155,9 +175,9 @@ HPA 开启时 Deployment 的 `spec.replicas` 使用 `hpa.minReplicas`，避免�
 
 公共 WebSocket 只暴露一个 URL，例如 `wss://im.example.com/ws`，由 Ingress/Service 把新连接分到任意 gateway。客户端不应拿到每个 Pod 的地址；`gateway.publicUrl` 就是所有客户端看到的公共 URL。
 
-ingress-nginx 已于 2026-03 EOL，新部署推荐 Traefik（WebSocket 原生支持）或 Gateway API 实现。chart 只在 `ingress.className` 包含 `nginx` 时注入 nginx annotations；Traefik 不需要这些注解。
+HA profile 默认使用 Traefik（`values-ha.yaml`、`values-im-ha.yaml`、`values-im-bot-ha.yaml`、`values-ha-lab.yaml`），WebSocket 不需要额外 annotations；只有存量 ingress-nginx 环境才叠加 `values-ha-nginx.yaml`。ingress-nginx 已于 2026-03 EOL，新部署推荐 Traefik 或 Gateway API 实现。chart 只在 `ingress.className` 包含 `nginx` 时注入 nginx annotations。
 
-ingress-nginx 参考 annotations（仅 nginx）：
+legacy ingress-nginx 参考 annotations（仅 `values-ha-nginx.yaml` 路径）：
 
 ```yaml
 nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
@@ -199,7 +219,7 @@ chart 支持 `networkPolicy.enabled`，默认关闭，并且只为已启用的�
 
 kubelet probe 从 node IP 发起；在 Calico/Cilium 下把节点网段放进 `networkPolicy.probeCIDRs`，否则 Probe 可能被策略阻断。NodePort/LoadBalancer 且未启用 Ingress 时，把入口 CIDR 放进 `networkPolicy.gatewayPublicCIDRs`。migration Job 也有独立的 NetworkPolicy，允许访问 PostgreSQL。
 
-`values-ha-lab.yaml` 的 `networkPolicy.ingressController.podSelector` 使用 `matchLabels` 形式（`{matchLabels: {app.kubernetes.io/name: traefik}}`），因为 chart 模板会把该值原样放到 `NetworkPolicyPeer.podSelector`。如果写成 bare map，API server 会把未知的 `app.kubernetes.io/name` 字段丢掉，最终生成 `podSelector: {}` 并允许该 namespace 的所有 Pod；chart owner 后续应修正模板或 schema。
+`networkPolicy.ingressController.podSelector` 和 `networkPolicy.monitoring.podSelector` 可以写完整 `LabelSelector`（`matchLabels`/`matchExpressions`），也可以写 bare label map；chart 的 `nonoka.labelSelector` helper 会把 bare map 包装成 `matchLabels`，不会再把 `app.kubernetes.io/name` 这类字段原样渲染后被 API server 丢掉。`values-ha-lab.yaml` 仍显式写成 `matchLabels`，便于 review 渲染结果；升级 chart 后建议用 `helm template` 确认最终 `podSelector` 不是 `{}`。
 
 `probeCIDRs` 只应包含 kubelet/节点来源（kind 下是 docker 网络 `172.16.0.0/12`），**不要**把 `192.168.0.0/16` 或 `10.0.0.0/8` 整个 Pod CIDR 加进去；NetworkPolicy 的 `ipBlock` 无法区分节点和 Pod，否则所有 namespace 的 Pod 都会被当成 probe 放行。
 
@@ -251,7 +271,7 @@ make k8s-down
 
 ## 9. Single-node quick lab
 
-`make k8s-kind-up` 是 `MODE=single` 的别名，仍使用 `deploy/k8s/kind/cluster.yaml` 和 kindnet：
+`make k8s-kind-up` 是 `MODE=single` 的别名，仍使用 `deploy/k8s/kind/cluster.yaml` 和 kindnet；`values-kind.yaml` 启动全部四个 workload，gateway Service 使用 NodePort 30080，kind 的 `extraPortMappings` 把它映射到宿主 18000：
 
 ```bash
 make k8s-kind-up
@@ -276,7 +296,7 @@ kubectl -n nonoka get pods -o wide
 kubectl -n nonoka get svc
 ```
 
-NodePort 30080 通过 kind `extraPortMappings` 暴露为宿主 `18000`；WebSocket 是 `ws://127.0.0.1:18000/ws`。如果 18000 被占用，需要修改 cluster.yaml 后重建 kind cluster；Service 的 30080 不能大于 32767。如果本地 8080 已被其他 OpenFGA/demo 占用，用 `OPENFGA_LOCAL_PORT=18080 make k8s-kind-up` 只改变 bootstrap 的 host port。
+NodePort 30080 通过 kind `extraPortMappings` 暴露为宿主 `18000`；WebSocket 是 `ws://127.0.0.1:18000/ws`，HTTP 健康检查也是 `http://127.0.0.1:18000`，不是 `http://127.0.0.1:30080`。如果 18000 被占用，需要修改 cluster.yaml 后重建 kind cluster；Service 的 30080 不能大于 32767。如果本地 8080 已被其他 OpenFGA/demo 占用，用 `OPENFGA_LOCAL_PORT=18080 make k8s-kind-up` 只改变 bootstrap 的 host port。
 
 常用调试：
 
@@ -375,7 +395,7 @@ msgworker: app.kubernetes.io/name=nonoka-im,app.kubernetes.io/component=msgworke
 
 ### 10.4 agent drill（D1 graceful / D2 SIGKILL）
 
-`./scripts/k8s-fault.sh agent` 先用 `cmd/agent-load` 的 `-setup-only -state-file` 创建用户/agent，再以 `-state-file` 启动长 cooldown 的 Agent load。默认 `AGENT_USERS=8`、`AGENT_HOT_AGENTS=0`（每用户一个 agent，避免多个用户共享 agent 时打满 per-agent daily-run quota）、`AGENT_RATE=1` msg/s/user。lab values 已把 `run_timeout=10s`、`lease=15s`、`heartbeat=3s`、`sweep_interval=2s`、`max_attempts=10`，fake runtime delay 2s，便于在几十秒内观察 lease/sweeper。
+`./scripts/k8s-fault.sh agent` 先用 `cmd/agent-load` 的 `-setup-only -state-file` 创建用户/agent，再以 `-state-file` 启动长 cooldown 的 Agent load。默认 `AGENT_USERS=8`、`AGENT_HOT_AGENTS=0`（每用户一个 agent，避免多个用户共享 agent 时打满 per-agent daily-run quota）、`AGENT_RATE=1` msg/s/user。lab values 已把 `run_timeout=10s`、`lease=15s`、`heartbeat=3s`、`sweep_interval=2s`、`max_attempts=10`，fake runtime delay 设为 2s（代码默认 150ms，lab 故意放慢），便于在几十秒内观察 lease/sweeper。
 
 D1 在 load 中正常 `kubectl delete pod`，预期在 preStop + `AGENT_SHUTDOWN_GRACE=10s` 内完成或释放运行，不留下过期 lease。D2 用 `--grace-period=0 --force` SIGKILL，预期 survivor 在 lease 过期后由 sweeper 接管：`agent_runs.attempts` 增长、`attempt_id` 变化、`nonoka_agent_worker_stale_runs_requeued_total` 增长。
 
@@ -435,11 +455,12 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 
 ## 12. 限制
 
+本节只列 Kubernetes/lab 特有限制；数据归属、投递保证、通用容量边界和非目标见 [guarantees-and-limits.md](../design/guarantees-and-limits.md)。这些 lab 结果不构成生产 SLA。
+
 - HA lab 仍是单 Docker host：1 control-plane + 3 worker 只证明调度、PDB、drain、rollout、HPA、Ingress 和 NetworkPolicy 的应用行为；没有 multi-AZ、独立节点故障、磁盘故障或网络分区证明。
 - 所有 lab 依赖使用 emptyDir 并固定在 control-plane；Pod 重建或 CP 故障会丢失 PostgreSQL/Mongo/Kafka 数据，OpenFGA memory 会丢失 store/model。
-
 - 单节点快速 lab 使用 kindnet，不执行 NetworkPolicy；只有 Calico 多节点 lab 能验证隔离。
-- 不要把单节点 lab 的数字当作生产容量。
+- 不要把单节点 lab 的数字当作生产容量；10k 连接、长时间 soak 和 Bot 大规模 fan-out 都不在当前验证范围。
 - Kafka/Redis 的 TLS/SASL 尚未在 lab 中配置；chart 只透传连接参数，生产必须由依赖侧提供认证和加密。
 - HPA 默认 CPU 70% 只是起点；gateway 连接数和 msgworker lag 更接近真实容量，得用 custom metrics 或 KEDA。HA drill 的 CPU burner 只用于触发控制器行为，不是容量结论。
 - PDB 不能保护 Deployment rollout、HPA scale-down 或直接 `kubectl delete pod`；不要把它当成应用层无损发布的唯一保障。drill 里 PDB 只通过 Eviction API 验证。
@@ -463,12 +484,14 @@ HPA drill 的默认参数是 `HPA_USERS=100`、`HPA_RATE=2`、`HPA_DURATION=130s
 | Kafka lag 不下降 | msgworker Pod/readyz；`kafka-consumer-groups.sh --describe --group msgworker-group`；topic partitions | 修 msgworker 的 Kafka/PostgreSQL/Mongo 依赖；确认没有多个 consumer group 抢同一个 group；检查资源 limit 和节点压力。 |
 | DLQ 非零 | `im-messages-dlq` 内容；msgworker 错误日志；最近 schema/工具变化 | 把 DLQ 当作失败处理；修复后按 `deploy/compose/README.md` / `KAFKA_HA.md` 的 replay 流程处理，不要直接删 topic。 |
 | OpenFGA store/model mismatch | Secret 中的 store/model；OpenFGA Pod 是否重建；`OPENFGA_API_TOKEN` | memory lab 重建后旧 ID 失效，重新跑 `make k8s-up`（或 `make k8s-kind-up`）触发检测和 bootstrap；生产固定 store/model、关闭 auto bootstrap，并确认 token 一致。 |
-| NodePort 18000 不通 | kind `extraPortMappings`、Service type/nodePort、Pod Ready | HA lab 修改 `deploy/k8s/kind/cluster-ha.yaml`；single lab 修改 `cluster.yaml`。确认 Traefik/Service 的 NodePort 30080 与宿主 18000 映射一致。 |
+| 宿主 18000 不通 | kind `extraPortMappings`、Service type/nodePort、Pod Ready | HA lab 修改 `deploy/k8s/kind/cluster-ha.yaml`；single lab 修改 `cluster.yaml`。NodePort 是 30080，宿主 18000 是 `extraPortMappings` 映射；确认两者与 Traefik/Service 的 nodePort 一致。 |
 | Pod 长时间 `Terminating` | `terminationGracePeriodSeconds`、preStop、finalizer、客户端是否响应 close | 等过 grace（默认 60s）；查 gateway drain 日志和 `shutdown_timeout_total`；不要用 `--force` 掩盖慢关闭问题。 |
 
 ## 14. 相关文档
 
 - 部署拓扑、Compose 和 secrets：[deployment.md](deployment.md)
+- 组件 profile、依赖/Secret、IM-only API：[deployment-matrix.md](deployment-matrix.md)
+- 数据归属、投递语义、故障模型和容量边界：[guarantees-and-limits.md](../design/guarantees-and-limits.md)
 - Kubernetes 部署回归与 K8s bench：[k8s-benchmark.md](../benchmarks/k8s-benchmark.md)
 - 多节点 HA drill 结果：[2026-12-k8s-ha-drills.md](../benchmarks/reports/2026-12-k8s-ha-drills.md)
 - 探针、metrics、日志和告警：[observability.md](observability.md)
