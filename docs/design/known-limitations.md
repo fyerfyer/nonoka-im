@@ -72,6 +72,7 @@ receipt、read、recall 等控制包通过 Redis pub/sub 的 PeerBus 转发到�
 - kind lab 是**单 Docker host**：1 control-plane + 3 worker 共享 CPU、内存、磁盘和网络；PostgreSQL、Redis、MongoDB、Kafka、OpenFGA 都是单副本 emptyDir。它只能证明调度、PDB、drain、rollout、HPA、Ingress、NetworkPolicy 和进程故障恢复行为，不是 multi-AZ、节点故障域或生产容量。
 - k8s-bench 的 cAdvisor `resources.json` / `resource_pressure` 也来自同一宿主；`resource_evidence` 可能因 RBAC、cAdvisor 不可用或 `CAPTURE_CGROUP=0` 而 skip，skip 不是 pass。
 - `PROFILE=1` 的 CPU profile 只在 lab values 中启用，并且需要 `OBSERVABILITY_PPROF_TOKEN`；默认/生产 values 保持 pprof disabled。profile 不随仓库提交。
+- kind 首次创建或镜像导入在慢磁盘/高负载宿主上可能超过 10 分钟；Calico rollout 可能因此触发 `k8s-up.sh` 的 600s 超时。集群通常已经创建成功，可复用并运行 `SKIP_BUILD=1 SKIP_IMAGE_LOAD=1 make k8s-up` 继续安装；不要把这次超时当成应用失败。
 - 原始 benchmark run（JSON/CSV、`summary.md`、metrics、profile）只保存在本地 `test/loadtest/reports/`，`.gitignore` 忽略，不随仓库提交。长期引用的结果整理为 [docs/benchmarks/README.md](../benchmarks/README.md) 索引的 curated report；历史报告里的 `test/loadtest/reports/...` 是当时的本地目录名，不代表仓库仍有该文件。
 
 ## 9. 明确非目标 / roadmap
