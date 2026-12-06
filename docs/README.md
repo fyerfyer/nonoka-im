@@ -49,7 +49,7 @@
 - [operations/deployment-matrix.md](operations/deployment-matrix.md) — IM-only / IM+Bot / Full × single/HA profile、依赖/Secret、`agent-events` 要求和 IM-only API 范围。
 - [operations/deployment.md](operations/deployment.md) — demo/scale/perf/cluster 拓扑、端口、迁移、secrets、生产检查。
 - [operations/kubernetes.md](operations/kubernetes.md) — Helm chart profiles、多节点 kind HA lab、PDB/drain/rollout/HPA/Ingress/NetworkPolicy、gateway/msgworker/agent drill 和 runbook。
-- [operations/observability.md](operations/observability.md) — health/ready、metrics、OTLP/Jaeger、告警、pprof、日志。
+- [operations/observability.md](operations/observability.md) — health/ready、metrics、OTLP/Jaeger、告警、msgworker stall 恢复 runbook、pprof、日志。
 - [operations/capacity.md](operations/capacity.md) — Kafka、MongoDB、PostgreSQL、Redis 的容量与扩缩容旋钮。
 - [operations/pgbouncer-sizing.md](operations/pgbouncer-sizing.md) — PostgreSQL 连接预算与 PgBouncer 公式。
 - [operations/retention.md](operations/retention.md) — IM、Agent、Audit 保留期、归档、备份。
