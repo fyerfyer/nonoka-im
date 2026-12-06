@@ -63,6 +63,31 @@ func envDefault(key, fallback string) string {
 	return fallback
 }
 
+// expectedNodes reads NONOKA_K8S_EXPECTED_NODES so the same smoke test works
+// for the multi-node HA lab and smaller lab profiles.
+func expectedNodes() int {
+	raw := envDefault("NONOKA_K8S_EXPECTED_NODES", "4")
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 4
+	}
+	return n
+}
+
+// expectedComponents reads NONOKA_K8S_COMPONENTS (comma-separated). IM-only
+// profiles can set "gateway,msgworker"; the full HA lab uses the default.
+func expectedComponents() []string {
+	raw := envDefault("NONOKA_K8S_COMPONENTS", "gateway,msgworker,agent-worker,bot-worker")
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if name := strings.TrimSpace(part); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func httpGet(t *testing.T, ctx context.Context, url string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -89,8 +114,8 @@ func TestK8sHALabSmoke(t *testing.T) {
 
 	nodes := kubectl(t, ctx, "get", "nodes", "-o", "jsonpath={.items[*].status.conditions[?(@.type==\"Ready\")].status}")
 	ready := strings.Fields(nodes)
-	if len(ready) != 4 {
-		t.Fatalf("expected 4 Ready nodes, got %d (%q)", len(ready), nodes)
+	if want := expectedNodes(); len(ready) != want {
+		t.Fatalf("expected %d Ready nodes, got %d (%q)", want, len(ready), nodes)
 	}
 	for _, status := range ready {
 		if status != "True" {
@@ -98,7 +123,7 @@ func TestK8sHALabSmoke(t *testing.T) {
 		}
 	}
 
-	for _, component := range []string{"gateway", "msgworker", "agent-worker", "bot-worker"} {
+	for _, component := range expectedComponents() {
 		out := kubectl(t, ctx, "get", "deployment",
 			"-l", "app.kubernetes.io/component="+component,
 			"-o", "jsonpath={.items[*].status.availableReplicas}")
@@ -138,8 +163,17 @@ func TestK8sHADrills(t *testing.T) {
 	}
 
 	drills := []string{"pdb", "topology"}
-	if os.Getenv("NONOKA_K8S_E2E_DRILLS") == "all" {
+	rawDrills := strings.TrimSpace(os.Getenv("NONOKA_K8S_E2E_DRILLS"))
+	switch {
+	case rawDrills == "all":
 		drills = []string{"pdb", "topology", "drain", "rollout", "hpa", "ingress", "netpol", "agent"}
+	case rawDrills != "":
+		drills = drills[:0]
+		for _, part := range strings.Split(rawDrills, ",") {
+			if name := strings.TrimSpace(part); name != "" {
+				drills = append(drills, name)
+			}
+		}
 	}
 
 	for _, drill := range drills {

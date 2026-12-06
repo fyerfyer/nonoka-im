@@ -160,10 +160,15 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_NUM_PARTITIONS: 6
     healthcheck:
-      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      # A JVM-based probe spawns a second Kafka client on every health check
+      # and can exceed a short timeout on a loaded developer host. A TCP probe
+      # proves the broker listener is up; Kafka's own startup wait covers
+      # metadata readiness, and tests still fail on real broker errors.
+      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/9092'"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 24
+      start_period: 20s
 
 volumes:
   pgdata_test:
