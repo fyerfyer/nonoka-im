@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - K8s bench captures cAdvisor CPU/memory evidence as `resources.json` / `resource_pressure`, adds a `resource_evidence` gate, and supports optional token-protected pprof with `PROFILE=1`. `scripts/k8s-bench-sweep.sh` runs msgworker CPU/concurrency sweeps with dry-run default and automatic Helm rollback; chart assertions now total 185.
 - Test dependencies now use dedicated host ports (PostgreSQL 5433, Redis 6381, MongoDB 27018, Kafka 9093, Meilisearch 7701, OpenFGA 8081) so integration tests can run beside the demo stack; demo ports remain 5432/6380/27017/9092/7700/8080.
 - Added `make msgworker-recover`, `make alert-rules-test`, `make k8s-bench-test`, `make k8s-bench-sweep`, and a 45m `INTEGRATION_TIMEOUT`.
-- Removed all tracked raw load-test reports. `test/loadtest/reports/` is now local-only and ignored except for its README; curated results remain in `docs/benchmarks/reports/`. No new benchmark numbers were produced in this round.
+- Removed all tracked raw load-test reports. `test/loadtest/reports/` is now local-only and ignored except for its README; curated results remain in `docs/benchmarks/reports/`. The 2026-12-06 sustainable K8s run and a 3-variant msgworker CPU sweep both passed; see [2026-12-k8s-benchmark-v3.md](docs/benchmarks/reports/2026-12-k8s-benchmark-v3.md) and [2026-12-msgworker-tuning.md](docs/benchmarks/reports/2026-12-msgworker-tuning.md). CPU defaults unchanged because the sweep showed no clear improvement.
 - Documented the remaining implementation limits and manual recovery boundaries in `docs/design/known-limitations.md`.
 
 ### Kubernetes HA closure (2026-12)
