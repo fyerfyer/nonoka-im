@@ -25,7 +25,7 @@ func testPeerPacket() *v1.Packet {
 // path: a packet published by one gateway is delivered to a user connected to
 // another gateway. It is skipped when the local Redis test instance is absent.
 func TestPeerBusFansOutToOtherGatewayManagers(t *testing.T) {
-	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6380"})
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6381"})
 	ctx := context.Background()
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Skip("redis test instance not available")

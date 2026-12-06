@@ -47,7 +47,7 @@
 #
 #   KAFKA_GROUP          consumer group                    (msgworker-group)
 #   KAFKA_CONTAINER      Kafka container name              (auto-discovered)
-#   KAFKA_BOOTSTRAP      bootstrap inside the container    (auto: localhost:19092, :9092)
+#   KAFKA_BOOTSTRAP      bootstrap inside the container    (auto: localhost:19092, :9093)
 #   LAG_WAIT_TIMEOUT     seconds per lag-zero wait          (180)
 #   LAG_POLL_INTERVAL    poll interval seconds              (2)
 #   LAG_GATE=0           disable the lag gate
@@ -379,7 +379,7 @@ kafka_bootstrap_candidates() {
   if [[ -n "$KAFKA_BOOTSTRAP" ]]; then
     printf '%s\n' "$KAFKA_BOOTSTRAP"
   else
-    printf '%s\n' 'localhost:19092' 'localhost:9092'
+    printf '%s\n' 'localhost:19092' 'localhost:9093'
   fi
 }
 
