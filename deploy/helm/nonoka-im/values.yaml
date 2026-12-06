@@ -125,6 +125,9 @@ migration:
   enabled: true
   backoffLimit: 2
   activeDeadlineSeconds: 600
+  # The hook Job is not release-managed after it runs. Delete a completed Job
+  # after this many seconds; set to null to keep it for inspection.
+  ttlSecondsAfterFinished: 3600
   annotations: {}
   resources:
     requests:
