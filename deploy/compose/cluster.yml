@@ -188,9 +188,10 @@ services:
       KAFKA_MIN_INSYNC_REPLICAS: 1
       KAFKA_LOG_RETENTION_HOURS: ${CLUSTER_KAFKA_LOG_RETENTION_HOURS:-24}
     healthcheck:
-      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:19092"]
+      # TCP listener probe; avoid a JVM client per health check on the lab host.
+      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/19092'"]
       interval: 5s
-      timeout: 10s
+      timeout: 5s
       retries: 24
     networks: [nonoka-cluster]
 
