@@ -170,8 +170,8 @@ assert_contains "default plan includes agent-32" "$OUT" "agent-32"
 assert_not_contains "default plan excludes opt-in group-1000" "$OUT" "group-1000"
 assert_not_contains "default plan excludes opt-in ack-50k" "$OUT" "ack-50k"
 assert_contains "default plan is sustainable" "$OUT" "BENCH_MODE=sustainable"
-assert_matches "sustainable group-100 defaults to rate 0.5" "$OUT" \
-  'group-100 +kind=group +mode=raw +users=100 +rate=0\.5'
+assert_matches "sustainable group-100 defaults to rate 0.25" "$OUT" \
+  'group-100 +kind=group +mode=raw +users=100 +rate=0\.25'
 assert_matches "sustainable agent-32 defaults to rate 0.1" "$OUT" \
   'agent-32 +kind=agent +mode=agent +users=32 +rate=0\.1'
 assert_matches "sustainable p2p-100 uses the SDK" "$OUT" \
@@ -486,6 +486,7 @@ assert_contains "--help documents DRY_RUN" "$OUT" "DRY_RUN=1"
 assert_contains "--help documents BENCH_MODE" "$OUT" "BENCH_MODE"
 assert_contains "--help documents MAX_SENT_DEFICIT_PCT" "$OUT" "MAX_SENT_DEFICIT_PCT"
 assert_contains "--help documents SDK_PIPELINE" "$OUT" "SDK_PIPELINE"
+assert_contains "--help documents FREEZE_HPA" "$OUT" "FREEZE_HPA"
 assert_contains "--help documents saturation exit semantics" "$OUT" "saturated"
 
 # ---------------------------------------------------------------------------

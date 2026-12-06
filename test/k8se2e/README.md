@@ -13,15 +13,15 @@ NONOKA_K8S_E2E=1 NONOKA_K8S_E2E_DRILLS=all \
 
 Environment:
 
-| Variable                | Default                  | Meaning                              |
-| ----------------------- | ------------------------ | ------------------------------------ |
-| `NONOKA_K8S_E2E`        | unset                    | must be `1` to run                   |
-| `NONOKA_K8S_CONTEXT`    | `kind-nonoka-ha`         | kube context                         |
-| `NONOKA_K8S_NAMESPACE`  | `nonoka`                 | release namespace                    |
-| `NONOKA_K8S_BASE_URL`   | `http://127.0.0.1:18000` | Traefik NodePort URL                 |
-| `NONOKA_K8S_EXPECTED_NODES` | `4`                  | expected Ready node count            |
-| `NONOKA_K8S_COMPONENTS` | `gateway,msgworker,agent-worker,bot-worker` | deployments that must be available |
-| `NONOKA_K8S_E2E_DRILLS` | unset                    | comma list (`pdb,topology`) or `all` |
+| Variable                    | Default                                     | Meaning                              |
+| --------------------------- | ------------------------------------------- | ------------------------------------ |
+| `NONOKA_K8S_E2E`            | unset                                       | must be `1` to run                   |
+| `NONOKA_K8S_CONTEXT`        | `kind-nonoka-ha`                            | kube context                         |
+| `NONOKA_K8S_NAMESPACE`      | `nonoka`                                    | release namespace                    |
+| `NONOKA_K8S_BASE_URL`       | `http://127.0.0.1:18000`                    | Traefik NodePort URL                 |
+| `NONOKA_K8S_EXPECTED_NODES` | `4`                                         | expected Ready node count            |
+| `NONOKA_K8S_COMPONENTS`     | `gateway,msgworker,agent-worker,bot-worker` | deployments that must be available   |
+| `NONOKA_K8S_E2E_DRILLS`     | unset                                       | comma list (`pdb,topology`) or `all` |
 
 IM-only lab smoke:
 

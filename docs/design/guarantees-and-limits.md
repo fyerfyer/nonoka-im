@@ -78,7 +78,7 @@ Bot Webhook 投递是 at-least-once，顺序是 best-effort；`webhook-id` 在�
 
 - **一个 topic 就是一条有序 lane。** `im-messages` 按 topic key，同一 topic 的持久化、`topic_seq` 分配和 fan-out 都围绕这一条 key 串行化；增加 Kafka partition 只能并行不同 topic，不能把单个热 topic 拆成多个 writer。
 - **热群的上限来自单 topic lane + fan-out。** 群消息默认 `group_batch_size=32`、`group_fanout_lanes=4`；1000 人群默认使用约 4 条 250 人的有序 lane，单个 chunk 最多 64 条消息或约 1 MiB。1000 成员 × 50 msg/s 意味着约 50k 逻辑 push/s，这不是当前目标，也没有被验证。
-- **已测 envelope 是 lab 回归，不是容量承诺。** 2026-12 的单宿主 12 vCPU/15 GiB kind lab 上，100 人群、每用户 0.5 msg/s 的 group 场景通过门禁，每用户 1.0 msg/s 因 fan-out 写/推送容量失败；32 用户 Agent 0.1 msg/s 通过，0.5 msg/s 超过 fake runtime/单 PostgreSQL/单 Mongo 的 drain 速率；P2P 300 用户 1 msg/s 只通过门禁，scheduler 已明显落后，不能写成 300 msg/s 容量。
+- **已测 envelope 是 lab 回归，不是容量承诺。** 2026-12 的单宿主 12 vCPU/15 GiB kind lab 上，100 人群、每用户 0.25 msg/s 的 group 场景是 sustainable 默认；每用户 1.0 msg/s 因 fan-out 写/推送容量失败。32 用户 Agent 0.1 msg/s 是默认，0.5 msg/s 超过 fake runtime/单 PostgreSQL/单 Mongo 的 drain 速率。P2P 100 用户 1 msg/s 通过；P2P 300 用户 1 msg/s 是 stress 探针，不能写成 300 msg/s 容量。
 - **依赖容量通常先于 Go CPU 饱和。** MongoDB primary write、PostgreSQL conversation upsert、Kafka broker 和单宿主网络是常见瓶颈；每个 msgworker/agent/bot 副本都会增加 PostgreSQL 连接池，扩副本前先做连接预算。
 - **Kafka partition 是并行上限。** `agent-events` 的分区数限制 agent-worker consumer group 的并行度；副本数超过分区数只会空转。`im-messages` 的 partition 数不改变同一 topic 的顺序，但会影响跨 topic 的并行。
 - **单宿主 kind lab 不是生产容量。** 1 control-plane + 3 worker 共享一个 Docker host 的 CPU、磁盘和网络；它只能证明调度、PDB、drain、rollout、HPA、Ingress、NetworkPolicy 和故障恢复行为。

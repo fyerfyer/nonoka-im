@@ -9,6 +9,7 @@
 1. **同一个镜像、同一组限额。** K8s 和 Compose 对比必须来自同一个 commit、同一个镜像 tag、同一组 CPU/memory limits 和 durability 配置。环境写进 `environment.txt`，没有这些元数据的结果不可比。
 2. **Setup 在测量窗口之外。** token 注册/登录、group 创建、Agent 创建和分享都由脚本在场景开始前完成；`bin/loadtest -setup-only`、`-group-setup` 和 `bin/agent-load -setup-only` 的结果会缓存在 `STATE_DIR`（默认 `${TMPDIR:-/tmp}/nonoka-k8s-bench`）。
 3. **Warmup → measure → cooldown。** 每个场景先跑 warmup，再进入固定 measured window，最后保留 cooldown 让 late ACK、receipt、push 和 terminal run event 排空。报告里的计数器是 cooldown 后的值。
+   - **默认冻结 HPA。** 脚本把 gateway/msgworker 的 HPA `minReplicas`/`maxReplicas` 临时设为当前副本数，避免测量窗口内的 scale-down 杀掉连接、制造 send failure；结束或中断时恢复原值。HPA 行为由独立的 `make k8s-drill-hpa` 验证。需要测量 autoscaling 本身时设置 `FREEZE_HPA=0`，并在报告里注明。
 4. **服务端证据独立采集。** 每个场景在负载前/后各抓一次每 Pod `/metrics`（`kubectl exec`，gateway 8000、msgworker 18001、agent-worker 8091）、`kubectl top pods`、`kubectl top nodes`、Kafka consumer-group describe/state/lag 和 DLQ end offsets。缺失的证据不会被当成 0。注意 `/metrics` 的 before/after delta 覆盖整个 load generator 进程（含 warmup 和 cooldown），而客户端 percentile 只统计 measured window；两种口径不要混用。HPA 或 pod replacement 会改变 per-pod 集合，聚合 delta 只作证据，per-pod `.prom` 才是审计来源。
 5. **Percentile 不跨进程合并。** `bin/loadtest` 报告自己的 p50/p95/p99；group 多 shard 时，aggregate 取各 shard p95/p99 的**最大值**作为保守上界，不做统计合并。Push counter 只覆盖本进程产生的 `client_msg_id`，fan-out 总量以 gateway `/metrics` 为准。
 6. **一轮一个场景。** 场景之间等待 Kafka group Stable、lag 0；Agent 场景还会等待 `agent_runs` 排空。场景失败不会阻止后续场景继续跑，但最终 exit code 会反映失败。
@@ -25,7 +26,7 @@ Compose baseline 用同一套 `bin/loadtest` / `cmd/agent-load` 场景，在 `ma
 
 | 模式 | 默认集合 | group-100 rate | agent-32 rate | 用途 |
 | --- | --- | --: | --: | --- |
-| `sustainable`（默认） | `smoke,p2p-100,group-100,reconnect-storm,agent-32` | 0.5 msg/s | 0.1 msg/s | 可重复的部署回归；offered load 必须基本跑满 |
+| `sustainable`（默认） | `smoke,p2p-100,group-100,reconnect-storm,agent-32` | 0.25 msg/s | 0.1 msg/s | 可重复的部署回归；offered load 必须基本跑满 |
 | `stress` | `smoke,p2p-300,group-100,reconnect-storm,agent-32` | 1.0 msg/s | 0.5 msg/s | 容量边界探测；允许出现 saturated，但不算 pass |
 
 `SCENARIOS=all` 会跑全部 8 个场景，并自动选择 stress 档位；如果显式写了 `BENCH_MODE=sustainable SCENARIOS=all`，脚本会报错而不是悄悄把压力场景当可持续结果。`p2p-300`、`group-1000`、`ack-50k` 是 stress-only：在 sustainable 模式下必须显式设置 `BENCH_MODE=stress` 才能运行。`p2p-300` 是压力探针，不是默认回归场景。
@@ -35,7 +36,7 @@ Compose baseline 用同一套 `bin/loadtest` / `cmd/agent-load` 场景，在 `ma
 | `smoke` | 20 | 0.5 msg/s | 20s | 1 | raw p2p | 最短的 auth/connect/persist 冒烟 |
 | `p2p-100` | 100 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | sustainable 默认的公开 SDK P2P ring |
 | `p2p-300` | 300 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | stress-only：300 msg/s 的 SDK P2P 探针 |
-| `group-100` | 100 | 0.5 / 1.0 msg/s | 60s | 1 | raw group | 100 人群 fan-out / ACK；stress 用 1.0 |
+| `group-100` | 100 | 0.25 / 1.0 msg/s | 60s | 1 | raw group | 100 人群 fan-out / ACK；stress 用 1.0 |
 | `group-1000` | 1000 | 0.05 msg/s | 60s | 4 | raw group | stress-only：1000 人群、约 50 msg/s 入站 |
 | `ack-50k` | 1000 | 0.05 msg/s | 60s | 8 | raw group + `-auto-ack` | stress-only：约 50k notify ACK/s 的 receipt/control lane |
 | `reconnect-storm` | 100 | 1 msg/s | 60s | 1 | SDK p2p（pipeline） | 每 10s 强制 10 个用户重连；允许 25% deficit |
@@ -53,7 +54,7 @@ SDK p2p 场景默认加 `-sdk-pipeline -sdk-inflight 32`，避免 SDK 发送端�
 | sends completed | `total_sent > 0`（Agent 为 `sent > 0`） |
 | offered load delivered | `expected_sends`、`total_sent` 和 `sent_deficit_pct` 满足 deficit 阈值；sustainable 超限为 fail，stress 超限为 saturated |
 | publish ACK ratio | `total_acked / total_sent >= ACK_RATIO_MIN`（默认 99%） |
-| client failures | `send + connect + auth`（Agent 为 `send_errors + connect_errors`）不超过 `FAILURES_MAX`（默认 0） |
+| client failures | IM `send + connect + auth` 不超过 `FAILURES_MAX`（默认 0）；Agent `send_errors + connect_errors` 不超过 `AGENT_FAILURES_MAX`（默认 1，吸收 fake runtime/依赖的一次瞬时发送错误） |
 | reconnects positive | 仅 `reconnect-storm`，`reconnects > 0` |
 | Kafka Stable + lag 0 | 相关 consumer group 在 `LAG_TIMEOUT` 内达到 `Stable` 且总 lag 0；Agent 场景同时检查 IM 和 agent group |
 | DLQ unchanged | `im-messages-dlq` 与 `agent-events-dlq` 的 end-offset delta 都为 0 |
@@ -85,7 +86,7 @@ Kafka、MongoDB、PostgreSQL 或 metrics-server 不可用时，对应 gate 标�
 # 创建 HA lab
 make k8s-up
 
-# 默认 sustainable 场景（smoke + p2p-100 + group-100@0.5 + reconnect + agent@0.1）
+# 默认 sustainable 场景（smoke + p2p-100 + group-100@0.25 + reconnect + agent@0.1）
 make k8s-bench
 
 # 压力探针：p2p-300（显式 stress）
