@@ -188,6 +188,21 @@ assert_count "$TMP_DIR/values-ha.yaml" '^kind: Deployment$' 4 "values-ha renders
 assert_count "$TMP_DIR/values-ha-lab.yaml" '^kind: Deployment$' 4 "values-ha-lab renders four Deployments"
 assert_count "$TMP_DIR/values-kind.yaml" '^kind: Deployment$' 4 "values-kind renders four Deployments"
 
+# pprof is production-gated by default and explicitly lab-enabled (still
+# token-protected) for the kind profiles used by the benchmark.
+assert_contains "$TMP_DIR/defaults.yaml" 'name: OBSERVABILITY_PPROF_DISABLED' \
+  "default profile keeps pprof disabled"
+assert_contains "$TMP_DIR/values-full.yaml" 'name: OBSERVABILITY_PPROF_DISABLED' \
+  "values-full keeps pprof disabled"
+assert_not_contains "$TMP_DIR/values-ha-lab.yaml" 'OBSERVABILITY_PPROF_DISABLED' \
+  "values-ha-lab enables token-protected pprof"
+assert_not_contains "$TMP_DIR/values-kind.yaml" 'OBSERVABILITY_PPROF_DISABLED' \
+  "values-kind enables token-protected pprof"
+assert_contains "$CHART/values-ha-lab.yaml" 'pprofDisabled: false' \
+  "values-ha-lab documents pprof enablement"
+assert_contains "$CHART/values-kind.yaml" 'pprofDisabled: false' \
+  "values-kind documents pprof enablement"
+
 assert_count "$TMP_DIR/defaults.yaml" '^kind: Service$' 3 "default renders gateway, gateway-grpc and msgworker Services"
 assert_count "$TMP_DIR/values-im.yaml" '^kind: Service$' 3 "values-im renders three Services"
 assert_count "$TMP_DIR/values-im-bot.yaml" '^kind: Service$' 4 "values-im-bot renders four Services"

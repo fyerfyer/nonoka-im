@@ -498,7 +498,7 @@ JS
 }
 
 ensure_secret() {
-  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret
+  local auth_jwt_secret internal_push_token agent_worker_jwt agent_secret bot_secret media_url_secret pprof_token
 
   OPENFGA_STORE_ID="$(secret_value OPENFGA_STORE_ID)"
   OPENFGA_MODEL_ID="$(secret_value OPENFGA_MODEL_ID)"
@@ -508,6 +508,7 @@ ensure_secret() {
   agent_secret="$(secret_value AGENT_SECRET_KEY)"
   bot_secret="$(secret_value BOT_SECRET_KEY)"
   media_url_secret="$(secret_value MEDIA_URL_SECRET)"
+  pprof_token="$(secret_value OBSERVABILITY_PPROF_TOKEN)"
 
   [[ -n "$auth_jwt_secret" ]] || auth_jwt_secret="$(openssl rand -hex 32)"
   [[ -n "$internal_push_token" ]] || internal_push_token="$(openssl rand -hex 32)"
@@ -515,6 +516,7 @@ ensure_secret() {
   [[ -n "$agent_secret" ]] || agent_secret="$(openssl rand -hex 32)"
   [[ -n "$bot_secret" ]] || bot_secret="$(openssl rand -hex 32)"
   [[ -n "$media_url_secret" ]] || media_url_secret="$(openssl rand -hex 32)"
+  [[ -n "$pprof_token" ]] || pprof_token="$(openssl rand -hex 32)"
 
   info "creating/updating Secret '$SECRET_NAME' (values are not printed)"
   local -a secret_args=(
@@ -527,6 +529,7 @@ ensure_secret() {
     --from-literal=AGENT_SECRET_KEY="$agent_secret"
     --from-literal=BOT_SECRET_KEY="$bot_secret"
     --from-literal=MEDIA_URL_SECRET="$media_url_secret"
+    --from-literal=OBSERVABILITY_PPROF_TOKEN="$pprof_token"
     --from-literal=OPENFGA_API_TOKEN="$OPENFGA_API_TOKEN_VALUE"
   )
   [[ -z "$OPENFGA_STORE_ID" ]] || secret_args+=(--from-literal=OPENFGA_STORE_ID="$OPENFGA_STORE_ID")
